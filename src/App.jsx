@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import World, { input } from "./world/World.jsx";
+import * as THREE from "three";
+import CityScene from "./world/CityScene.jsx";
+import HiddenWorld from "./world/HiddenWorld.jsx";
+import { input, useKeyboard } from "./world/input.js";
 import { startAudio } from "./audio/engine.js";
-import { spawn } from "./config.js";
 
-function usePrefersReducedMotion() {
-  const [reduced, setReduced] = useState(
-    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -17,91 +19,134 @@ function usePrefersReducedMotion() {
   return reduced;
 }
 
-// Touch joystick. Shows only on devices with a coarse pointer (touch screens).
-function Joystick() {
-  const base = React.useRef(null);
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
-  const pointerId = React.useRef(null);
-  const RADIUS = 44;
+// On-screen thumb stick for phones (from PR 1). Hidden on desktop via CSS.
+function TouchStick() {
+  const base = useRef();
+  const knob = useRef();
+  const pointerId = useRef(null);
+
+  const setKnob = (nx, ny) => {
+    input.stick.x = nx;
+    input.stick.y = ny;
+    if (knob.current) {
+      knob.current.style.transform = `translate(${nx * 36}px, ${ny * 36}px)`;
+    }
+  };
 
   const update = (e) => {
     const rect = base.current.getBoundingClientRect();
-    let x = e.clientX - (rect.left + rect.width / 2);
-    let y = e.clientY - (rect.top + rect.height / 2);
-    const len = Math.hypot(x, y);
-    if (len > RADIUS) {
-      x = (x / len) * RADIUS;
-      y = (y / len) * RADIUS;
-    }
-    setKnob({ x, y });
-    input.stick = { x: x / RADIUS, y: y / RADIUS };
+    const dx = e.clientX - (rect.left + rect.width / 2);
+    const dy = e.clientY - (rect.top + rect.height / 2);
+    const max = rect.width / 2;
+    const len = Math.hypot(dx, dy);
+    const clamped = Math.min(len, max);
+    const scale = len > 0 ? clamped / len / max : 0;
+    setKnob(dx * scale, dy * scale);
   };
 
-  const end = (e) => {
-    if (pointerId.current !== e.pointerId) return;
+  const end = () => {
     pointerId.current = null;
-    setKnob({ x: 0, y: 0 });
-    input.stick = { x: 0, y: 0 };
+    setKnob(0, 0);
   };
 
   return (
     <div
       ref={base}
       className="joystick"
-      aria-hidden="true"
+      aria-label="Move"
       onPointerDown={(e) => {
+        e.stopPropagation();
         pointerId.current = e.pointerId;
         e.currentTarget.setPointerCapture(e.pointerId);
+        input.target = null;
         update(e);
       }}
       onPointerMove={(e) => {
-        if (pointerId.current === e.pointerId) update(e);
+        if (e.pointerId === pointerId.current) update(e);
       }}
       onPointerUp={end}
       onPointerCancel={end}
     >
-      <div className="knob" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
+      <div ref={knob} className="knob" />
     </div>
   );
 }
 
 export default function App() {
-  const reducedMotion = usePrefersReducedMotion();
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    return Boolean(q.get("shot"));
+  });
   const [starting, setStarting] = useState(false);
+  const [realm, setRealm] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.get("realm") === "hidden" ? "hidden" : "city";
+  });
+  const reducedMotion = useReducedMotion();
 
-  const onStart = async () => {
+  useKeyboard();
+
+  // Expose realm switcher for automated verification
+  useEffect(() => {
+    window.__cyberphunkRealm = setRealm;
+    return () => {
+      delete window.__cyberphunkRealm;
+    };
+  }, []);
+
+  const handleStart = async () => {
+    if (starting || started) return;
     setStarting(true);
     try {
       await startAudio();
       setStarted(true);
-    } catch (error) {
-      console.error("Could not start audio.", error);
+    } finally {
       setStarting(false);
     }
   };
 
   return (
-    <>
+    <main className="stage">
       <Canvas
-        camera={{ position: [spawnCameraX, 9, spawnCameraZ], fov: 55 }}
+        shadows
         dpr={[1, 2]}
+        camera={{ fov: 44, near: 0.1, far: 1500, position: [8, 38, 86] }}
+        gl={{
+          antialias: true,
+          powerPreference: "high-performance",
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.05,
+        }}
       >
-        <World reducedMotion={reducedMotion} active={started} />
+        {realm === "city" ? (
+          <CityScene
+            reducedMotion={reducedMotion}
+            active={started}
+            onEnterHiddenWorld={() => setRealm("hidden")}
+          />
+        ) : (
+          <HiddenWorld
+            reducedMotion={reducedMotion}
+            active={started}
+            onReturnToCity={() => setRealm("city")}
+          />
+        )}
       </Canvas>
-      {started ? (
-        <Joystick />
-      ) : (
-        <div className="start-overlay">
-          <button type="button" className="start-button" onClick={onStart} disabled={starting}>
-            Start
+
+      {!started && (
+        <div className="overlay">
+          <button
+            type="button"
+            className="start-button"
+            onClick={handleStart}
+            disabled={starting}
+          >
+            {starting ? "Starting..." : "Enter"}
           </button>
         </div>
       )}
-    </>
+
+      {started && <TouchStick />}
+    </main>
   );
 }
-
-// Start the camera behind the spawn point.
-const spawnCameraX = spawn[0];
-const spawnCameraZ = spawn[1] + 13;

@@ -1,20 +1,25 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { stems, movement, spawn } from "../config.js";
-import { updateMix } from "../audio/engine.js";
+import { input } from "./input.js";
+import { updateHiddenMix } from "../audio/engine.js";
 
-// Shared input. Keyboard and the touch joystick write here. The player reads it.
-export const input = {
-  keys: new Set(),
-  stick: { x: 0, y: 0 }, // touch joystick, each axis -1..1
-  target: null, // ground point from a click or tap: { x, z }
-};
+// The original PR 1 walkable 3D music world, preserved as a hidden strange place
+// discovered inside the center of the city's giant vinyl record plaza.
 
+const HIDDEN_STEMS = [
+  { id: "drums", position: [0, 1], innerRadius: 4, outerRadius: 11, color: "#ff69b4", volume: 0.9 },
+  { id: "bass", position: [-11, -6], innerRadius: 4, outerRadius: 11, color: "#4fd1ff", volume: 0.9 },
+  { id: "keys", position: [11, -6], innerRadius: 4, outerRadius: 11, color: "#ffd166", volume: 0.8 },
+  { id: "guitar", position: [0, -17], innerRadius: 4, outerRadius: 11, color: "#9bff8a", volume: 0.8 },
+];
+
+const RETURN_PORTAL = [0, 13.5];
+const WALK_SPEED = 3;
+const RUN_SPEED = 7;
+const BOUNDS = 26;
 const noRaycast = () => null;
 
-// Static star field, like the original demo. drei's Stars draw too small to see
-// from this camera distance, so this uses fixed-size points.
 function Stars({ count = 1500, radius = 90 }) {
   const positions = useMemo(() => {
     const arr = new Float32Array(count * 3);
@@ -38,70 +43,14 @@ function Stars({ count = 1500, radius = 90 }) {
   );
 }
 
-const KEY_MAP = {
-  KeyW: "forward",
-  ArrowUp: "forward",
-  KeyS: "back",
-  ArrowDown: "back",
-  KeyA: "left",
-  ArrowLeft: "left",
-  KeyD: "right",
-  ArrowRight: "right",
-  ShiftLeft: "run",
-  ShiftRight: "run",
-};
-
-export function useKeyboard() {
-  useEffect(() => {
-    const down = (e) => {
-      const action = KEY_MAP[e.code];
-      if (!action) return;
-      // Let the Start button and other controls keep their own keys.
-      if (e.target instanceof HTMLButtonElement && action !== "run") return;
-      e.preventDefault();
-      input.keys.add(action);
-      input.target = null;
-    };
-    const up = (e) => {
-      const action = KEY_MAP[e.code];
-      if (action) input.keys.delete(action);
-    };
-    const clear = () => input.keys.clear();
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-    window.addEventListener("blur", clear);
-    return () => {
-      window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
-      window.removeEventListener("blur", clear);
-    };
-  }, []);
-}
-
-function Ground() {
-  return (
-    <mesh
-      rotation={[-Math.PI / 2, 0, 0]}
-      onPointerDown={(e) => {
-        input.target = { x: e.point.x, z: e.point.z };
-      }}
-    >
-      <planeGeometry args={[200, 200]} />
-      <meshLambertMaterial color="#1d2230" />
-    </mesh>
-  );
-}
-
 function Zone({ stem }) {
   const [x, z] = stem.position;
   return (
     <group position={[x, 0, z]}>
-      {/* Outer ring: where the stem starts to fade in. */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} raycast={noRaycast}>
         <ringGeometry args={[stem.outerRadius - 0.08, stem.outerRadius, 96]} />
         <meshBasicMaterial color={stem.color} transparent opacity={0.18} />
       </mesh>
-      {/* Inner disc: where the stem is at full volume. */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} raycast={noRaycast}>
         <circleGeometry args={[stem.innerRadius, 64]} />
         <meshBasicMaterial color={stem.color} transparent opacity={0.1} />
@@ -114,11 +63,12 @@ function Zone({ stem }) {
   );
 }
 
-function Player({ reducedMotion, active }) {
+function HiddenPlayer({ reducedMotion, active, onReturnToCity }) {
   const group = useRef();
   const marker = useRef();
-  const pos = useRef(new THREE.Vector3(spawn[0], 0, spawn[1]));
+  const pos = useRef(new THREE.Vector3(0, 0, 8.5));
   const speed = useRef(0);
+  const portalTimer = useRef(0);
   const { camera, size } = useThree();
   const camTarget = useMemo(() => new THREE.Vector3(), []);
   const look = useMemo(() => new THREE.Vector3(), []);
@@ -129,8 +79,7 @@ function Player({ reducedMotion, active }) {
     let dx = 0;
     let dz = 0;
     let fromTarget = false;
-    // Fraction of run speed: walking is slower than running.
-    const walkFraction = movement.walkSpeed / movement.runSpeed;
+    const walkFraction = WALK_SPEED / RUN_SPEED;
     let speedFraction = 0;
 
     const k = input.keys;
@@ -144,7 +93,6 @@ function Player({ reducedMotion, active }) {
     if (speedFraction === 0 && stickLen > 0.08) {
       dx = input.stick.x;
       dz = input.stick.y;
-      // A small tilt walks. A full tilt runs.
       speedFraction = walkFraction + (1 - walkFraction) * Math.max(0, (stickLen - 0.5) / 0.5);
     }
 
@@ -164,12 +112,11 @@ function Player({ reducedMotion, active }) {
       }
     }
 
-    // Move. speedFraction is 0..1 of run speed, and sets the actual speed.
     let vx = 0;
     let vz = 0;
     if (dirLen > 0) {
-      let distance = speedFraction * movement.runSpeed * dt;
-      if (fromTarget) distance = Math.min(distance, dirLen); // do not pass the target
+      let distance = speedFraction * RUN_SPEED * dt;
+      if (fromTarget) distance = Math.min(distance, dirLen);
       vx = (dx / dirLen) * (distance / dt);
       vz = (dz / dirLen) * (distance / dt);
       p.x += vx * dt;
@@ -177,15 +124,13 @@ function Player({ reducedMotion, active }) {
       if (fromTarget && distance >= dirLen) input.target = null;
     }
 
-    // Keep the player inside the world.
     const r = Math.hypot(p.x, p.z);
-    if (r > movement.bounds) {
-      p.x *= movement.bounds / r;
-      p.z *= movement.bounds / r;
+    if (r > BOUNDS) {
+      p.x *= BOUNDS / r;
+      p.z *= BOUNDS / r;
     }
 
     const instant = Math.hypot(vx, vz);
-    // Smooth the speed so the filter does not jump.
     speed.current += (instant - speed.current) * Math.min(1, dt * 6);
 
     if (group.current) {
@@ -199,7 +144,6 @@ function Player({ reducedMotion, active }) {
       if (input.target) marker.current.position.set(input.target.x, 0.02, input.target.z);
     }
 
-    // Camera follows behind and above the player.
     const aspect = size.width / size.height;
     const pullBack = aspect < 1 ? Math.min(1.8, 1 / Math.sqrt(aspect)) : 1;
     camTarget.set(p.x, 9 * pullBack, p.z + 13 * pullBack);
@@ -208,7 +152,20 @@ function Player({ reducedMotion, active }) {
     look.set(p.x, 0.5, p.z - 2);
     camera.lookAt(look);
 
-    if (active) updateMix(p.x, p.z, speed.current);
+    if (active) updateHiddenMix(p.x, p.z, speed.current, HIDDEN_STEMS);
+
+    // Step onto the glowing return portal ring to climb back up into the city.
+    const distPortal = Math.hypot(p.x - RETURN_PORTAL[0], p.z - RETURN_PORTAL[1]);
+    if (distPortal < 1.8) {
+      portalTimer.current += dt;
+      if (portalTimer.current > 0.55) {
+        portalTimer.current = 0;
+        input.target = null;
+        onReturnToCity();
+      }
+    } else {
+      portalTimer.current = 0;
+    }
 
     if (typeof window !== "undefined") {
       window.__cyberphunk = {
@@ -221,12 +178,11 @@ function Player({ reducedMotion, active }) {
 
   return (
     <>
-      <group ref={group} position={[spawn[0], 0, spawn[1]]}>
+      <group ref={group} position={[0, 0, 8.5]}>
         <mesh position={[0, 0.6, 0]} raycast={noRaycast}>
           <capsuleGeometry args={[0.35, 0.5, 6, 16]} />
           <meshLambertMaterial color="#ffffff" />
         </mesh>
-        {/* Nose shows which way the player faces. */}
         <mesh position={[0, 0.75, 0.42]} raycast={noRaycast}>
           <sphereGeometry args={[0.12, 12, 12]} />
           <meshLambertMaterial color="#ff69b4" />
@@ -240,20 +196,38 @@ function Player({ reducedMotion, active }) {
   );
 }
 
-export default function World({ reducedMotion, active }) {
-  useKeyboard();
+export default function HiddenWorld({ reducedMotion, active, onReturnToCity }) {
   return (
     <>
       <color attach="background" args={["#272727"]} />
       <Stars />
       <ambientLight intensity={0.6} />
       <directionalLight position={[10, 15, 10]} intensity={1.4} />
-      <Ground />
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        onPointerDown={(e) => {
+          input.target = { x: e.point.x, z: e.point.z };
+        }}
+      >
+        <planeGeometry args={[200, 200]} />
+        <meshLambertMaterial color="#1d2230" />
+      </mesh>
       <gridHelper args={[60, 30, "#3a4258", "#2c3346"]} position={[0, 0.005, 0]} raycast={noRaycast} />
-      {stems.map((stem) => (
+      {HIDDEN_STEMS.map((stem) => (
         <Zone key={stem.id} stem={stem} />
       ))}
-      <Player reducedMotion={reducedMotion} active={active} />
+      {/* Glowing warm sunset portal ring back to the city */}
+      <group position={[RETURN_PORTAL[0], 0.02, RETURN_PORTAL[1]]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={noRaycast}>
+          <ringGeometry args={[1.35, 1.85, 48]} />
+          <meshBasicMaterial color="#ff7a1f" transparent opacity={0.75} />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} raycast={noRaycast}>
+          <circleGeometry args={[1.35, 48]} />
+          <meshBasicMaterial color="#ff2f8a" transparent opacity={0.22} />
+        </mesh>
+      </group>
+      <HiddenPlayer reducedMotion={reducedMotion} active={active} onReturnToCity={onReturnToCity} />
     </>
   );
 }
