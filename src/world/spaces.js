@@ -2,8 +2,12 @@ import * as THREE from "three";
 import { palette, originMonument } from "../config.js";
 import { woodTexture, brickTexture, cobbleTexture, sleeveAtlasTexture, glowTexture } from "./textures.js";
 import { getInstrumentMaterials, buildStratStyleGuitar, buildPBassStyleBass, buildComboAmp } from "./instruments.js";
+import { buildPhase2Spaces, phase2Colliders, phase2GroundAt } from "./spaces-phase2.js";
 
-// The three Phase-1 walkable spaces, built in world coordinates.
+export { LAUNDRY, CLUB, STATION, PLAZA, PIER, PAWN, trainZAt } from "./spaces-phase2.js";
+
+// The three Phase-1 walkable spaces, built in world coordinates (Phase-2 spaces live
+// in spaces-phase2.js and are combined here).
 
 export const ROOFTOP = {
   deck: { minX: 20, maxX: 36, minZ: 15, maxZ: 29, y: 4 },
@@ -43,14 +47,17 @@ export const spaceColliders = [
   aabb(BOOTH.minX, BOOTH.doorMinX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
   aabb(BOOTH.doorMaxX, BOOTH.maxX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
   aabb(30.2, 33, -21.2, -19.9, 1.1),
+  ...phase2Colliders,
 ];
 
-export function spaceGroundAt(x, z) {
+// `fromY` is the player's current ground height (lets the elevated station deck sit
+// over a street you can still walk along underneath).
+export function spaceGroundAt(x, z, fromY = Infinity) {
   const d = ROOFTOP.deck;
   if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) return d.y;
   const r = ROOFTOP.ramp;
   if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * d.y;
-  return null;
+  return phase2GroundAt(x, z, fromY);
 }
 
 // ---------- helpers ----------
@@ -601,9 +608,11 @@ export function buildSpaces() {
   const rooftop = buildRooftop(M);
   const alley = buildNoodleAlley();
   const shop = buildRecordShop(M);
+  const phase2 = buildPhase2Spaces();
   const group = new THREE.Group();
-  group.add(rooftop.group, alley.group, shop.group);
+  group.add(rooftop.group, alley.group, shop.group, phase2.group);
   return {
+    ...phase2,
     group,
     originMonument: rooftop.monument,
     originCube: rooftop.cube,

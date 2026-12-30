@@ -11,7 +11,7 @@ import {
   buildComboAmp,
   buildHeadAndCab,
 } from "./instruments.js";
-import { buildSpaces, spaceColliders, spaceGroundAt, ROOFTOP, ALLEY, SHOP } from "./spaces.js";
+import { buildSpaces, spaceColliders, spaceGroundAt, ROOFTOP, ALLEY, SHOP, LAUNDRY, CLUB, STATION, PLAZA, PIER, PAWN } from "./spaces.js";
 
 export const VINYL_RADIUS = 15;
 export const VINYL_TOP = 0.65;
@@ -35,9 +35,10 @@ function stageLocal(x, z) {
   return [dx * c + dz * s, -dx * s + dz * c];
 }
 
-export function groundHeightAt(x, z) {
+// `fromY` (the player's current ground height) only matters under the elevated deck.
+export function groundHeightAt(x, z, fromY = Infinity) {
   if (Math.hypot(x, z) < VINYL_RADIUS) return VINYL_TOP;
-  const space = spaceGroundAt(x, z);
+  const space = spaceGroundAt(x, z, fromY);
   if (space !== null) return space;
   const [lx, lz] = stageLocal(x, z);
   if (Math.abs(lx) < STAGE.halfW && Math.abs(lz) < STAGE.halfD) return STAGE.height;
@@ -49,6 +50,17 @@ const keepClear = [
   { minX: ROOFTOP.ramp.minX - 4, maxX: ROOFTOP.deck.maxX + 5, minZ: ROOFTOP.deck.minZ - 5, maxZ: ROOFTOP.deck.maxZ + 5 },
   { minX: -46, maxX: -10, minZ: ALLEY.minZ - 5, maxZ: ALLEY.maxZ + 5 },
   { minX: SHOP.minX - 5, maxX: SHOP.maxX + 5, minZ: SHOP.minZ - 5, maxZ: -4 },
+  { minX: LAUNDRY.minX - 4, maxX: LAUNDRY.maxX + 4, minZ: LAUNDRY.minZ - 4, maxZ: -4 },
+  { minX: CLUB.minX - 4, maxX: CLUB.maxX + 4, minZ: CLUB.minZ - 4, maxZ: CLUB.entryMaxZ + 3 },
+  { minX: STATION.ramp.minX - 3, maxX: 68, minZ: STATION.deck.minZ - 3, maxZ: STATION.deck.maxZ + 3 },
+  { minX: 58, maxX: 68, minZ: STATION.trackMinZ - 3, maxZ: STATION.trackMaxZ + 3 },
+  { minX: PLAZA.minX - 4, maxX: PLAZA.maxX + 4, minZ: PLAZA.minZ - 4, maxZ: PLAZA.maxZ + 2 },
+  { minX: PAWN.minX - 4, maxX: PAWN.maxX + 4, minZ: PAWN.minZ - 4, maxZ: PAWN.maxZ + 4 },
+  { minX: PIER.minX - 6, maxX: PIER.maxX + 6, minZ: PIER.rampMinZ - 4, maxZ: PIER.maxZ + 6 },
+  // Seawall promenade from the South avenue west to the pier entrance
+  { minX: PIER.minX - 2, maxX: ROAD_HALF + 4, minZ: 29, maxZ: 36 },
+  // Harbor water
+  { minX: -80, maxX: 80, minZ: 35, maxZ: 200 },
 ];
 
 function overlaps(a, b) {
@@ -241,27 +253,33 @@ function buildStreets() {
   const bulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc27e").multiplyScalar(1.6), toneMapped: false });
   const lamps = [];
   const inSpace = (x, z) => builtSpaces.some((s) => x > s.bounds.minX - 1 && x < s.bounds.maxX + 1 && z > s.bounds.minZ - 1 && z < s.bounds.maxZ + 1);
+  const lampAllowed = (x, z) => !inSpace(x, z) && z <= 34 && z >= -37;
 
-  const len = 70 - RING[1];
-  const mid = (RING[1] + 70) / 2;
+  // East & West avenues run out to 70; the South avenue meets the seawall promenade and the
+  // North avenue opens straight into the rain plaza.
+  const armEnd = (along, sign) => (along === "x" ? 70 : sign === 1 ? 35.5 : 38);
   for (let arm = 0; arm < 4; arm++) {
     const along = arm % 2 === 0 ? "x" : "z";
     const sign = arm < 2 ? 1 : -1;
+    const end = armEnd(along, sign);
+    const len = end - RING[1];
+    const mid = (RING[1] + end) / 2;
     const g = new THREE.Group();
-    g.rotation.y = along === "x" ? 0 : Math.PI / 2;
+    // Local +x maps to world +x (East/West) or world +z (South/North), mirrored by sign.
+    g.rotation.y = along === "x" ? 0 : -Math.PI / 2;
     g.scale.x = sign;
     addMesh(g, new THREE.PlaneGeometry(len, ROAD_HALF * 2), roadMat, [mid, 0.015, 0], [-Math.PI / 2, 0, 0], false);
     for (const side of [-1, 1]) {
       addMesh(g, new THREE.BoxGeometry(len, 0.08, 2.5), walkMat, [mid, 0.04, side * (ROAD_HALF + 1.25)], [0, 0, 0], false);
     }
-    for (let d = RING[1] + 7; d < 70; d += 4.5) addMesh(g, new THREE.PlaneGeometry(2, 0.14), stripeMat, [d, 0.025, 0], [-Math.PI / 2, 0, 0], false);
+    for (let d = RING[1] + 7; d < end - 1; d += 4.5) addMesh(g, new THREE.PlaneGeometry(2, 0.14), stripeMat, [d, 0.025, 0], [-Math.PI / 2, 0, 0], false);
     for (let i = -3; i <= 3; i++) addMesh(g, new THREE.PlaneGeometry(2.6, 0.55), stripeMat, [RING[1] + 2.2, 0.026, i * 1.1], [-Math.PI / 2, 0, 0], false);
     grp.add(g);
-    for (let d = RING[1] + 5; d < 68; d += 14) {
+    for (let d = RING[1] + 5; d < Math.min(68, end - 2); d += 14) {
       for (const side of [-1, 1]) {
         const lx = along === "x" ? sign * d : side * (ROAD_HALF + 1.6);
         const lz = along === "x" ? side * (ROAD_HALF + 1.6) : sign * d;
-        if (!inSpace(lx, lz)) lamps.push([lx, lz, along === "x" ? -side : 0, along === "z" ? -side : 0]);
+        if (lampAllowed(lx, lz)) lamps.push([lx, lz, along === "x" ? -side : 0, along === "z" ? -side : 0]);
       }
     }
   }
@@ -288,8 +306,12 @@ function buildStreets() {
     const arm = Math.floor(r() * 4);
     const x = arm === 0 ? d : arm === 2 ? -d : lateral;
     const z = arm === 1 ? d : arm === 3 ? -d : lateral;
-    const p = addMesh(grp, new THREE.CircleGeometry(0.6 + r() * 1.3, 18), puddleMat, [x, 0.02, z], [-Math.PI / 2, 0, r() * 3], false);
-    p.scale.set(1, 0.45 + r() * 0.4, 1);
+    const size = 0.6 + r() * 1.3;
+    const spin = r() * 3;
+    const squash = 0.45 + r() * 0.4;
+    if ((arm === 1 && d > 33.5) || (arm === 3 && d > 36)) continue;
+    const p = addMesh(grp, new THREE.CircleGeometry(size, 18), puddleMat, [x, 0.02, z], [-Math.PI / 2, 0, spin], false);
+    p.scale.set(1, squash, 1);
   }
   return grp;
 }
@@ -546,6 +568,15 @@ export function buildCityWorld() {
     originCube: spaces.originCube,
     steam: spaces.steam,
     shopRoof: spaces.shopRoof,
+    laundromatRoof: spaces.laundromatRoof,
+    clubRoof: spaces.clubRoof,
+    pawnRoof: spaces.pawnRoof,
+    stationCanopy: spaces.stationCanopy,
+    washerDrums: spaces.washerDrums,
+    clubLights: spaces.clubLights,
+    trainGroup: spaces.trainGroup,
+    rainLines: spaces.rainLines,
+    lighthouseBeam: spaces.lighthouseBeam,
   };
 }
 

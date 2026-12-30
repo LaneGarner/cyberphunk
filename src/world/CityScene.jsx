@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
 import { buildCityWorld, disposeObject, buildingAABBs, groundHeightAt, TONEARM, STAGE } from "./city.js";
-import { SHOP, ROOFTOP } from "./spaces.js";
+import { SHOP, ROOFTOP, LAUNDRY, CLUB, STATION, PAWN, trainZAt } from "./spaces.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { worldState } from "./input.js";
@@ -44,6 +44,12 @@ export const CITY_SHOTS = {
   guitar: { player: stageWorld(-12, 8, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(-5.4, 9, 6.5), target: stageWorld(-5.4, 2.6, 1.4), fov: 40 } },
   bass: { player: stageWorld(8, 9, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(1.8, 10, 6.8), target: stageWorld(1.8, 3.2, 1.4), fov: 40 } },
   amps: { player: stageWorld(-14, 8, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(-6.5, 8, 4.5), target: stageWorld(-6.5, -3, 2.6), fov: 44 } },
+  "laundromat-2am": { player: [-57, -11], facing: Math.PI, cam: { pos: [-54.5, 14, 1.5], target: [-57, 0.4, -14.5], fov: 50 } },
+  "underground-club": { player: [-52, -47], facing: Math.PI, cam: { pos: [-52, 15.5, -33.5], target: [-52, 0.4, -50.5], fov: 52 } },
+  "elevated-train-platform": { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 15, -27], target: [56, 4.5, -1], fov: 46 } },
+  "rain-soaked-plaza": { player: [0, -43], facing: Math.PI, cam: { pos: [0, 11, -24], target: [0, 1.2, -52], fov: 52 } },
+  "pier-lighthouse": { player: [-24, 44], facing: 0, cam: { pos: [-24, 6, 30], target: [-24, 5.5, 58], fov: 52 } },
+  "pawn-shop": { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } },
   "figure-front": figureCam(0),
   "figure-side": figureCam(Math.PI / 2),
   "figure-threequarter": figureCam(Math.PI / 4),
@@ -134,6 +140,8 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
   return null;
 }
 
+const DECK_VIEW = { minX: STATION.deck.minX - 0.3, maxX: STATION.deck.maxX + 0.3, minZ: STATION.deck.minZ - 0.3, maxZ: STATION.deck.maxZ + 0.3 };
+
 function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, dt * rate);
 }
@@ -177,29 +185,57 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
 
   const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces), [spawn.position]);
 
+  // Ground lookups know the player's current level (street vs. elevated deck).
+  // While teleporting (or before the rig exists) the upper level wins.
+  const level = useRef(null);
+  const groundAt = useMemo(() => (x, z) => groundHeightAt(x, z, level.current ? level.current.groundY : Infinity), []);
+
+  const spawnYaw = useMemo(() => {
+    const space = initialPlace ? spaces.find((sp) => sp.slug === initialPlace) : null;
+    return space?.spawnYaw !== undefined && space.spawn === spawn.position ? space.spawnYaw : spawn.yaw;
+  }, [initialPlace, spawn.position, spawn.yaw]);
+
   const rig = usePlayerRig({
     memoryKey: initialPlace || "city",
     start: spawn.position,
     startDistance: spawn.dist,
-    startYaw: spawn.yaw,
+    startYaw: spawnYaw,
     startPitch: spawn.pitch,
-    groundAt: groundHeightAt,
+    groundAt,
     colliders: buildingAABBs,
     reducedMotion,
     onTap,
   });
 
+  // Teleports land on the upper level (e.g. the elevated platform), like shots do.
+  const exposedApi = useMemo(
+    () => ({
+      ...rig.api,
+      teleport(x, z) {
+        level.current = null;
+        rig.api.teleport(x, z);
+        level.current = rig.state;
+      },
+    }),
+    [rig.api, rig.state],
+  );
+
   useEffect(() => {
-    if (rigRef) rigRef.current = rig.api;
+    if (rigRef) rigRef.current = exposedApi;
     return () => {
-      if (rigRef && rigRef.current === rig.api) rigRef.current = null;
+      if (rigRef && rigRef.current === exposedApi) rigRef.current = null;
     };
-  }, [rig.api, rigRef]);
+  }, [exposedApi, rigRef]);
+
+  level.current = rig.state;
 
   useEffect(() => {
     const preset = shot ? CITY_SHOTS[shot] : null;
-    if (preset) rig.api.setShot(preset);
-  }, [shot, rig.api]);
+    if (!preset) return;
+    level.current = null;
+    rig.api.setShot(preset);
+    level.current = rig.state;
+  }, [shot, rig.api, rig.state]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -285,6 +321,31 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     }
 
     world.shopRoof.visible = !isInside(SHOP, p.x, p.z, -0.2);
+    world.laundromatRoof.visible = shot !== "laundromat-2am" && !isInside(LAUNDRY, p.x, p.z, -0.2);
+    world.clubRoof.visible = shot !== "underground-club" && !isInside(CLUB, p.x, p.z, -0.2);
+    world.pawnRoof.visible = shot !== "pawn-shop" && !isInside(PAWN, p.x, p.z, -0.2);
+    world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, p.x, p.z));
+
+    // Phase-2 ambient motion (reduced motion: beam slows, everything else holds still)
+    world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);
+    world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
+    if (!reducedMotion) {
+      for (const drum of world.washerDrums) drum.rotation.z += dt * drum.userData.speed;
+      const rain = world.rainLines;
+      const { base, height, speed } = rain.userData;
+      const arr = rain.geometry.attributes.position.array;
+      const fall = a.time * speed;
+      for (let i = 0; i < base.length; i++) {
+        const y = height - ((height - base[i] + fall) % height);
+        arr[i * 6 + 1] = y + 0.55;
+        arr[i * 6 + 4] = y;
+      }
+      rain.geometry.attributes.position.needsUpdate = true;
+    }
+    for (const l of world.clubLights) {
+      const k = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(a.time * 2.2 + l.phase);
+      l.material.color.copy(l.base).multiplyScalar(k);
+    }
 
     listener.mode = "city";
     listener.x = p.x;

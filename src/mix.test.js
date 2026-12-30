@@ -7,6 +7,7 @@ import {
   equalPower,
   loopStepSeconds,
   summedLevel,
+  spacePresence,
 } from "./mix.js";
 import { builtSpaces, drone, shimmer, vinylPortal, masterBus, hiddenZones } from "./config.js";
 
@@ -14,7 +15,7 @@ const base = { spaces: builtSpaces, drone, shimmer, portal: vinylPortal, master:
 const city = (x, z, extra = {}) => computeCityMix({ ...base, x, z, ...extra });
 
 test("open street between spaces plays the drone alone", () => {
-  const m = city(0, 40);
+  const m = city(0, 28);
   assert.ok(Math.abs(m.droneLevel - drone.volume) < 1e-9, `expected full drone, got ${m.droneLevel}`);
   for (const s of builtSpaces) assert.equal(m.levels[s.slug], 0, `${s.slug} should be silent`);
   assert.equal(m.activeSpace, null);
@@ -36,7 +37,7 @@ for (const s of builtSpaces) {
 test("each space loop steps on its own sixteenth-note clock", () => {
   assert.equal(loopStepSeconds(120), 0.125);
   assert.ok(Math.abs(loopStepSeconds(98) - 60 / 98 / 4) < 1e-12);
-  assert.deepEqual(builtSpaces.map((s) => s.bpm), [98, 108, 120]);
+  assert.deepEqual(builtSpaces.map((s) => s.bpm), [98, 108, 120, 108, 120, 120, 98, 98, 108]);
 });
 
 test("equal-power crossfade keeps constant energy for every t", () => {
@@ -57,10 +58,33 @@ test("walking from the street into each space keeps normalized energy constant",
 });
 
 test("summed layers keep headroom everywhere in the city", () => {
-  for (let x = -60; x <= 60; x += 2) {
-    for (let z = -60; z <= 60; z += 2) {
+  for (let x = -76; x <= 76; x += 2) {
+    for (let z = -76; z <= 76; z += 2) {
       const peak = summedLevel(city(x, z)) * masterBus.gain;
       assert.ok(peak < 0.5, `sum ${peak} at ${x},${z} exceeds -6 dBFS budget`);
+    }
+  }
+});
+
+test("every space centre gives full presence to itself and keeps headroom", () => {
+  for (const s of builtSpaces) {
+    const m = city(s.center[0], s.center[1]);
+    assert.ok(m.presence > 0.999, `${s.slug} presence ${m.presence}`);
+    assert.ok(summedLevel(m) * masterBus.gain < 0.5, `${s.slug} sum ${summedLevel(m)}`);
+  }
+});
+
+test("no two spaces are ever both at high presence", () => {
+  for (let x = -76; x <= 76; x += 1) {
+    for (let z = -76; z <= 76; z += 1) {
+      const strong = builtSpaces.filter((s) => spacePresence(x, z, s) > 0.5);
+      assert.ok(strong.length <= 1, `${strong.map((s) => s.slug)} overlap at ${x},${z}`);
+    }
+  }
+  for (const a of builtSpaces) {
+    for (const b of builtSpaces) {
+      if (a === b) continue;
+      assert.equal(spacePresence(b.center[0], b.center[1], a), 0, `${a.slug} leaks into ${b.slug}'s centre`);
     }
   }
 });

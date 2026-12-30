@@ -1,5 +1,6 @@
-// Clean-headroom Tone.js engine: an open-street ambient drone, one groove per built
-// space (each on its own sixteenth-note clock), a harmonic shimmer cue near the vinyl
+// Clean-headroom Tone.js engine: an open-street ambient drone, one shared channel per
+// placeholder groove (each on its own sixteenth-note clock) plus a dedicated channel for
+// any space with its own loaded stem, a harmonic shimmer cue near the vinyl
 // centre, and a single master chain. Every node is created exactly once.
 //
 // Scenes only write numbers into `listener` each frame; a ~12 Hz tick turns that into
@@ -7,7 +8,7 @@
 // automation queues never grow no matter how long you play.
 
 import * as Tone from "tone";
-import { builtSpaces, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones } from "../config.js";
+import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones } from "../config.js";
 import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds } from "../mix.js";
 
 const STEPS = 32;
@@ -217,21 +218,57 @@ async function attachFile(file, channel) {
   }
 }
 
-async function buildSpaceLayer(space, bus) {
+// One shared synth chain per placeholder groove (rooftop / noodle-alley / record-shop),
+// no matter how many spaces borrow it. A space with its own loaded stem gets a
+// dedicated channel instead.
+function placeholderKey(space) {
+  const key = space.placeholder ?? space.slug;
+  return GROOVES[key] ? key : "rooftop";
+}
+
+function buildPlaceholderChannel(key, bus) {
   const channel = nativeGain(0);
   channel.connect(bus);
   const tone = new Tone.Gain(1).connect(channel);
-  let source = "groove";
-  if (space.file && (await attachFile(space.file, tone))) source = "file";
-  if (source === "groove") {
-    const step = GROOVES[space.slug](tone);
-    let s = 0;
-    new Tone.Loop((time) => {
-      step(s, time);
-      s = (s + 1) % STEPS;
-    }, loopStepSeconds(space.bpm)).start(0);
+  const step = GROOVES[key](tone);
+  const bpm = getSpace(key)?.bpm ?? 108;
+  let s = 0;
+  new Tone.Loop((time) => {
+    step(s, time);
+    s = (s + 1) % STEPS;
+  }, loopStepSeconds(bpm)).start(0);
+  return { key, channel, source: "groove", members: [], level: 0 };
+}
+
+async function buildSpaceChannels(bus) {
+  const channels = [];
+  const shared = new Map();
+  const bySpace = {};
+  for (const space of builtSpaces) {
+    if (space.file) {
+      const channel = nativeGain(0);
+      channel.connect(bus);
+      const tone = new Tone.Gain(1).connect(channel);
+      if (await attachFile(space.file, tone)) {
+        const own = { key: space.slug, channel, source: "file", members: [space.slug], level: 0 };
+        channels.push(own);
+        bySpace[space.slug] = own;
+        continue;
+      }
+      tone.dispose();
+      channel.disconnect();
+    }
+    const key = placeholderKey(space);
+    let ch = shared.get(key);
+    if (!ch) {
+      ch = buildPlaceholderChannel(key, bus);
+      shared.set(key, ch);
+      channels.push(ch);
+    }
+    ch.members.push(space.slug);
+    bySpace[space.slug] = ch;
   }
-  return { slug: space.slug, channel, source, level: 0 };
+  return { channels, bySpace };
 }
 
 export function startAudio() {
@@ -264,8 +301,7 @@ export function startAudio() {
     shimmerChannel.connect(master);
     buildShimmer(new Tone.Gain(1).connect(shimmerChannel));
 
-    const layers = [];
-    for (const space of builtSpaces) layers.push(await buildSpaceLayer(space, spaceFilter));
+    const { channels, bySpace } = await buildSpaceChannels(spaceFilter);
 
     engine = {
       master,
@@ -273,7 +309,8 @@ export function startAudio() {
       spaceFilter,
       drone: { channel: droneChannel, source: droneSource, level: 0 },
       shimmer: { channel: shimmerChannel, level: 0 },
-      layers,
+      channels,
+      bySpace,
       filterHz: 18000,
       timer: null,
     };
@@ -310,7 +347,9 @@ function applyMix(force = false) {
   lastMix = mix;
   moveLevel(engine.drone, mix.droneLevel, force);
   moveLevel(engine.shimmer, mix.shimmerLevel, force);
-  for (const layer of engine.layers) moveLevel(layer, mix.levels[layer.slug] ?? 0, force);
+  for (const ch of engine.channels) {
+    moveLevel(ch, Math.max(0, ...ch.members.map((slug) => mix.levels[slug] ?? 0)), force);
+  }
   if (force || Math.abs(mix.filterHz - engine.filterHz) > 10) {
     engine.filterHz = mix.filterHz;
     setParam(engine.spaceFilter.frequency, mix.filterHz, 0.12);
@@ -353,7 +392,11 @@ export function resetPeak() {
 
 export function audioSnapshot() {
   const levels = {};
-  if (engine) for (const l of engine.layers) levels[l.slug] = Number(l.level.toFixed(3));
+  const channels = {};
+  if (engine) {
+    for (const s of builtSpaces) levels[s.slug] = Number((lastMix?.levels[s.slug] ?? 0).toFixed(3));
+    for (const ch of engine.channels) channels[ch.key] = Number(ch.level.toFixed(3));
+  }
   return {
     audioStarted: engine !== null,
     contextState: engine ? Tone.getContext().state : "uninitialized",
@@ -365,7 +408,8 @@ export function audioSnapshot() {
     shimmerLevel: engine ? Number(engine.shimmer.level.toFixed(3)) : null,
     filterHz: engine ? Math.round(engine.filterHz) : null,
     levels,
-    sources: engine ? Object.fromEntries([["drone", engine.drone.source], ...engine.layers.map((l) => [l.slug, l.source])]) : {},
+    channels,
+    sources: engine ? Object.fromEntries([["drone", engine.drone.source], ...builtSpaces.map((s) => [s.slug, engine.bySpace[s.slug].source])]) : {},
     meterDb: Number.isFinite(meterDb) ? Number(meterDb.toFixed(2)) : null,
     peakDb: Number.isFinite(peakDb) ? Number(peakDb.toFixed(2)) : null,
   };
