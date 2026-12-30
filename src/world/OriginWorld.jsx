@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { buildStarField } from "./city.js";
-import { worldState } from "./input.js";
+import { input, worldState } from "./input.js";
 import { palette } from "../config.js";
 import { listener } from "../audio/engine.js";
 
@@ -113,7 +113,7 @@ export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
     worldState.y = p.y;
     worldState.z = p.z;
 
-    if (!rig.state.shot && Math.hypot(p.x - RETURN_RING[0], p.z - RETURN_RING[1]) < 1.5) {
+    if (!rig.state.shot && input.enabled && Math.hypot(p.x - RETURN_RING[0], p.z - RETURN_RING[1]) < 1.5) {
       ringTimer.current += dt;
       if (ringTimer.current > 0.55) {
         ringTimer.current = 0;

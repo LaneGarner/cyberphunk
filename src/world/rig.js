@@ -180,6 +180,7 @@ export function usePlayerRig({
     };
 
     const onDown = (e) => {
+      if (!input.enabled) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) {
@@ -199,6 +200,7 @@ export function usePlayerRig({
 
     const onWheel = (e) => {
       e.preventDefault();
+      if (!input.enabled) return;
       zoomBy(Math.exp(e.deltaY * 0.0011));
     };
 
@@ -273,7 +275,7 @@ export function usePlayerRig({
     let vx = 0;
     let vz = 0;
 
-    if (!shot) {
+    if (!shot && input.enabled) {
       saveView();
       if (k.has("zoomIn")) state.tDist = Math.max(minDistance, state.tDist * (1 - dt * 1.4));
       if (k.has("zoomOut")) state.tDist = Math.min(maxDistance, state.tDist * (1 + dt * 1.4));

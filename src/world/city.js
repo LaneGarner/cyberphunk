@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { palette, turntable, builtSpaces } from "../config.js";
+import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
+import { siteBox, siteToLocal } from "../sites.js";
 import { asphaltTexture, concreteTexture, vinylTexture, woodTexture, glassFacadeTextures, glowTexture, rng } from "./textures.js";
 import {
   getInstrumentMaterials,
@@ -11,56 +12,73 @@ import {
   buildComboAmp,
   buildHeadAndCab,
 } from "./instruments.js";
-import { buildSpaces, spaceColliders, spaceGroundAt, ROOFTOP, ALLEY, SHOP, LAUNDRY, CLUB, STATION, PLAZA, PIER, PAWN } from "./spaces.js";
+import { buildSpaces, spaceColliders, spaceGround } from "./spaces.js";
+import { buildHarbor, harborColliders, HARBOR } from "./spaces-phase2.js";
+import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILINGS } from "./shells.js";
 
 export const VINYL_RADIUS = 15;
 export const VINYL_TOP = 0.65;
 const ROAD_HALF = 4;
 const RING = [16.5, 21];
 
-// Intro showcase stage, angled to face the plaza.
-export const STAGE = { center: [-25, -23], halfW: 12, halfD: 6, height: 0.6 };
-STAGE.yaw = Math.atan2(-STAGE.center[0], -STAGE.center[1]);
+// Four instrument stages around the record (5174 layout), axis aligned.
+export const STAGES = stages.map((st) => {
+  const [x, z] = st.position;
+  const [w, d] = st.size;
+  return { ...st, box: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 } };
+});
 
 const TONEARM_BOX = (() => {
   const [bx, bz] = turntable.tonearmBase;
   return { minX: bx - 1.3, maxX: bx + 1.3, minZ: bz - 1.3, maxZ: bz + 1.3, height: 2.1 };
 })();
 
-function stageLocal(x, z) {
-  const dx = x - STAGE.center[0];
-  const dz = z - STAGE.center[1];
-  const c = Math.cos(-STAGE.yaw);
-  const s = Math.sin(-STAGE.yaw);
-  return [dx * c + dz * s, -dx * s + dz * c];
+// ---------- Spaces placed in their buildings (world coordinates) ----------
+export const SPACE_SITES = Object.fromEntries(builtSpaces.map((s) => [s.slug, s.site]));
+
+/** World-space roof-hide zone of each space (its building interior). */
+export const spaceInteriors = Object.fromEntries(builtSpaces.map((s) => [s.slug, siteBox(s.site, SPACE_INTERIORS[s.slug])]));
+
+/** Roof height (y) of each space's building. */
+export const spaceCeilings = SPACE_CEILINGS;
+
+/** World-space footprint boxes of each building (walls, stoops, awnings, train tunnels). */
+export const spaceExtents = Object.fromEntries(builtSpaces.map((s) => [s.slug, SPACE_EXTENTS[s.slug].map((b) => siteBox(s.site, b))]));
+const allExtents = Object.values(spaceExtents).flat();
+
+export function spaceLocal(slug, x, z) {
+  return siteToLocal(SPACE_SITES[slug], x, z);
+}
+
+const placedColliders = builtSpaces.flatMap((s) => [...(spaceColliders[s.slug] ?? []), ...(shellColliders[s.slug] ?? [])].map((b) => siteBox(s.site, b)));
+const groundSpaces = builtSpaces.filter((s) => spaceGround[s.slug]);
+
+function insideBox(b, x, z) {
+  return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
 }
 
 // `fromY` (the player's current ground height) only matters under the elevated deck.
 export function groundHeightAt(x, z, fromY = Infinity) {
   if (Math.hypot(x, z) < VINYL_RADIUS) return VINYL_TOP;
-  const space = spaceGroundAt(x, z, fromY);
-  if (space !== null) return space;
-  const [lx, lz] = stageLocal(x, z);
-  if (Math.abs(lx) < STAGE.halfW && Math.abs(lz) < STAGE.halfD) return STAGE.height;
+  for (const s of groundSpaces) {
+    const [lx, lz] = siteToLocal(s.site, x, z);
+    const g = spaceGround[s.slug](lx, lz, fromY);
+    if (g !== null) return g;
+  }
+  for (const st of STAGES) if (insideBox(st.box, x, z)) return stageBand.height;
   return 0;
 }
 
 // ---------- Skyline layout (pure numbers, computed once) ----------
+const grow = (b, m) => ({ minX: b.minX - m, maxX: b.maxX + m, minZ: b.minZ - m, maxZ: b.maxZ + m });
+
+// Each building keeps a walkable apron all round so its doorway can be found by
+// walking around it; stages keep a margin; the harbor stays open water.
+export const SPACE_APRON = 5;
 const keepClear = [
-  { minX: ROOFTOP.ramp.minX - 4, maxX: ROOFTOP.deck.maxX + 5, minZ: ROOFTOP.deck.minZ - 5, maxZ: ROOFTOP.deck.maxZ + 5 },
-  { minX: -46, maxX: -10, minZ: ALLEY.minZ - 5, maxZ: ALLEY.maxZ + 5 },
-  { minX: SHOP.minX - 5, maxX: SHOP.maxX + 5, minZ: SHOP.minZ - 5, maxZ: -4 },
-  { minX: LAUNDRY.minX - 4, maxX: LAUNDRY.maxX + 4, minZ: LAUNDRY.minZ - 4, maxZ: -4 },
-  { minX: CLUB.minX - 4, maxX: CLUB.maxX + 4, minZ: CLUB.minZ - 4, maxZ: CLUB.entryMaxZ + 3 },
-  { minX: STATION.ramp.minX - 3, maxX: 68, minZ: STATION.deck.minZ - 3, maxZ: STATION.deck.maxZ + 3 },
-  { minX: 58, maxX: 68, minZ: STATION.trackMinZ - 3, maxZ: STATION.trackMaxZ + 3 },
-  { minX: PLAZA.minX - 4, maxX: PLAZA.maxX + 4, minZ: PLAZA.minZ - 4, maxZ: PLAZA.maxZ + 2 },
-  { minX: PAWN.minX - 4, maxX: PAWN.maxX + 4, minZ: PAWN.minZ - 4, maxZ: PAWN.maxZ + 4 },
-  { minX: PIER.minX - 6, maxX: PIER.maxX + 6, minZ: PIER.rampMinZ - 4, maxZ: PIER.maxZ + 6 },
-  // Seawall promenade from the South avenue west to the pier entrance
-  { minX: PIER.minX - 2, maxX: ROAD_HALF + 4, minZ: 29, maxZ: 36 },
-  // Harbor water
-  { minX: -80, maxX: 80, minZ: 35, maxZ: 200 },
+  ...allExtents.map((b) => grow(b, SPACE_APRON)),
+  ...STAGES.map((st) => grow(st.box, 4)),
+  { minX: -140, maxX: 140, minZ: HARBOR.seawallZ - 1, maxZ: 200 },
 ];
 
 function overlaps(a, b) {
@@ -91,7 +109,6 @@ function layoutSkyline() {
       const box = { minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz };
       if (Math.abs(x) - hx < ROAD_HALF + 3 || Math.abs(z) - hz < ROAD_HALF + 3) continue;
       if (keepClear.some((k) => overlaps(box, k))) continue;
-      if (Math.hypot(x - STAGE.center[0], z - STAGE.center[1]) < 18) continue;
 
       const topY = setback ? h + setback.h : h;
       towers.push({ x, z, w, d, h, rotY, style, setback, topY, extras, box: { ...box, height: topY } });
@@ -103,7 +120,7 @@ function layoutSkyline() {
 const towers = layoutSkyline();
 
 /** Every solid building footprint in the city, for player slide collision + camera clamping. */
-export const buildingAABBs = [...towers.map((t) => t.box), ...spaceColliders, TONEARM_BOX];
+export const buildingAABBs = [...towers.map((t) => t.box), ...placedColliders, ...harborColliders, TONEARM_BOX];
 
 // ---------- helpers ----------
 function addMesh(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], cast = true) {
@@ -252,7 +269,7 @@ function buildStreets() {
   const poleMat = new THREE.MeshStandardMaterial({ color: "#2a2326", metalness: 0.7, roughness: 0.4 });
   const bulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc27e").multiplyScalar(1.6), toneMapped: false });
   const lamps = [];
-  const inSpace = (x, z) => builtSpaces.some((s) => x > s.bounds.minX - 1 && x < s.bounds.maxX + 1 && z > s.bounds.minZ - 1 && z < s.bounds.maxZ + 1);
+  const inSpace = (x, z) => allExtents.some((b) => x > b.minX - 1 && x < b.maxX + 1 && z > b.minZ - 1 && z < b.maxZ + 1);
   const lampAllowed = (x, z) => !inSpace(x, z) && z <= 34 && z >= -37;
 
   // East & West avenues run out to 70; the South avenue meets the seawall promenade and the
@@ -283,9 +300,6 @@ function buildStreets() {
       }
     }
   }
-
-  // Record-shop forecourt between the avenue and its wide entrance
-  addMesh(grp, new THREE.PlaneGeometry(SHOP.maxX - SHOP.minX + 2, -ROAD_HALF - 2.5 - SHOP.maxZ), pavingMat, [(SHOP.minX + SHOP.maxX) / 2, 0.022, (SHOP.maxZ - ROAD_HALF - 2.5) / 2], [-Math.PI / 2, 0, 0], false);
 
   for (const [x, z, ox, oz] of lamps) {
     const lamp = new THREE.Group();
@@ -508,39 +522,96 @@ function buildGlassSkyline() {
   return grp;
 }
 
-// ---------- Intro showcase stage ----------
-function buildIntroStage() {
-  const grp = new THREE.Group();
-  grp.name = "intro-stage";
-  grp.position.set(STAGE.center[0], 0, STAGE.center[1]);
-  grp.rotation.y = STAGE.yaw;
+// ---------- Four instrument stages (5174 stage build, warm palette) ----------
+function buildStage(w, d, color) {
   const M = getInstrumentMaterials();
+  const grp = new THREE.Group();
+  const H = stageBand.height;
   const wood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#5a3a26", dark: "#24150c", lines: 75, seed: 55, repeat: [3, 1] }), roughness: 0.5 });
-  const W = STAGE.halfW * 2;
-  const D = STAGE.halfD * 2;
-  addMesh(grp, new THREE.BoxGeometry(W, STAGE.height, D), wood, [0, STAGE.height / 2, 0]);
-  addMesh(grp, new THREE.BoxGeometry(W - 0.6, 0.08, 0.08), new THREE.MeshBasicMaterial({ color: new THREE.Color(palette.sunsetAmber).multiplyScalar(1.3), toneMapped: false }), [0, STAGE.height * 0.55, D / 2 + 0.05], [0, 0, 0], false);
-  addMesh(grp, new THREE.BoxGeometry(W + 0.1, 0.07, 0.08), M.chrome, [0, STAGE.height + 0.02, -D / 2], [0, 0, 0], false);
-
-  const y = STAGE.height;
-  const place = (obj, x, z, rot = 0) => {
-    obj.position.set(x, y, z);
-    obj.rotation.y = rot;
-    grp.add(obj);
-  };
-  place(buildStratStyleGuitar(5.2), -6.5, 2.6, 0.2);
-  place(buildPBassStyleBass(5.2), 0.4, 3.2, -0.12);
-  place(buildComboAmp(4.2), -9.4, -2.6, 0.3);
-  place(buildHeadAndCab(4.4), -3.6, -3.6, 0.1);
-  const drums = buildDrumKit();
-  drums.scale.setScalar(0.62);
-  place(drums, 5, -2.4, -0.25);
-  place(buildElectricPiano(1.3), 9.2, 1.8, -0.45);
-
-  const key = new THREE.PointLight("#ffb77a", 70, 30, 1.6);
-  key.position.set(0, 9, 6);
-  grp.add(key);
+  addMesh(grp, new THREE.BoxGeometry(w, H, d), wood, [0, H / 2, 0]);
+  for (const sz of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(w + 0.1, 0.08, 0.09), M.chrome, [0, H + 0.02, sz * (d / 2)], [0, 0, 0], false);
+  for (const sx of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(0.09, 0.08, d + 0.1), M.chrome, [sx * (w / 2), H + 0.02, 0], [0, 0, 0], false);
+  // Soft warm strip along the front lip
+  addMesh(grp, new THREE.BoxGeometry(w - 0.6, 0.08, 0.08), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.3), toneMapped: false }), [0, H * 0.58, d / 2 + 0.06], [0, 0, 0], false);
   return grp;
+}
+
+function placeOn(grp, obj, x, z, rot = 0) {
+  obj.position.set(x, stageBand.height, z);
+  obj.rotation.y = rot;
+  grp.add(obj);
+  return obj;
+}
+
+function buildGuitarStage(st) {
+  const grp = buildStage(st.size[0], st.size[1], st.color);
+  placeOn(grp, buildStratStyleGuitar(8.4), -0.6, 0.8, -0.35);
+  placeOn(grp, buildHeadAndCab(6.2), -6.4, -5.0, 0.25);
+  placeOn(grp, buildComboAmp(6.4), -1.6, -5.6, 0.04);
+  placeOn(grp, buildHeadAndCab(6.8), 6.2, -4.6, -0.28);
+  return grp;
+}
+
+function buildDrumsStage(st) {
+  const grp = buildStage(st.size[0], st.size[1], st.color);
+  placeOn(grp, buildDrumKit(), 0, 0.4, 0.35);
+  return grp;
+}
+
+function buildKeysStage(st) {
+  const grp = buildStage(st.size[0], st.size[1], st.color);
+  placeOn(grp, buildElectricPiano(1.75), -1.4, 1.6, 0.28);
+  placeOn(grp, buildComboAmp(5.6), 5.4, -2.0, -0.58);
+  placeOn(grp, buildHeadAndCab(6.4), -6.8, -4.2, 0.35);
+  return grp;
+}
+
+function buildBassStage(st) {
+  const grp = buildStage(st.size[0], st.size[1], st.color);
+  placeOn(grp, buildPBassStyleBass(8.0), -0.4, 1.0, 0.3);
+  placeOn(grp, buildHeadAndCab(7.4), -6.4, -4.8, 0.28);
+  placeOn(grp, buildHeadAndCab(7.4), 5.8, -4.8, -0.28);
+  return grp;
+}
+
+const STAGE_BUILDERS = { guitar: buildGuitarStage, drums: buildDrumsStage, keys: buildKeysStage, bass: buildBassStage };
+
+function buildStages() {
+  const grp = new THREE.Group();
+  grp.name = "instrument-stages";
+  for (const st of STAGES) {
+    const stage = STAGE_BUILDERS[st.id](st);
+    stage.name = `stage-${st.id}`;
+    stage.position.set(st.position[0], 0, st.position[1]);
+    const key = new THREE.PointLight("#ffb77a", 55, 26, 1.6);
+    key.position.set(0, 9, 6);
+    stage.add(key);
+    grp.add(stage);
+  }
+  return grp;
+}
+
+// Each space (design coordinates) plus its outer shell, moved and turned onto its site.
+function placeSpaces(spaces) {
+  const grp = new THREE.Group();
+  grp.name = "spaces";
+  const roofs = [];
+  for (const s of builtSpaces) {
+    const holder = new THREE.Group();
+    holder.name = `site-${s.slug}`;
+    holder.position.set(s.site.at[0], 0, s.site.at[1]);
+    holder.rotation.y = (s.site.turn * Math.PI) / 2;
+    const inner = new THREE.Group();
+    inner.position.set(-s.site.anchor[0], 0, -s.site.anchor[1]);
+    inner.add(spaces.groups[s.slug]);
+    const own = spaces.roofs[s.slug] ?? [];
+    const shell = buildShell(s.slug);
+    if (shell) inner.add(shell.group);
+    roofs.push({ slug: s.slug, objects: shell ? [...own, shell.roof] : own, zone: spaceInteriors[s.slug] });
+    holder.add(inner);
+    grp.add(holder);
+  }
+  return { group: grp, roofs };
 }
 
 export function buildCityWorld() {
@@ -551,9 +622,11 @@ export function buildCityWorld() {
   const plaza = buildVinylPlaza();
   root.add(plaza.group);
   root.add(buildGlassSkyline());
-  root.add(buildIntroStage());
+  root.add(buildStages());
+  root.add(buildHarbor());
   const spaces = buildSpaces();
-  root.add(spaces.group);
+  const placed = placeSpaces(spaces);
+  root.add(placed.group);
   return {
     root,
     disc: plaza.disc,
@@ -567,10 +640,7 @@ export function buildCityWorld() {
     originMonument: spaces.originMonument,
     originCube: spaces.originCube,
     steam: spaces.steam,
-    shopRoof: spaces.shopRoof,
-    laundromatRoof: spaces.laundromatRoof,
-    clubRoof: spaces.clubRoof,
-    pawnRoof: spaces.pawnRoof,
+    roofs: placed.roofs,
     stationCanopy: spaces.stationCanopy,
     washerDrums: spaces.washerDrums,
     clubLights: spaces.clubLights,

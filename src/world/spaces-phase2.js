@@ -13,7 +13,8 @@ import {
   buildDrumKit,
 } from "./instruments.js";
 
-// The six Phase-2 walkable spaces, built in world coordinates. Repeated props are
+// The six Phase-2 walkable spaces, built in their design coordinates (city.js moves
+// each into its building). Repeated props are
 // instanced (one draw call per geometry + material pair) and every geometry, material
 // and canvas texture lives on a mesh under the returned group, so disposeObject()
 // frees all of it on realm switches.
@@ -42,14 +43,28 @@ export const STATION = {
   edgeX: 59.6,
   rails: [61.4, 63.1],
   trackX: 62.25,
-  trackMinZ: -46,
-  trackMaxZ: 46,
+  trackMinZ: -43,
+  trackMaxZ: 43,
   canopyY: 8.1,
 };
 
 export const PLAZA = { minX: -14, maxX: 14, minZ: -62, maxZ: -38, fountain: [0, -50], basinR: 4.25 };
 
-export const PIER = { minX: -29.2, maxX: -18.8, cx: -24, minZ: 36, maxZ: 66, y: 0.65, rampMinZ: 34.5, rampMaxZ: 36.5, seawallZ: 36, lighthouse: [-24, 62.5] };
+// The pier now sits over an indoor basin inside its boathouse (`hall`); the quay runs
+// from the doorway to the basin edge at seawallZ.
+export const PIER = {
+  minX: -29.2,
+  maxX: -18.8,
+  cx: -24,
+  minZ: 36,
+  maxZ: 66,
+  y: 0.65,
+  rampMinZ: 34.5,
+  rampMaxZ: 36.5,
+  seawallZ: 36,
+  lighthouse: [-24, 62.5],
+  hall: { minX: -33, maxX: -15, minZ: 32.6, maxZ: 68.4, wall: 0.4 },
+};
 
 export const PAWN = { minX: 44, maxX: 60, minZ: -58, maxZ: -42, wall: 0.4, height: 5, doorMinX: 49, doorMaxX: 55 };
 
@@ -73,109 +88,127 @@ const ARCADE_Z = [-60, -56, -52, -48, -44, -40];
 const ARCADE_BENCH_Z = [-58, -50, -42];
 const PLAZA_LAMPS = [[-9.5, -60.5], [9.5, -60.5], [-9.5, -39.5], [9.5, -39.5]];
 
-export const phase2Colliders = [
+export const phase2Colliders = {
   // Laundromat shell (wide entrance left open), washer banks, folding tables, chairs, dispenser
-  aabb(LAUNDRY.minX, LAUNDRY.doorMinX, LAUNDRY.maxZ - LT, LAUNDRY.maxZ, LAUNDRY.height),
-  aabb(LAUNDRY.doorMaxX, LAUNDRY.maxX, LAUNDRY.maxZ - LT, LAUNDRY.maxZ, LAUNDRY.height),
-  aabb(LAUNDRY.minX, LAUNDRY.minX + LT, LAUNDRY.minZ, LAUNDRY.maxZ, LAUNDRY.height),
-  aabb(LAUNDRY.maxX - LT, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.maxZ, LAUNDRY.height),
-  aabb(LAUNDRY.minX, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.minZ + LT, LAUNDRY.height),
-  aabb(-63.65, -62.6, -19.2, -8.8, 2.2),
-  aabb(-62.5, -50.95, -20.65, -19.6, 2.5),
-  aabb(-60.2, -54.8, -15.8, -14.6, 1.0),
-  aabb(-51.1, -50.35, -16.9, -9.6, 1.0),
-  aabb(-51.25, -50.35, -19.3, -17.8, 2.0),
+  "laundromat-2am": [
+    aabb(LAUNDRY.minX, LAUNDRY.doorMinX, LAUNDRY.maxZ - LT, LAUNDRY.maxZ, LAUNDRY.height),
+    aabb(LAUNDRY.doorMaxX, LAUNDRY.maxX, LAUNDRY.maxZ - LT, LAUNDRY.maxZ, LAUNDRY.height),
+    aabb(LAUNDRY.minX, LAUNDRY.minX + LT, LAUNDRY.minZ, LAUNDRY.maxZ, LAUNDRY.height),
+    aabb(LAUNDRY.maxX - LT, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.maxZ, LAUNDRY.height),
+    aabb(LAUNDRY.minX, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.minZ + LT, LAUNDRY.height),
+    aabb(-63.65, -62.6, -19.2, -8.8, 2.2),
+    aabb(-62.5, -50.95, -20.65, -19.6, 2.5),
+    aabb(-60.2, -54.8, -15.8, -14.6, 1.0),
+    aabb(-51.1, -50.35, -16.9, -9.6, 1.0),
+    aabb(-51.25, -50.35, -19.3, -17.8, 2.0),
+  ],
 
   // Underground club shell, columns, ramp rails, DJ booth, speaker stacks, banquettes
-  aabb(CLUB.minX, CLUB.doorMinX, CLUB.maxZ - CT, CLUB.maxZ, CLUB.height),
-  aabb(CLUB.doorMaxX, CLUB.maxX, CLUB.maxZ - CT, CLUB.maxZ, CLUB.height),
-  aabb(CLUB.minX, CLUB.minX + CT, CLUB.minZ, CLUB.maxZ, CLUB.height),
-  aabb(CLUB.maxX - CT, CLUB.maxX, CLUB.minZ, CLUB.maxZ, CLUB.height),
-  aabb(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.minZ + CT, CLUB.height),
-  column(-56.8, -47, 0.45, CLUB.height),
-  column(-47.2, -47, 0.45, CLUB.height),
-  column(-56.8, -52.5, 0.45, CLUB.height),
-  column(-47.2, -52.5, 0.45, CLUB.height),
-  aabb(CLUB.doorMinX - 0.25, CLUB.doorMinX, CLUB.descentMinZ, CLUB.maxZ, 1.0),
-  aabb(CLUB.doorMaxX, CLUB.doorMaxX + 0.25, CLUB.descentMinZ, CLUB.maxZ, 1.0),
-  aabb(-54.5, -49.5, -56.4, -54.6, 1.2),
-  aabb(-57.6, -55.4, -57.55, -55.4, 3.8),
-  aabb(-48.6, -46.4, -57.55, -55.4, 3.8),
-  aabb(CLUB.minX + CT, -58.3, -55.2, -43.8, 1.2),
-  aabb(-45.7, CLUB.maxX - CT, -55.2, -43.8, 1.2),
+  "underground-club": [
+    aabb(CLUB.minX, CLUB.doorMinX, CLUB.maxZ - CT, CLUB.maxZ, CLUB.height),
+    aabb(CLUB.doorMaxX, CLUB.maxX, CLUB.maxZ - CT, CLUB.maxZ, CLUB.height),
+    aabb(CLUB.minX, CLUB.minX + CT, CLUB.minZ, CLUB.maxZ, CLUB.height),
+    aabb(CLUB.maxX - CT, CLUB.maxX, CLUB.minZ, CLUB.maxZ, CLUB.height),
+    aabb(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.minZ + CT, CLUB.height),
+    column(-56.8, -47, 0.45, CLUB.height),
+    column(-47.2, -47, 0.45, CLUB.height),
+    column(-56.8, -52.5, 0.45, CLUB.height),
+    column(-47.2, -52.5, 0.45, CLUB.height),
+    aabb(CLUB.doorMinX - 0.25, CLUB.doorMinX, CLUB.descentMinZ, CLUB.maxZ, 1.0),
+    aabb(CLUB.doorMaxX, CLUB.doorMaxX + 0.25, CLUB.descentMinZ, CLUB.maxZ, 1.0),
+    aabb(-54.5, -49.5, -56.4, -54.6, 1.2),
+    aabb(-57.6, -55.4, -57.55, -55.4, 3.8),
+    aabb(-48.6, -46.4, -57.55, -55.4, 3.8),
+    aabb(CLUB.minX + CT, -58.3, -55.2, -43.8, 1.2),
+    aabb(-45.7, CLUB.maxX - CT, -55.2, -43.8, 1.2),
+  ],
 
   // Elevated platform: ticket hall under the north deck, deck + track piers (the East
   // avenue stays open underneath), canopy columns standing on the deck piers
-  aabb(D.minX, D.maxX, STATION.hall.minZ, STATION.hall.maxZ, D.y),
-  ...DECK_BENTS.flatMap((z) => [column(53, z, 0.4, STATION.canopyY), column(59, z, 0.4, D.y), column(STATION.trackX, z, 0.5, 4.2)]),
-  ...TRACK_BENTS.map((z) => column(STATION.trackX, z, 0.5, 4.2)),
-  column(53, -15.4, 0.4, STATION.canopyY),
+  "elevated-train-platform": [
+    aabb(D.minX, D.maxX, STATION.hall.minZ, STATION.hall.maxZ, D.y),
+    ...DECK_BENTS.flatMap((z) => [column(53, z, 0.4, STATION.canopyY), column(59, z, 0.4, D.y), column(STATION.trackX, z, 0.5, 4.2)]),
+    ...TRACK_BENTS.map((z) => column(STATION.trackX, z, 0.5, 4.2)),
+    column(53, -15.4, 0.4, STATION.canopyY),
+  ],
 
   // Rain plaza: fountain basin, arcade pillars + back walls, wet stone benches, lamps
-  aabb(-PLAZA.basinR, PLAZA.basinR, PLAZA.fountain[1] - PLAZA.basinR, PLAZA.fountain[1] + PLAZA.basinR, 1.4),
-  ...[-1, 1].flatMap((sg) => [
+  "rain-soaked-plaza": [
+    aabb(-PLAZA.basinR, PLAZA.basinR, PLAZA.fountain[1] - PLAZA.basinR, PLAZA.fountain[1] + PLAZA.basinR, 1.4),
+    ...[-1, 1].flatMap((sg) => [
     ...ARCADE_Z.flatMap((z) => [column(sg * 11.2, z, 0.18, 3.8), column(sg * 13.8, z, 0.18, 3.8)]),
     ...ARCADE_BENCH_Z.map((z) => aabb(Math.min(sg * 12.6, sg * 13.4), Math.max(sg * 12.6, sg * 13.4), z - 1.2, z + 1.2, 1.0)),
     aabb(Math.min(sg * 14, sg * 14.4), Math.max(sg * 14, sg * 14.4), PLAZA.minZ, PLAZA.maxZ, 4.2),
-  ]),
-  ...PLAZA_LAMPS.map(([x, z]) => column(x, z, 0.22, 4.5)),
+    ]),
+    ...PLAZA_LAMPS.map(([x, z]) => column(x, z, 0.22, 4.5)),
+  ],
 
-  // Pier: seawall either side of the pier entrance, pier side rails, end rail, lighthouse, benches
-  aabb(-75, PIER.minX, 35.5, 36.5, 1.4),
-  aabb(PIER.maxX, 75, 35.5, 36.5, 1.4),
-  aabb(PIER.minX - 0.6, PIER.minX, PIER.minZ, PIER.maxZ + 0.6, 1.8),
-  aabb(PIER.maxX, PIER.maxX + 0.6, PIER.minZ, PIER.maxZ + 0.6, 1.8),
-  aabb(PIER.minX - 0.6, PIER.maxX + 0.6, PIER.maxZ, PIER.maxZ + 0.6, 1.8),
-  aabb(PIER.lighthouse[0] - 2.6, PIER.lighthouse[0] + 2.6, PIER.lighthouse[1] - 2.6, PIER.lighthouse[1] + 2.6, 18),
-  aabb(PIER.cx - 4.95, PIER.cx - 4.05, 54.8, 57.2, 1.6),
-  aabb(PIER.cx + 4.05, PIER.cx + 4.95, 54.8, 57.2, 1.6),
+  // Pier: basin wall either side of the pier entrance, pier side rails, end rail, lighthouse, benches
+  "pier-lighthouse": [
+    aabb(PIER.hall.minX, PIER.minX, 35.5, 36.5, 1.4),
+    aabb(PIER.maxX, PIER.hall.maxX, 35.5, 36.5, 1.4),
+    aabb(PIER.minX - 0.6, PIER.minX, PIER.minZ, PIER.maxZ + 0.6, 1.8),
+    aabb(PIER.maxX, PIER.maxX + 0.6, PIER.minZ, PIER.maxZ + 0.6, 1.8),
+    aabb(PIER.minX - 0.6, PIER.maxX + 0.6, PIER.maxZ, PIER.maxZ + 0.6, 1.8),
+    aabb(PIER.lighthouse[0] - 2.6, PIER.lighthouse[0] + 2.6, PIER.lighthouse[1] - 2.6, PIER.lighthouse[1] + 2.6, 18),
+    aabb(PIER.cx - 4.95, PIER.cx - 4.05, 54.8, 57.2, 1.6),
+    aabb(PIER.cx + 4.05, PIER.cx + 4.95, 54.8, 57.2, 1.6),
+  ],
 
   // Pawn shop shell (wide entrance), window displays, counter, amp stack, drum/piano corner, wall racks
-  aabb(PAWN.minX, PAWN.doorMinX, PAWN.maxZ - PT, PAWN.maxZ, PAWN.height),
-  aabb(PAWN.doorMaxX, PAWN.maxX, PAWN.maxZ - PT, PAWN.maxZ, PAWN.height),
-  aabb(PAWN.minX, PAWN.minX + PT, PAWN.minZ, PAWN.maxZ, PAWN.height),
-  aabb(PAWN.maxX - PT, PAWN.maxX, PAWN.minZ, PAWN.maxZ, PAWN.height),
-  aabb(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.minZ + PT, PAWN.height),
-  aabb(44.4, 48.6, -43.6, -42.4, 1.0),
-  aabb(55.4, 59.6, -43.6, -42.4, 1.0),
-  aabb(53.2, 58.6, -51.6, -50.4, 1.1),
-  aabb(58.4, 59.6, -49.6, -44.2, 2.2),
-  aabb(54.8, 59.6, -57.6, -53, 1.8),
-  aabb(44.4, 44.85, -56.2, -44.2, 2.6),
-  aabb(44.4, 54.6, -57.6, -57.15, 2.6),
-  aabb(45.9, 49.0, -49.0, -47.9, 1.3),
-  aabb(45.6, 48.0, -52.2, -50.0, 1.9),
-  aabb(48.35, 49.05, -54.25, -52.75, 1.2),
-  aabb(45.75, 46.95, -54.35, -53.15, 0.6),
-];
+  "pawn-shop": [
+    aabb(PAWN.minX, PAWN.doorMinX, PAWN.maxZ - PT, PAWN.maxZ, PAWN.height),
+    aabb(PAWN.doorMaxX, PAWN.maxX, PAWN.maxZ - PT, PAWN.maxZ, PAWN.height),
+    aabb(PAWN.minX, PAWN.minX + PT, PAWN.minZ, PAWN.maxZ, PAWN.height),
+    aabb(PAWN.maxX - PT, PAWN.maxX, PAWN.minZ, PAWN.maxZ, PAWN.height),
+    aabb(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.minZ + PT, PAWN.height),
+    aabb(44.4, 48.6, -43.6, -42.4, 1.0),
+    aabb(55.4, 59.6, -43.6, -42.4, 1.0),
+    aabb(53.2, 58.6, -51.6, -50.4, 1.1),
+    aabb(58.4, 59.6, -49.6, -44.2, 2.2),
+    aabb(54.8, 59.6, -57.6, -53, 1.8),
+    aabb(44.4, 44.85, -56.2, -44.2, 2.6),
+    aabb(44.4, 54.6, -57.6, -57.15, 2.6),
+    aabb(45.9, 49.0, -49.0, -47.9, 1.3),
+    aabb(45.6, 48.0, -52.2, -50.0, 1.9),
+    aabb(48.35, 49.05, -54.25, -52.75, 1.2),
+    aabb(45.75, 46.95, -54.35, -53.15, 0.6),
+  ],
+};
 
 /**
- * Walkable heights for the Phase-2 spaces, or null for the plain street.
+ * Walkable heights per Phase-2 space (design coordinates), or null for the plain floor.
  * `fromY` is the player's current ground height: the elevated deck only counts as
- * ground when you are already up on it (via the ramp), so the East avenue under the
- * viaduct stays walkable at street level.
+ * ground when you are already up on it (via the ramp), so the hall floor under the
+ * deck stays walkable.
  */
-export function phase2GroundAt(x, z, fromY = Infinity) {
-  if (x >= CLUB.doorMinX && x <= CLUB.doorMaxX) {
+export const phase2Ground = {
+  "underground-club"(x, z) {
+    if (x < CLUB.doorMinX || x > CLUB.doorMaxX) return null;
     if (z > CLUB.stoopMaxZ && z <= CLUB.entryMaxZ) return (CLUB.stoopY * (CLUB.entryMaxZ - z)) / (CLUB.entryMaxZ - CLUB.stoopMaxZ);
     if (z >= CLUB.maxZ && z <= CLUB.stoopMaxZ) return CLUB.stoopY;
     if (z >= CLUB.descentMinZ && z < CLUB.maxZ) return (CLUB.stoopY * (z - CLUB.descentMinZ)) / (CLUB.maxZ - CLUB.descentMinZ);
-  }
-  if (x >= D.minX && x <= D.maxX && z >= D.minZ && z <= D.maxZ) return fromY > D.y / 2 ? D.y : null;
-  const r = STATION.ramp;
-  if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * D.y;
-  if (x >= PIER.minX && x <= PIER.maxX) {
+    return null;
+  },
+  "elevated-train-platform"(x, z, fromY = Infinity) {
+    if (x >= D.minX && x <= D.maxX && z >= D.minZ && z <= D.maxZ) return fromY > D.y / 2 ? D.y : null;
+    const r = STATION.ramp;
+    if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * D.y;
+    return null;
+  },
+  "pier-lighthouse"(x, z) {
+    if (x < PIER.minX || x > PIER.maxX) return null;
     if (z >= PIER.rampMinZ && z < PIER.rampMaxZ) return ((z - PIER.rampMinZ) / (PIER.rampMaxZ - PIER.rampMinZ)) * PIER.y;
     if (z >= PIER.rampMaxZ && z <= PIER.maxZ) return PIER.y;
-  }
-  return null;
-}
+    return null;
+  },
+};
 
 // Train timetable: dwell at the platform, run out to a terminus, lay over, return.
 const TRAIN_LEG = 9;
 const TRAIN_DWELL = 7;
 const TRAIN_LAYOVER = 5;
-const TRAIN_REACH = 33;
+const TRAIN_REACH = 31;
 const TRAIN_CYCLE = 2 * (TRAIN_DWELL + 2 * TRAIN_LEG + TRAIN_LAYOVER);
 
 function ease(t) {
@@ -1133,6 +1166,42 @@ function lighthouseBands() {
   });
 }
 
+function harborWater() {
+  return new THREE.MeshPhysicalMaterial({ color: "#121a1e", roughness: 0.1, metalness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.12, envMapIntensity: 0.45 });
+}
+
+// Low stone wall with steel posts and two rails along z = zc, from x0 to x1.
+function railedWall(grp, B, K, stone, x0, x1, zc) {
+  boxBetween(grp, stone, x0, x1, 0, 0.55, zc - 0.4, zc + 0.4, true);
+  const n = Math.max(1, Math.floor((x1 - x0) / 2.5));
+  for (let i = 0; i <= n; i++) {
+    const x = x0 + 0.4 + i * ((x1 - x0 - 0.8) / n);
+    B.add(K.postGeo, K.darkSteel, null, [x, 1.05, zc], [0, 0, 0], [1, 1, 1]);
+  }
+  boxBetween(grp, K.darkSteel, x0 + 0.4, x1 - 0.4, 1.52, 1.58, zc - 0.03, zc + 0.03);
+  boxBetween(grp, K.darkSteel, x0 + 0.4, x1 - 0.4, 1.0, 1.04, zc - 0.02, zc + 0.02);
+}
+
+/** The city harbor (world coordinates): dark water, the quay and one continuous seawall. */
+export const HARBOR = { seawallZ: 36, halfWidth: 100, quayZ: 34 };
+
+export const harborColliders = [aabb(-HARBOR.halfWidth, HARBOR.halfWidth, HARBOR.seawallZ - 0.5, HARBOR.seawallZ + 0.5, 1.4)];
+
+export function buildHarbor() {
+  const grp = new THREE.Group();
+  grp.name = "harbor";
+  const B = makeBatcher();
+  const K = { darkSteel: std({ color: "#2a2326", metalness: 0.7, roughness: 0.4 }), postGeo: new THREE.CylinderGeometry(0.04, 0.05, 1.0, 6) };
+  const W = HARBOR.halfWidth * 2;
+  addMesh(grp, new THREE.PlaneGeometry(W + 60, 104), harborWater(), [0, 0.04, 88], [-Math.PI / 2, 0, 0]);
+  const quay = std({ map: concreteTexture({ repeat: [40, 1], seed: 71 }), color: "#a8928a", roughness: 0.5 });
+  addMesh(grp, new THREE.PlaneGeometry(W, 3), quay, [0, 0.022, HARBOR.quayZ], [-Math.PI / 2, 0, 0]);
+  const wallStone = std({ map: concreteTexture({ repeat: [28, 1], seed: 72 }), color: "#8a7c76", roughness: 0.7 });
+  railedWall(grp, B, K, wallStone, -HARBOR.halfWidth, HARBOR.halfWidth, HARBOR.seawallZ);
+  B.flush(grp);
+  return grp;
+}
+
 function buildPier(K) {
   const grp = new THREE.Group();
   grp.name = "space-pier-lighthouse";
@@ -1140,22 +1209,15 @@ function buildPier(K) {
   const B = makeBatcher();
   const y = P.y;
 
-  // Dark harbor water and the stone quay / seawall
-  const water = new THREE.MeshPhysicalMaterial({ color: "#121a1e", roughness: 0.1, metalness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.12, envMapIntensity: 0.45 });
-  addMesh(grp, new THREE.PlaneGeometry(150, 104), water, [0, 0.04, 88], [-Math.PI / 2, 0, 0]);
-  const quay = std({ map: concreteTexture({ repeat: [30, 1], seed: 71 }), color: "#a8928a", roughness: 0.5 });
-  addMesh(grp, new THREE.PlaneGeometry(150, 3), quay, [0, 0.022, 34], [-Math.PI / 2, 0, 0]);
-  const wallStone = std({ map: concreteTexture({ repeat: [20, 1], seed: 72 }), color: "#8a7c76", roughness: 0.7 });
-  for (const [x0, x1] of [[-75, P.minX], [P.maxX, 75]]) {
-    boxBetween(grp, wallStone, x0, x1, 0, 0.55, 35.6, 36.4, true);
-    const n = Math.floor((x1 - x0) / 2.5);
-    for (let i = 0; i <= n; i++) {
-      const x = x0 + 0.4 + i * ((x1 - x0 - 0.8) / n);
-      B.add(K.postGeo, K.darkSteel, null, [x, 1.05, 36], [0, 0, 0], [1, 1, 1]);
-    }
-    boxBetween(grp, K.darkSteel, x0 + 0.4, x1 - 0.4, 1.52, 1.58, 35.97, 36.03);
-    boxBetween(grp, K.darkSteel, x0 + 0.4, x1 - 0.4, 1.0, 1.04, 35.98, 36.02);
-  }
+  // Indoor basin: dark water around the pier, a stone quay inside the doorway, and a low
+  // railed basin wall either side of the pier entrance
+  const H = P.hall;
+  const water = harborWater();
+  addMesh(grp, new THREE.PlaneGeometry(H.maxX - H.minX - 2 * H.wall, H.maxZ - H.wall - P.seawallZ), water, [P.cx, 0.04, (P.seawallZ + H.maxZ - H.wall) / 2], [-Math.PI / 2, 0, 0]);
+  const quay = std({ map: concreteTexture({ repeat: [6, 1], seed: 71 }), color: "#a8928a", roughness: 0.5 });
+  addMesh(grp, new THREE.PlaneGeometry(H.maxX - H.minX - 2 * H.wall, P.seawallZ - H.minZ - H.wall), quay, [P.cx, 0.022, (H.minZ + H.wall + P.seawallZ) / 2], [-Math.PI / 2, 0, 0]);
+  const wallStone = std({ map: concreteTexture({ repeat: [4, 1], seed: 72 }), color: "#8a7c76", roughness: 0.7 });
+  for (const [x0, x1] of [[H.minX + H.wall, P.minX], [P.maxX, H.maxX - H.wall]]) railedWall(grp, B, K, wallStone, x0, x1, P.seawallZ);
 
   // Weathered timber boardwalk + entry ramp
   const planks = std({ map: woodTexture({ light: "#8f7a66", dark: "#4a3a2e", lines: 64, seed: 181, vertical: true, repeat: [1, 8] }), roughness: 0.75 });
@@ -1275,6 +1337,8 @@ function buildPier(K) {
   const beacon = new THREE.Group();
   beacon.name = "lighthouse-beam";
   beacon.position.set(lx, lampY, lz);
+  // Indoors the sweep is scaled down so the beam stays inside the boathouse.
+  beacon.scale.setScalar(0.4);
   for (const sg of [-1, 1]) {
     addMesh(beacon, wide, beam1, [sg * 7, -0.6, 0], [0, 0, sg * Math.PI / 2 + sg * 0.035]);
     addMesh(beacon, core, beam2, [sg * 6, -0.4, 0], [0, 0, sg * Math.PI / 2 + sg * 0.03]);
@@ -1530,19 +1594,21 @@ export function buildPhase2Spaces() {
   const plaza = buildPlaza(K);
   const pier = buildPier(K);
   const pawn = buildPawnShop(K, M);
-  const group = new THREE.Group();
-  group.name = "phase2-spaces";
-  group.add(laundry.group, club.group, station.group, plaza.group, pier.group, pawn.group);
   return {
-    group,
-    laundromatRoof: laundry.roof,
+    groups: {
+      "laundromat-2am": laundry.group,
+      "underground-club": club.group,
+      "elevated-train-platform": station.group,
+      "rain-soaked-plaza": plaza.group,
+      "pier-lighthouse": pier.group,
+      "pawn-shop": pawn.group,
+    },
+    roofs: { "laundromat-2am": [laundry.roof], "underground-club": [club.roof], "pawn-shop": [pawn.roof] },
     washerDrums: laundry.drums,
-    clubRoof: club.roof,
     clubLights: club.lights,
     stationCanopy: station.canopy,
     trainGroup: station.train,
     rainLines: plaza.rain,
     lighthouseBeam: pier.beam,
-    pawnRoof: pawn.roof,
   };
 }

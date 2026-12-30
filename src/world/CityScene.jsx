@@ -6,23 +6,19 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, groundHeightAt, TONEARM, STAGE } from "./city.js";
-import { SHOP, ROOFTOP, LAUNDRY, CLUB, STATION, PAWN, trainZAt } from "./spaces.js";
+import { buildCityWorld, disposeObject, buildingAABBs, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
+import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
-import { worldState } from "./input.js";
+import { placeStartView } from "./placeView.js";
+import { input, worldState } from "./input.js";
 import { turntable, vinylPortal, originMonument, spaces, palette } from "../config.js";
+import { siteToWorld, siteYaw } from "../sites.js";
 import { placeAt, isInside } from "../places.js";
 import { smoothstep } from "../mix.js";
 import { listener } from "../audio/engine.js";
 
 const noRaycast = () => null;
-
-function stageWorld(lx, lz, y) {
-  const c = Math.cos(STAGE.yaw);
-  const s = Math.sin(STAGE.yaw);
-  return [STAGE.center[0] + lx * c + lz * s, y, STAGE.center[1] - lx * s + lz * c];
-}
 
 function figureCam(angle) {
   const p = [0, 23];
@@ -33,28 +29,47 @@ function figureCam(angle) {
   };
 }
 
+// Space shots are framed in each space's design coordinates and moved with its building.
+function placedShot(slug, { player, facing, cam }) {
+  const site = SPACE_SITES[slug];
+  const at = (x, y, z) => {
+    const [wx, wz] = siteToWorld(site, x, z);
+    return [wx, y, wz];
+  };
+  return {
+    player: siteToWorld(site, player[0], player[1]),
+    facing: siteYaw(site, facing),
+    cam: { pos: at(...cam.pos), target: at(...cam.target), fov: cam.fov },
+  };
+}
+
 // Deterministic views for automated visual checks (?shot=...).
 export const CITY_SHOTS = {
   wide: { player: [0, 11.5], facing: Math.PI, dist: 82, yaw: 0.1, pitch: 0.4 },
   city: { player: [0, 11.5], cam: { pos: [0, 16, 48], target: [0, 20, -48], fov: 48 } },
-  rooftop: { player: [27, 22], facing: 2.4, cam: { pos: [10, 15, 42], target: [28, 4.5, 22], fov: 44 } },
-  noodle: { player: [-28, 12], facing: Math.PI, cam: { pos: [-28, 4.2, -1], target: [-28, 2.6, 16], fov: 50 } },
-  "record-shop": { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } },
-  turntable: { player: [13.5, -11.5], facing: 2.2, cam: { pos: [9, 6.5, -4], target: [17.5, 1.2, -14.5], fov: 44 } },
-  guitar: { player: stageWorld(-12, 8, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(-5.4, 9, 6.5), target: stageWorld(-5.4, 2.6, 1.4), fov: 40 } },
-  bass: { player: stageWorld(8, 9, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(1.8, 10, 6.8), target: stageWorld(1.8, 3.2, 1.4), fov: 40 } },
-  amps: { player: stageWorld(-14, 8, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(-6.5, 8, 4.5), target: stageWorld(-6.5, -3, 2.6), fov: 44 } },
-  "laundromat-2am": { player: [-57, -11], facing: Math.PI, cam: { pos: [-54.5, 14, 1.5], target: [-57, 0.4, -14.5], fov: 50 } },
-  "underground-club": { player: [-52, -47], facing: Math.PI, cam: { pos: [-52, 15.5, -33.5], target: [-52, 0.4, -50.5], fov: 52 } },
-  "elevated-train-platform": { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 15, -27], target: [56, 4.5, -1], fov: 46 } },
-  "rain-soaked-plaza": { player: [0, -43], facing: Math.PI, cam: { pos: [0, 11, -24], target: [0, 1.2, -52], fov: 52 } },
-  "pier-lighthouse": { player: [-24, 44], facing: 0, cam: { pos: [-24, 6, 30], target: [-24, 5.5, 58], fov: 52 } },
-  "pawn-shop": { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } },
+  rooftop: placedShot("rooftop", { player: [27, 22], facing: 2.4, cam: { pos: [10, 17, 42], target: [28, 4.5, 22], fov: 44 } }),
+  noodle: placedShot("noodle-alley", { player: [-28, 12], facing: Math.PI, cam: { pos: [-28, 3, 5.6], target: [-28, 2.6, 20], fov: 56 } }),
+  "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
+  turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
+  guitar: { player: [33, 30], facing: Math.PI, cam: { pos: [24, 9, 36], target: [25.4, 3, 20.8], fov: 42 } },
+  amps: { player: [35, 30], facing: Math.PI, cam: { pos: [26, 8, 31], target: [26, 4, 15], fov: 46 } },
+  drums: { player: [-17, 31], facing: Math.PI, cam: { pos: [-24, 7, 34], target: [-26, 2, 22], fov: 44 } },
+  keys: { player: [-15, -14], facing: Math.PI, cam: { pos: [-19, 10, -2], target: [-24.5, 2.5, -23], fov: 44 } },
+  bass: { player: [33, -12], facing: Math.PI, cam: { pos: [24, 9, -6], target: [25.6, 3, -21], fov: 42 } },
+  "laundromat-2am": placedShot("laundromat-2am", { player: [-57, -11], facing: Math.PI, cam: { pos: [-54.5, 14, 1.5], target: [-57, 0.4, -14.5], fov: 50 } }),
+  "underground-club": placedShot("underground-club", { player: [-52, -47], facing: Math.PI, cam: { pos: [-52, 15.5, -33.5], target: [-52, 0.4, -50.5], fov: 52 } }),
+  "elevated-train-platform": placedShot("elevated-train-platform", { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 17, -27], target: [56, 4.5, -1], fov: 46 } }),
+  "rain-soaked-plaza": placedShot("rain-soaked-plaza", { player: [0, -43], facing: Math.PI, cam: { pos: [0, 14.5, -39.5], target: [0, 1.2, -54], fov: 58 } }),
+  "pier-lighthouse": placedShot("pier-lighthouse", { player: [-24, 44], facing: 0, cam: { pos: [-24, 7, 34.2], target: [-24, 6, 58], fov: 56 } }),
+  "pawn-shop": placedShot("pawn-shop", { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } }),
   "figure-front": figureCam(0),
   "figure-side": figureCam(Math.PI / 2),
   "figure-threequarter": figureCam(Math.PI / 4),
   "figure-back": figureCam(Math.PI),
 };
+
+// Shots that show a space from above hide its roof.
+const SHOT_SPACE = { noodle: "noodle-alley" };
 
 // Warm golden-hour environment so glass towers and clearcoat finishes pick up sunset reflections.
 export function SunsetEnv({ intensity = 1 }) {
@@ -190,17 +205,18 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const level = useRef(null);
   const groundAt = useMemo(() => (x, z) => groundHeightAt(x, z, level.current ? level.current.groundY : Infinity), []);
 
-  const spawnYaw = useMemo(() => {
+  // A ?place= deep link spawns at the space's own spawn and starts the camera inside.
+  const startView = useMemo(() => {
     const space = initialPlace ? spaces.find((sp) => sp.slug === initialPlace) : null;
-    return space?.spawnYaw !== undefined && space.spawn === spawn.position ? space.spawnYaw : spawn.yaw;
-  }, [initialPlace, spawn.position, spawn.yaw]);
+    return space?.spawn === spawn.position ? placeStartView(space.slug) : spawn;
+  }, [initialPlace, spawn]);
 
   const rig = usePlayerRig({
     memoryKey: initialPlace || "city",
     start: spawn.position,
-    startDistance: spawn.dist,
-    startYaw: spawnYaw,
-    startPitch: spawn.pitch,
+    startDistance: startView.dist,
+    startYaw: startView.yaw,
+    startPitch: startView.pitch,
     groundAt,
     colliders: buildingAABBs,
     reducedMotion,
@@ -242,7 +258,8 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     const a = anim.current;
     a.time += dt;
     const p = rig.state.pos;
-    const frozen = Boolean(rig.state.shot);
+    // Shots and the pre-launch view never trigger walk-on interactions.
+    const frozen = Boolean(rig.state.shot) || !input.enabled;
 
     // Giant vinyl: steady slow spin while playing, smooth deceleration to a full stop when paused.
     const spinTarget = paused ? 0 : reducedMotion ? turntable.reducedMotionSpin : turntable.playingSpin;
@@ -320,11 +337,14 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       s.scale.setScalar(0.5 + t * 1.1);
     }
 
-    world.shopRoof.visible = !isInside(SHOP, p.x, p.z, -0.2);
-    world.laundromatRoof.visible = shot !== "laundromat-2am" && !isInside(LAUNDRY, p.x, p.z, -0.2);
-    world.clubRoof.visible = shot !== "underground-club" && !isInside(CLUB, p.x, p.z, -0.2);
-    world.pawnRoof.visible = shot !== "pawn-shop" && !isInside(PAWN, p.x, p.z, -0.2);
-    world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, p.x, p.z));
+    // Building roofs hide while you are inside (or a shot looks down into that space).
+    const shotSpace = SHOT_SPACE[shot] ?? shot;
+    for (const r of world.roofs) {
+      const show = shotSpace !== r.slug && !isInside(r.zone, p.x, p.z, -0.2);
+      for (const o of r.objects) o.visible = show;
+    }
+    const [sx, sz] = spaceLocal("elevated-train-platform", p.x, p.z);
+    world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, sx, sz));
 
     // Phase-2 ambient motion (reduced motion: beam slows, everything else holds still)
     world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);

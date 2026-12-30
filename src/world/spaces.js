@@ -2,12 +2,13 @@ import * as THREE from "three";
 import { palette, originMonument } from "../config.js";
 import { woodTexture, brickTexture, cobbleTexture, sleeveAtlasTexture, glowTexture } from "./textures.js";
 import { getInstrumentMaterials, buildStratStyleGuitar, buildPBassStyleBass, buildComboAmp } from "./instruments.js";
-import { buildPhase2Spaces, phase2Colliders, phase2GroundAt } from "./spaces-phase2.js";
+import { buildPhase2Spaces, phase2Colliders, phase2Ground } from "./spaces-phase2.js";
 
 export { LAUNDRY, CLUB, STATION, PLAZA, PIER, PAWN, trainZAt } from "./spaces-phase2.js";
 
-// The three Phase-1 walkable spaces, built in world coordinates (Phase-2 spaces live
-// in spaces-phase2.js and are combined here).
+// The three Phase-1 walkable spaces, built in their design coordinates (Phase-2 spaces
+// live in spaces-phase2.js and are combined here). city.js moves each one into its
+// building with the `site` from config.js.
 
 export const ROOFTOP = {
   deck: { minX: 20, maxX: 36, minZ: 15, maxZ: 29, y: 4 },
@@ -25,40 +26,49 @@ function aabb(minX, maxX, minZ, maxZ, height) {
 }
 
 const T = SHOP.wall;
-export const spaceColliders = [
-  aabb(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ, ROOFTOP.deck.y),
+// Solid boxes per space, in design coordinates.
+export const spaceColliders = {
+  rooftop: [aabb(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ, ROOFTOP.deck.y)],
   // Noodle alley flanking blocks (noodle shop recess left open), counter, crates
-  aabb(-41, ALLEY.minX, ALLEY.minZ, ALLEY.maxZ, 8),
-  aabb(ALLEY.maxX, -15, ALLEY.minZ, 13, 7.5),
-  aabb(ALLEY.maxX, -15, 21, ALLEY.maxZ, 7.5),
-  aabb(-21, -15, 13, 21, 7.5),
-  aabb(-25, -24, 13.4, 20.6, 1.1),
-  aabb(-31, -29.6, 27, 29.6, 1.6),
-  aabb(-26.4, -25, 8.6, 10.2, 1.2),
+  "noodle-alley": [
+    aabb(-41, ALLEY.minX, ALLEY.minZ, ALLEY.maxZ, 8),
+    aabb(ALLEY.maxX, -15, ALLEY.minZ, 13, 7.5),
+    aabb(ALLEY.maxX, -15, 21, ALLEY.maxZ, 7.5),
+    aabb(-21, -15, 13, 21, 7.5),
+    aabb(-25, -24, 13.4, 20.6, 1.1),
+    aabb(-31, -29.6, 27, 29.6, 1.6),
+    aabb(-26.4, -25, 8.6, 10.2, 1.2),
+  ],
   // Record shop shell (wide entrance gap), bins, booth glass, counter
-  aabb(SHOP.minX, SHOP.doorMinX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
-  aabb(SHOP.doorMaxX, SHOP.maxX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
-  aabb(SHOP.minX, SHOP.minX + T, SHOP.minZ, SHOP.maxZ, SHOP.height),
-  aabb(SHOP.maxX - T, SHOP.maxX, SHOP.minZ, SHOP.maxZ, SHOP.height),
-  aabb(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.minZ + T, SHOP.height),
-  aabb(21.6, 29.4, -23.1, -21.9, 1.0),
-  aabb(21.6, 29.4, -27.1, -25.9, 1.0),
-  aabb(BOOTH.minX, BOOTH.minX + 0.1, BOOTH.minZ, BOOTH.maxZ, 3),
-  aabb(BOOTH.minX, BOOTH.doorMinX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
-  aabb(BOOTH.doorMaxX, BOOTH.maxX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
-  aabb(30.2, 33, -21.2, -19.9, 1.1),
+  "record-shop": [
+    aabb(SHOP.minX, SHOP.doorMinX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.doorMaxX, SHOP.maxX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.minX, SHOP.minX + T, SHOP.minZ, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.maxX - T, SHOP.maxX, SHOP.minZ, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.minZ + T, SHOP.height),
+    aabb(21.6, 29.4, -23.1, -21.9, 1.0),
+    aabb(21.6, 29.4, -27.1, -25.9, 1.0),
+    aabb(BOOTH.minX, BOOTH.minX + 0.1, BOOTH.minZ, BOOTH.maxZ, 3),
+    aabb(BOOTH.minX, BOOTH.doorMinX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
+    aabb(BOOTH.doorMaxX, BOOTH.maxX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
+    aabb(30.2, 33, -21.2, -19.9, 1.1),
+  ],
   ...phase2Colliders,
-];
+};
 
+// Walkable heights per space in design coordinates, or null for the plain floor.
 // `fromY` is the player's current ground height (lets the elevated station deck sit
-// over a street you can still walk along underneath).
-export function spaceGroundAt(x, z, fromY = Infinity) {
-  const d = ROOFTOP.deck;
-  if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) return d.y;
-  const r = ROOFTOP.ramp;
-  if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * d.y;
-  return phase2GroundAt(x, z, fromY);
-}
+// over a floor you can still walk along underneath).
+export const spaceGround = {
+  rooftop(x, z) {
+    const d = ROOFTOP.deck;
+    if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) return d.y;
+    const r = ROOFTOP.ramp;
+    if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * d.y;
+    return null;
+  },
+  ...phase2Ground,
+};
 
 // ---------- helpers ----------
 function addMesh(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], cast = true) {
@@ -603,20 +613,19 @@ function buildRecordShop(M) {
   return { group: grp, roof };
 }
 
+// Every space's group (design coordinates) by slug, plus the animated / toggled parts.
 export function buildSpaces() {
   const M = getInstrumentMaterials();
   const rooftop = buildRooftop(M);
   const alley = buildNoodleAlley();
   const shop = buildRecordShop(M);
   const phase2 = buildPhase2Spaces();
-  const group = new THREE.Group();
-  group.add(rooftop.group, alley.group, shop.group, phase2.group);
   return {
     ...phase2,
-    group,
+    groups: { rooftop: rooftop.group, "noodle-alley": alley.group, "record-shop": shop.group, ...phase2.groups },
+    roofs: { "record-shop": [shop.roof], ...phase2.roofs },
     originMonument: rooftop.monument,
     originCube: rooftop.cube,
     steam: alley.steam,
-    shopRoof: shop.roof,
   };
 }

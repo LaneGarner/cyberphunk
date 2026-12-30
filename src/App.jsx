@@ -4,7 +4,7 @@ import * as THREE from "three";
 import CityScene from "./world/CityScene.jsx";
 import HiddenWorld from "./world/HiddenWorld.jsx";
 import OriginWorld from "./world/OriginWorld.jsx";
-import { input, useKeyboard, worldState } from "./world/input.js";
+import { input, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
 import { startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
@@ -25,7 +25,7 @@ function useReducedMotion() {
 function citySpawn(place) {
   const space = place ? getSpace(place) : null;
   if (space?.status === "built") {
-    return { position: space.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: 0.5 };
+    return { position: space.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch };
   }
   return { position: playerConfig.start, dist: cameraConfig.initialDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
 }
@@ -112,6 +112,12 @@ export default function App() {
 
   useKeyboard();
 
+  // Nothing in the world responds to input until Launch (shots start already launched).
+  useEffect(() => {
+    setInputEnabled(started);
+    return () => setInputEnabled(false);
+  }, [started]);
+
   useEffect(() => {
     setEnginePaused(paused);
   }, [paused]);
@@ -139,7 +145,7 @@ export default function App() {
   const returnToCity = useCallback((from) => {
     const back = realms[from].returnTo;
     input.target = null;
-    setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: 0.5 });
+    setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch });
     writePlace(back.place);
     setRealm("city");
   }, []);

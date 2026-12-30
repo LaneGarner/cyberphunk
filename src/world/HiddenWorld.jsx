@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { buildStarField } from "./city.js";
-import { worldState } from "./input.js";
+import { input, worldState } from "./input.js";
 import { hiddenZones, palette } from "../config.js";
 import { listener } from "../audio/engine.js";
 
@@ -91,7 +91,7 @@ export default function HiddenWorld({ reducedMotion, shot, onReturn, rigRef }) {
     worldState.z = p.z;
 
     // Step onto the glowing return ring to climb back up into the city.
-    if (!rig.state.shot && Math.hypot(p.x - RETURN_PORTAL[0], p.z - RETURN_PORTAL[1]) < 1.8) {
+    if (!rig.state.shot && input.enabled && Math.hypot(p.x - RETURN_PORTAL[0], p.z - RETURN_PORTAL[1]) < 1.8) {
       portalTimer.current += dt;
       if (portalTimer.current > 0.55) {
         portalTimer.current = 0;

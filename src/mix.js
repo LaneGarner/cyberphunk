@@ -36,11 +36,46 @@ function emptyLevels(spaces) {
   return levels;
 }
 
+function emptyStageLevels(stages = []) {
+  const out = {};
+  for (const st of stages) out[st.id] = 0;
+  return out;
+}
+
+/** 0..1 closeness to a stage centre: 1 anywhere on the stage, 0 beyond band.outerRadius. */
+export function stageProximity(x, z, stage, band) {
+  const d = distance2d(x, z, stage.position[0], stage.position[1]);
+  return 1 - smoothstep(band.innerRadius, band.outerRadius, d);
+}
+
 /**
- * City mix: the open-street drone crossfades (equal power) into whichever space you
- * walk into. Spaces are far enough apart that at most one is ever dominant.
+ * Main-area band: every instrument keeps a quiet bed near the stages, and the
+ * stage you stand on fades its own instrument up with an equal-power curve driven by
+ * distance to that stage. `focus` (0..1) is how strongly any stage is in front.
  */
-export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, paused = false }) {
+export function computeStageLevels(x, z, stages, band) {
+  const levels = emptyStageLevels(stages);
+  let focus = 0;
+  let activeStage = null;
+  const nearest = Math.min(...stages.map((st) => distance2d(x, z, st.position[0], st.position[1])));
+  const area = 1 - smoothstep(band.areaInner, band.areaOuter, nearest);
+  for (const st of stages) {
+    const p = stageProximity(x, z, st, band);
+    levels[st.id] = st.volume * area * (band.bed + (1 - band.bed) * equalPower(p).fadeIn);
+    if (p > focus) {
+      focus = p;
+      activeStage = st.id;
+    }
+  }
+  return { levels, focus, activeStage: focus > 0.5 ? activeStage : null, area };
+}
+
+/**
+ * City mix: the open-street drone and the stage band crossfade (equal power) into
+ * whichever space you walk into. Spaces are far enough apart that at most one is ever
+ * dominant. On a stage the drone dips toward band.droneFloor as that instrument rises.
+ */
+export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, stages = [], band = null, paused = false }) {
   const levels = emptyLevels(spaces);
   let presence = 0;
   let activeSpace = null;
@@ -52,13 +87,22 @@ export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, p
       activeSpace = s.slug;
     }
   }
-  const droneLevel = equalPower(presence).fadeOut * drone.volume;
+  const street = equalPower(presence).fadeOut;
+  const stage = band ? computeStageLevels(x, z, stages, band) : { levels: emptyStageLevels(stages), focus: 0, activeStage: null };
+  const stageLevels = {};
+  for (const id of Object.keys(stage.levels)) stageLevels[id] = stage.levels[id] * street;
+  const dip = band ? band.droneFloor + (1 - band.droneFloor) * equalPower(stage.focus).fadeOut : 1;
+  const droneLevel = street * dip * drone.volume;
   const rad = Math.hypot(x, z);
   const cue = portal ? 1 - smoothstep(portal.triggerRadius, portal.cueRadius, rad) : 0;
   return {
     mode: "city",
     master: paused ? 0 : master,
     droneLevel,
+    realmDroneLevel: 0,
+    stageLevels,
+    stageFocus: stage.focus,
+    activeStage: presence > 0.5 ? null : stage.activeStage,
     levels,
     shimmerLevel: shimmer ? cue * shimmer.volume : 0,
     filterHz: 18000,
@@ -68,7 +112,7 @@ export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, p
 }
 
 /** Hidden vinyl world: the original PR 1 proximity zones + speed-opened filter. */
-export function computeHiddenMix({ x, z, speed, zones, spaces, drone, master, paused = false }) {
+export function computeHiddenMix({ x, z, speed, zones, spaces, drone, master, stages = [], paused = false }) {
   const levels = emptyLevels(spaces);
   for (const zone of zones) {
     const d = distance2d(x, z, zone.position[0], zone.position[1]);
@@ -79,7 +123,11 @@ export function computeHiddenMix({ x, z, speed, zones, spaces, drone, master, pa
   return {
     mode: "hidden",
     master: paused ? 0 : master,
-    droneLevel: drone.hiddenLevel,
+    droneLevel: 0,
+    realmDroneLevel: drone.hiddenLevel,
+    stageLevels: emptyStageLevels(stages),
+    stageFocus: 0,
+    activeStage: null,
     levels,
     shimmerLevel: 0,
     filterHz: 350 * Math.pow(14000 / 350, t),
@@ -89,11 +137,15 @@ export function computeHiddenMix({ x, z, speed, zones, spaces, drone, master, pa
 }
 
 /** 2022 origin room: just a quiet ambient drone bed. */
-export function computeOriginMix({ spaces, drone, master, paused = false }) {
+export function computeOriginMix({ spaces, drone, master, stages = [], paused = false }) {
   return {
     mode: "origin",
     master: paused ? 0 : master,
-    droneLevel: drone.originLevel,
+    droneLevel: 0,
+    realmDroneLevel: drone.originLevel,
+    stageLevels: emptyStageLevels(stages),
+    stageFocus: 0,
+    activeStage: null,
     levels: emptyLevels(spaces),
     shimmerLevel: 0,
     filterHz: 18000,
@@ -104,5 +156,6 @@ export function computeOriginMix({ spaces, drone, master, paused = false }) {
 
 // Worst-case summed amplitude of every layer playing at once (used to keep headroom).
 export function summedLevel(mix) {
-  return mix.droneLevel + mix.shimmerLevel + Object.values(mix.levels).reduce((a, b) => a + b, 0);
+  const sum = (o) => Object.values(o ?? {}).reduce((a, b) => a + b, 0);
+  return mix.droneLevel + (mix.realmDroneLevel ?? 0) + mix.shimmerLevel + sum(mix.levels) + sum(mix.stageLevels);
 }

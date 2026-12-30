@@ -1,14 +1,16 @@
-// Clean-headroom Tone.js engine: an open-street ambient drone, one shared channel per
-// placeholder groove (each on its own sixteenth-note clock) plus a dedicated channel for
-// any space with its own loaded stem, a harmonic shimmer cue near the vinyl
-// centre, and a single master chain. Every node is created exactly once.
+// Clean-headroom Tone.js engine: the 5174 open-street drone, the four 5174 stage
+// instruments (guitar, drums, keys, bass) on their own channels, a quieter ambient bed
+// for the hidden vinyl world and the origin room, one shared channel per placeholder
+// groove (each on its own sixteenth-note clock) plus a dedicated channel for any space
+// with its own loaded stem, a harmonic shimmer cue near the vinyl centre, and a single
+// master chain. Every node is created exactly once.
 //
 // Scenes only write numbers into `listener` each frame; a ~12 Hz tick turns that into
 // a mix and moves native AudioParams with cancelScheduledValues + setTargetAtTime, so
 // automation queues never grow no matter how long you play.
 
 import * as Tone from "tone";
-import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones } from "../config.js";
+import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones, stages, stageBand } from "../config.js";
 import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds } from "../mix.js";
 
 const STEPS = 32;
@@ -41,8 +43,8 @@ function pattern(str) {
   return hits;
 }
 
-// ---------- Ambient drone (warm, hazy, slow) ----------
-function buildDrone(out) {
+// ---------- Hidden-world / origin-room ambient bed (warm, hazy, slow) ----------
+function buildRealmDrone(out) {
   const reverb = new Tone.Reverb({ decay: 7, wet: 0.55 }).connect(out);
   const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.5 }).connect(reverb).start();
   const padFilter = new Tone.Filter({ type: "lowpass", frequency: 700, Q: 0.9 }).connect(chorus);
@@ -74,6 +76,209 @@ function buildDrone(out) {
     sub.triggerAttackRelease(chord[0], bar * 0.92, time, 0.5);
   }, bar).start(0);
 }
+
+// ---------- 5174 main-area drone + stage instruments ----------
+// Copied from the 5174 demo engine; its transport ran at 96 BPM, so its Tone time
+// strings are fixed seconds here and every band loop shares one 96 BPM grid.
+const BAND_BEAT = 60 / stageBand.bpm;
+const BAND = {
+  m4: BAND_BEAT * 16,
+  n8d: BAND_BEAT * 0.75,
+  n8: BAND_BEAT / 2,
+  n16: BAND_BEAT / 4,
+  n32: BAND_BEAT / 8,
+};
+
+function makeDrone(out) {
+  // Warm, hazy analog-style ambient pad with slow filter movement and subtle tape wobble.
+  const reverb = new Tone.Reverb({ decay: 7.5, wet: 0.58 }).connect(out);
+  const wobble = new Tone.Vibrato({ frequency: 0.35, depth: 0.08, wet: 0.55 }).connect(reverb);
+  const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.5 }).connect(wobble).start();
+  const padFilter = new Tone.Filter({ type: "lowpass", frequency: 680, Q: 1.2 }).connect(chorus);
+
+  const lfo = new Tone.LFO({ frequency: 0.055, min: 340, max: 1120 }).start();
+  lfo.connect(padFilter.frequency);
+
+  const pad = new Tone.PolySynth(Tone.Synth, {
+    oscillator: { type: "fatsawtooth", count: 3, spread: 28 },
+    envelope: { attack: 2.8, decay: 1.8, sustain: 0.85, release: 4.0 },
+  }).connect(padFilter);
+  pad.volume.value = -16;
+
+  const shimmer = new Tone.PolySynth(Tone.Synth, {
+    oscillator: { type: "triangle" },
+    envelope: { attack: 3.2, decay: 2.0, sustain: 0.7, release: 4.5 },
+  }).connect(chorus);
+  shimmer.volume.value = -20;
+
+  const sub = new Tone.Synth({
+    oscillator: { type: "sine" },
+    envelope: { attack: 2.5, decay: 1.0, sustain: 0.9, release: 3.5 },
+  }).connect(out);
+  sub.volume.value = -15;
+
+  const voicings = [
+    ["E2", "B2", "G3", "D4", "F#4"],
+    ["C2", "G2", "B3", "D4", "E4"],
+    ["A2", "E3", "G3", "B3", "D4"],
+    ["E2", "B2", "F#3", "A3", "D4"],
+  ];
+  let idx = 0;
+  new Tone.Loop((time) => {
+    const chord = voicings[idx % voicings.length];
+    idx++;
+    pad.triggerAttackRelease(chord, BAND.m4, time, 0.52);
+    shimmer.triggerAttackRelease(chord.slice(2), BAND.m4, time, 0.35);
+    sub.triggerAttackRelease(chord[0].replace("2", "1"), BAND.m4, time, 0.6);
+  }, BAND.m4).start(0);
+}
+function makeDrums(out) {
+  // Soft, punchy downtempo-funk kit.
+  const kick = new Tone.MembraneSynth({
+    pitchDecay: 0.05,
+    octaves: 4.2,
+    envelope: { attack: 0.004, decay: 0.32, sustain: 0 },
+  }).connect(out);
+  kick.volume.value = -2;
+
+  const snareNoise = new Tone.NoiseSynth({
+    noise: { type: "pink" },
+    envelope: { attack: 0.002, decay: 0.13, sustain: 0 },
+  });
+  const snareFilter = new Tone.Filter({ type: "bandpass", frequency: 1450, Q: 0.9 }).connect(out);
+  snareNoise.connect(snareFilter);
+  snareNoise.volume.value = -4;
+
+  const hat = new Tone.MetalSynth({
+    frequency: 240,
+    envelope: { attack: 0.002, decay: 0.05, release: 0.02 },
+    harmonicity: 5.1,
+    modulationIndex: 22,
+    resonance: 3200,
+    octaves: 1.2,
+  }).connect(out);
+  hat.volume.value = -17;
+
+  const kicks = new Set([0, 6, 10, 16, 22, 26, 30]);
+  const snares = new Set([4, 12, 20, 28]);
+  const ghosts = new Set([7, 15, 23, 31]);
+
+  let step = 0;
+  new Tone.Loop((time) => {
+    const s = step % STEPS;
+    step += 1;
+    if (kicks.has(s)) kick.triggerAttackRelease("E1", BAND.n8, time, 0.85);
+    if (snares.has(s)) snareNoise.triggerAttackRelease(BAND.n16, time, 0.66);
+    else if (ghosts.has(s)) snareNoise.triggerAttackRelease(BAND.n32, time, 0.2);
+    if (s % 2 === 0) hat.triggerAttackRelease(BAND.n32, time, s % 4 === 0 ? 0.45 : 0.22);
+  }, BAND.n16).start(0);
+}
+
+function makeBass(out) {
+  // Round, warm P-bass fingered funk groove.
+  const synth = new Tone.MonoSynth({
+    oscillator: { type: "triangle" },
+    filter: { Q: 1.4, type: "lowpass", rolloff: -24 },
+    envelope: { attack: 0.012, decay: 0.24, sustain: 0.42, release: 0.16 },
+    filterEnvelope: {
+      attack: 0.01,
+      decay: 0.2,
+      sustain: 0.25,
+      release: 0.14,
+      baseFrequency: 95,
+      octaves: 2.2,
+    },
+  }).connect(out);
+  synth.volume.value = -3;
+
+  const notes = {
+    0: ["E1", BAND.n8, 0.92],
+    3: ["E1", BAND.n16, 0.58],
+    6: ["G1", BAND.n16, 0.78],
+    8: ["A1", BAND.n8, 0.85],
+    10: ["B1", BAND.n16, 0.8],
+    14: ["D2", BAND.n16, 0.7],
+    16: ["E1", BAND.n8, 0.92],
+    19: ["E2", BAND.n16, 0.72],
+    22: ["D2", BAND.n16, 0.72],
+    24: ["B1", BAND.n8, 0.84],
+    26: ["A1", BAND.n16, 0.75],
+    28: ["G1", BAND.n8, 0.8],
+    30: ["D1", BAND.n16, 0.62],
+  };
+
+  let step = 0;
+  new Tone.Loop((time) => {
+    const entry = notes[step % STEPS];
+    step += 1;
+    if (entry) synth.triggerAttackRelease(entry[0], entry[1], time, entry[2]);
+  }, BAND.n16).start(0);
+}
+
+function makeKeys(out) {
+  // Warm Rhodes-like electric piano with slow stereo chorus and soft reverb.
+  const reverb = new Tone.Reverb({ decay: 2.8, wet: 0.3 }).connect(out);
+  const chorus = new Tone.Chorus({ frequency: 1.1, delayTime: 3.8, depth: 0.42, wet: 0.4 }).connect(reverb).start();
+  const synth = new Tone.PolySynth(Tone.FMSynth, {
+    harmonicity: 2,
+    modulationIndex: 1.1,
+    envelope: { attack: 0.012, decay: 0.55, sustain: 0.3, release: 0.7 },
+    modulationEnvelope: { attack: 0.015, decay: 0.25, sustain: 0.1, release: 0.25 },
+  }).connect(chorus);
+  synth.volume.value = -9;
+
+  const chords = {
+    0: [["E3", "G3", "B3", "D4"], BAND.n8, 0.68],
+    6: [["E3", "G3", "B3", "D4"], BAND.n16, 0.48],
+    10: [["A3", "C4", "E4", "G4"], BAND.n8, 0.64],
+    16: [["E3", "G3", "B3", "D4"], BAND.n8, 0.68],
+    22: [["G3", "B3", "D4", "F#4"], BAND.n16, 0.54],
+    26: [["A3", "C4", "E4", "G4"], BAND.n8, 0.66],
+    30: [["B3", "D4", "F#4", "A4"], BAND.n16, 0.48],
+  };
+
+  let step = 0;
+  new Tone.Loop((time) => {
+    const entry = chords[step % STEPS];
+    step += 1;
+    if (entry) synth.triggerAttackRelease(entry[0], entry[1], time, entry[2]);
+  }, BAND.n16).start(0);
+}
+
+function makeGuitar(out) {
+  // Sun-washed, chorused clean Strat-style funk chords with gentle dotted-eighth delay.
+  const delay = new Tone.PingPongDelay({ delayTime: BAND.n8d, feedback: 0.24, wet: 0.25 }).connect(out);
+  const chorus = new Tone.Chorus({ frequency: 0.85, delayTime: 3.2, depth: 0.48, wet: 0.45 }).connect(delay).start();
+  const toneFilter = new Tone.Filter({ type: "lowpass", frequency: 2800, Q: 0.8 }).connect(chorus);
+  const synth = new Tone.PolySynth(Tone.Synth, {
+    oscillator: { type: "triangle" },
+    envelope: { attack: 0.005, decay: 0.14, sustain: 0.04, release: 0.12 },
+  }).connect(toneFilter);
+  synth.volume.value = -8;
+
+  const hits = {
+    2: [["E4", "G4", "B4"], 0.6],
+    5: [["E4", "G4", "B4"], 0.34],
+    7: [["E4", "G4", "B4"], 0.65],
+    10: [["G4", "B4", "D5"], 0.62],
+    14: [["E4", "G4", "B4"], 0.52],
+    18: [["E4", "G4", "B4"], 0.62],
+    21: [["E4", "G4", "B4"], 0.36],
+    23: [["A4", "C5", "E5"], 0.68],
+    26: [["G4", "B4", "D5"], 0.6],
+    29: [["E4", "G4", "B4"], 0.42],
+    31: [["E4", "G4", "B4"], 0.56],
+  };
+
+  let step = 0;
+  new Tone.Loop((time) => {
+    const entry = hits[step % STEPS];
+    step += 1;
+    if (entry) synth.triggerAttackRelease(entry[0], BAND.n16, time, entry[1]);
+  }, BAND.n16).start(0);
+}
+
+const STAGE_BUILDERS = { guitar: makeGuitar, drums: makeDrums, keys: makeKeys, bass: makeBass };
 
 // ---------- Harmonic shimmer cue near the vinyl centre ----------
 function buildShimmer(out) {
@@ -295,7 +500,22 @@ export function startAudio() {
     const droneIn = new Tone.Gain(1).connect(droneChannel);
     let droneSource = "groove";
     if (droneCfg.file && (await attachFile(droneCfg.file, droneIn))) droneSource = "file";
-    else buildDrone(droneIn);
+    else makeDrone(droneIn);
+
+    const realmDroneChannel = nativeGain(0);
+    realmDroneChannel.connect(master);
+    buildRealmDrone(new Tone.Gain(1).connect(realmDroneChannel));
+
+    const stageChannels = [];
+    for (const st of stages) {
+      const channel = nativeGain(0);
+      channel.connect(master);
+      const tone = new Tone.Gain(1).connect(channel);
+      let source = "groove";
+      if (st.file && (await attachFile(st.file, tone))) source = "file";
+      else STAGE_BUILDERS[st.id]?.(tone);
+      stageChannels.push({ key: st.id, channel, source, level: 0 });
+    }
 
     const shimmerChannel = nativeGain(0);
     shimmerChannel.connect(master);
@@ -308,6 +528,8 @@ export function startAudio() {
       meter,
       spaceFilter,
       drone: { channel: droneChannel, source: droneSource, level: 0 },
+      realmDrone: { channel: realmDroneChannel, level: 0 },
+      stageChannels,
       shimmer: { channel: shimmerChannel, level: 0 },
       channels,
       bySpace,
@@ -327,12 +549,12 @@ export function startAudio() {
 }
 
 function computeMix() {
-  const common = { spaces: builtSpaces, drone: droneCfg, master: masterBus.gain, paused };
+  const common = { spaces: builtSpaces, drone: droneCfg, master: masterBus.gain, stages, paused };
   if (listener.mode === "hidden") {
     return computeHiddenMix({ ...common, x: listener.x, z: listener.z, speed: listener.speed, zones: hiddenZones });
   }
   if (listener.mode === "origin") return computeOriginMix(common);
-  return computeCityMix({ ...common, x: listener.x, z: listener.z, shimmer: shimmerCfg, portal: vinylPortal });
+  return computeCityMix({ ...common, x: listener.x, z: listener.z, shimmer: shimmerCfg, portal: vinylPortal, band: stageBand });
 }
 
 function moveLevel(holder, target, force) {
@@ -346,6 +568,8 @@ function applyMix(force = false) {
   const mix = computeMix();
   lastMix = mix;
   moveLevel(engine.drone, mix.droneLevel, force);
+  moveLevel(engine.realmDrone, mix.realmDroneLevel, force);
+  for (const ch of engine.stageChannels) moveLevel(ch, mix.stageLevels[ch.key] ?? 0, force);
   moveLevel(engine.shimmer, mix.shimmerLevel, force);
   for (const ch of engine.channels) {
     moveLevel(ch, Math.max(0, ...ch.members.map((slug) => mix.levels[slug] ?? 0)), force);
@@ -393,7 +617,9 @@ export function resetPeak() {
 export function audioSnapshot() {
   const levels = {};
   const channels = {};
+  const stageLevels = {};
   if (engine) {
+    for (const ch of engine.stageChannels) stageLevels[ch.key] = Number(ch.level.toFixed(3));
     for (const s of builtSpaces) levels[s.slug] = Number((lastMix?.levels[s.slug] ?? 0).toFixed(3));
     for (const ch of engine.channels) channels[ch.key] = Number(ch.level.toFixed(3));
   }
@@ -404,12 +630,21 @@ export function audioSnapshot() {
     paused,
     mode: listener.mode,
     activeSpace: lastMix ? lastMix.activeSpace : null,
+    activeStage: lastMix ? lastMix.activeStage : null,
     droneLevel: engine ? Number(engine.drone.level.toFixed(3)) : null,
+    realmDroneLevel: engine ? Number(engine.realmDrone.level.toFixed(3)) : null,
+    stageLevels,
     shimmerLevel: engine ? Number(engine.shimmer.level.toFixed(3)) : null,
     filterHz: engine ? Math.round(engine.filterHz) : null,
     levels,
     channels,
-    sources: engine ? Object.fromEntries([["drone", engine.drone.source], ...builtSpaces.map((s) => [s.slug, engine.bySpace[s.slug].source])]) : {},
+    sources: engine
+      ? Object.fromEntries([
+          ["drone", engine.drone.source],
+          ...engine.stageChannels.map((ch) => [ch.key, ch.source]),
+          ...builtSpaces.map((s) => [s.slug, engine.bySpace[s.slug].source]),
+        ])
+      : {},
     meterDb: Number.isFinite(meterDb) ? Number(meterDb.toFixed(2)) : null,
     peakDb: Number.isFinite(peakDb) ? Number(peakDb.toFixed(2)) : null,
   };
