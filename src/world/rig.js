@@ -7,7 +7,36 @@ import { cameraConfig, playerConfig } from "../config.js";
 
 const clamp = THREE.MathUtils.clamp;
 
+const MEMORY_STORAGE_KEY = "cyberphunk:cameraMemory";
+
 export const cameraMemory = new Map();
+
+function hydrateCameraMemory() {
+  try {
+    const raw = window.sessionStorage?.getItem(MEMORY_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && Number.isFinite(v.dist) && Number.isFinite(v.yaw) && Number.isFinite(v.pitch)) {
+          cameraMemory.set(k, { dist: v.dist, yaw: v.yaw, pitch: v.pitch });
+        }
+      }
+    }
+  } catch {
+    // sessionStorage may be unavailable in restricted contexts
+  }
+}
+
+function persistCameraMemory() {
+  try {
+    window.sessionStorage?.setItem(MEMORY_STORAGE_KEY, JSON.stringify(Object.fromEntries(cameraMemory)));
+  } catch {
+    // ignore quota or privacy errors
+  }
+}
+
+hydrateCameraMemory();
 const flatGround = () => 0;
 
 function wrapAngle(a) {
@@ -182,11 +211,14 @@ export function usePlayerRig({
     };
   }, [gl, camera, state, scratch, minDistance, maxDistance, minPitch, maxPitch]);
 
-  const saveView = () => {
-    if (!memoryKey || state.shot) return;
-    const prev = cameraMemory.get(memoryKey);
+  const activeKeyRef = useRef(memoryKey);
+
+  const saveView = (key = activeKeyRef.current) => {
+    if (!key || state.shot) return;
+    const prev = cameraMemory.get(key);
     if (prev && prev.dist === state.tDist && prev.yaw === state.tYaw && prev.pitch === state.tPitch) return;
-    cameraMemory.set(memoryKey, { dist: state.tDist, yaw: state.tYaw, pitch: state.tPitch });
+    cameraMemory.set(key, { dist: state.tDist, yaw: state.tYaw, pitch: state.tPitch });
+    persistCameraMemory();
   };
   const saveViewRef = useRef(saveView);
   saveViewRef.current = saveView;
@@ -208,6 +240,17 @@ export function usePlayerRig({
           state.dist = state.tDist;
           state.yaw = state.tYaw;
           state.pitch = state.tPitch;
+        }
+      },
+      setMemoryKey(nextKey, { instant = false } = {}) {
+        const key = nextKey || null;
+        if (key === activeKeyRef.current) return;
+        saveViewRef.current(activeKeyRef.current);
+        activeKeyRef.current = key;
+        if (!key || state.shot) return;
+        const saved = cameraMemory.get(key);
+        if (saved) {
+          api.setView({ dist: saved.dist, yaw: saved.yaw, pitch: saved.pitch, instant });
         }
       },
       setShot(shot) {

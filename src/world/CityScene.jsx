@@ -175,8 +175,10 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     };
   }, [world]);
 
+  const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces), [spawn.position]);
+
   const rig = usePlayerRig({
-    memoryKey: "city",
+    memoryKey: initialPlace || "city",
     start: spawn.position,
     startDistance: spawn.dist,
     startYaw: spawn.yaw,
@@ -295,6 +297,9 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
 
     const place = placeAt(p.x, p.z, spaces);
     if (place !== a.place) {
+      if (a.place !== undefined) {
+        rig.api.setMemoryKey(place || "city");
+      }
       a.place = place;
       worldState.place = place;
       handlers.current.onPlaceChange(place);
