@@ -7,6 +7,9 @@ export const input = {
   target: null,          // ground point from click/tap: { x, z }
 };
 
+// Latest figure position per frame (mutated in place, read lazily by the debug view).
+export const worldState = { realm: "city", place: null, x: 0, y: 0, z: 0 };
+
 const KEY_MAP = {
   KeyW: "forward",
   ArrowUp: "forward",
@@ -31,7 +34,6 @@ export function useKeyboard() {
     const down = (e) => {
       const action = KEY_MAP[e.code];
       if (!action) return;
-      if (e.target instanceof HTMLButtonElement && action !== "run") return;
       e.preventDefault();
       input.keys.add(action);
       if (action === "forward" || action === "back" || action === "left" || action === "right") {

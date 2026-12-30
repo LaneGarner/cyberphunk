@@ -1,25 +1,99 @@
 import * as THREE from "three";
-import { palette, stems } from "../config.js";
-import {
-  asphaltTexture,
-  vinylTexture,
-  woodTexture,
-  glassFacadeTextures,
-  rng,
-} from "./textures.js";
+import { palette, turntable, builtSpaces } from "../config.js";
+import { asphaltTexture, concreteTexture, vinylTexture, woodTexture, glassFacadeTextures, glowTexture, rng } from "./textures.js";
 import {
   getInstrumentMaterials,
+  resetInstrumentMaterials,
   buildStratStyleGuitar,
   buildPBassStyleBass,
   buildDrumKit,
   buildElectricPiano,
-  buildFunkSynth,
-  buildAmpStack,
-  buildSpeakerCab,
-  buildWahPedal,
-  buildMicStand,
+  buildComboAmp,
+  buildHeadAndCab,
 } from "./instruments.js";
+import { buildSpaces, spaceColliders, spaceGroundAt, ROOFTOP, ALLEY, SHOP } from "./spaces.js";
 
+export const VINYL_RADIUS = 15;
+export const VINYL_TOP = 0.65;
+const ROAD_HALF = 4;
+const RING = [16.5, 21];
+
+// Intro showcase stage, angled to face the plaza.
+export const STAGE = { center: [-25, -23], halfW: 12, halfD: 6, height: 0.6 };
+STAGE.yaw = Math.atan2(-STAGE.center[0], -STAGE.center[1]);
+
+const TONEARM_BOX = (() => {
+  const [bx, bz] = turntable.tonearmBase;
+  return { minX: bx - 1.3, maxX: bx + 1.3, minZ: bz - 1.3, maxZ: bz + 1.3, height: 2.1 };
+})();
+
+function stageLocal(x, z) {
+  const dx = x - STAGE.center[0];
+  const dz = z - STAGE.center[1];
+  const c = Math.cos(-STAGE.yaw);
+  const s = Math.sin(-STAGE.yaw);
+  return [dx * c + dz * s, -dx * s + dz * c];
+}
+
+export function groundHeightAt(x, z) {
+  if (Math.hypot(x, z) < VINYL_RADIUS) return VINYL_TOP;
+  const space = spaceGroundAt(x, z);
+  if (space !== null) return space;
+  const [lx, lz] = stageLocal(x, z);
+  if (Math.abs(lx) < STAGE.halfW && Math.abs(lz) < STAGE.halfD) return STAGE.height;
+  return 0;
+}
+
+// ---------- Skyline layout (pure numbers, computed once) ----------
+const keepClear = [
+  { minX: ROOFTOP.ramp.minX - 4, maxX: ROOFTOP.deck.maxX + 5, minZ: ROOFTOP.deck.minZ - 5, maxZ: ROOFTOP.deck.maxZ + 5 },
+  { minX: -46, maxX: -10, minZ: ALLEY.minZ - 5, maxZ: ALLEY.maxZ + 5 },
+  { minX: SHOP.minX - 5, maxX: SHOP.maxX + 5, minZ: SHOP.minZ - 5, maxZ: -4 },
+];
+
+function overlaps(a, b) {
+  return a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
+}
+
+function layoutSkyline() {
+  const r = rng(42);
+  const towers = [];
+  const step = 12.5;
+  for (let gx = -9; gx <= 9; gx++) {
+    for (let gz = -9; gz <= 9; gz++) {
+      const x = gx * step + (r() - 0.5) * 4.2;
+      const z = gz * step + (r() - 0.5) * 4.2;
+      const style = Math.floor(r() * 3);
+      const w = 5.4 + r() * 4.4;
+      const d = 5.2 + r() * 4.2;
+      const rad = Math.hypot(x, z);
+      const h = 8 + r() * 11 + Math.max(0, rad - 46) * 0.34 + (r() > 0.8 && rad > 52 ? 10 + r() * 16 : 0);
+      const rotY = (r() > 0.5 ? 0 : Math.PI / 2) + (r() - 0.5) * 0.12;
+      const setback = h > 24 && r() < 0.48 ? { w: 0.64 + r() * 0.14, d: 0.64 + r() * 0.14, h: 5 + r() * 10 } : null;
+      const extras = { penthouse: r() < 0.65, antenna: r() < 0.35 ? 6 + r() * 9 : 0, crown: r() < 0.12, crownColor: r(), gap: r() < 0.14 };
+
+      if (rad < 27 || rad > 118 || extras.gap) continue;
+      if (z > 28 && Math.abs(x) < 58) continue;
+      const hx = Math.abs(Math.cos(rotY)) * (w / 2) + Math.abs(Math.sin(rotY)) * (d / 2);
+      const hz = Math.abs(Math.sin(rotY)) * (w / 2) + Math.abs(Math.cos(rotY)) * (d / 2);
+      const box = { minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz };
+      if (Math.abs(x) - hx < ROAD_HALF + 3 || Math.abs(z) - hz < ROAD_HALF + 3) continue;
+      if (keepClear.some((k) => overlaps(box, k))) continue;
+      if (Math.hypot(x - STAGE.center[0], z - STAGE.center[1]) < 18) continue;
+
+      const topY = setback ? h + setback.h : h;
+      towers.push({ x, z, w, d, h, rotY, style, setback, topY, extras, box: { ...box, height: topY } });
+    }
+  }
+  return towers;
+}
+
+const towers = layoutSkyline();
+
+/** Every solid building footprint in the city, for player slide collision + camera clamping. */
+export const buildingAABBs = [...towers.map((t) => t.box), ...spaceColliders, TONEARM_BOX];
+
+// ---------- helpers ----------
 function addMesh(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], cast = true) {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(pos[0], pos[1], pos[2]);
@@ -30,38 +104,37 @@ function addMesh(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], cast = true
   return m;
 }
 
-function neonRing(radius, color, tubeRadius = 0.08, intensity = 2.4) {
-  const mat = new THREE.MeshStandardMaterial({
+function glowRing(radius, color, tube, opacity) {
+  const mat = new THREE.MeshBasicMaterial({
     color,
-    emissive: new THREE.Color(color),
-    emissiveIntensity: intensity,
-    roughness: 0.2,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
     toneMapped: false,
   });
-  const m = new THREE.Mesh(new THREE.TorusGeometry(radius, tubeRadius, 12, 128), mat);
+  const m = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 10, 128), mat);
   m.rotation.x = Math.PI / 2;
   return m;
 }
 
-function neonBar(length, color, radius = 0.055, intensity = 2.5) {
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    emissive: new THREE.Color(color),
-    emissiveIntensity: intensity,
-    roughness: 0.2,
-    toneMapped: false,
-  });
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 8), mat);
-  m.rotation.z = Math.PI / 2;
+function groundDecal(parent, tex, x, z, size, opacity, y = 0.03) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, y, z);
+  parent.add(m);
   return m;
 }
 
-// ---- DUSK SKY DOME (warm plum-to-peach sunset horizon + starfield) ----
+// ---------- Golden-hour sky dome ----------
 function buildSky() {
-  const geo = new THREE.SphereGeometry(620, 32, 18);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    fog: false,
     vertexShader: `
       varying vec3 vP;
       void main() {
@@ -73,501 +146,433 @@ function buildSky() {
       varying vec3 vP;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       void main() {
-        float h = normalize(vP).y;
-        vec3 top = vec3(0.055, 0.032, 0.11);
-        vec3 upper = vec3(0.24, 0.095, 0.21);
-        vec3 mid = vec3(0.56, 0.24, 0.25);
-        vec3 hor = vec3(0.86, 0.48, 0.26);
-        vec3 col = mix(hor, mid, smoothstep(-0.02, 0.14, h));
-        col = mix(col, upper, smoothstep(0.12, 0.36, h));
-        col = mix(col, top, smoothstep(0.32, 0.72, h));
-        // Subtle warm sunset glow band
-        float sunGlow = exp(-pow(h - 0.05, 2.0) * 90.0) * 0.18;
-        col += vec3(1.0, 0.65, 0.35) * sunGlow;
-        // Subtle analog grain
-        float grain = (hash(gl_FragCoord.xy * 0.5) - 0.5) * 0.022;
-        col += grain;
-        // Subtle stars in upper sky
-        vec2 uv = vec2(atan(vP.z, vP.x), h) * 180.0;
-        vec2 cell = floor(uv);
-        float s = hash(cell);
-        if (s > 0.986 && h > 0.16) {
-          vec2 f = fract(uv) - 0.5;
-          float d = length(f);
-          col += vec3(1.0, 0.92, 0.84) * smoothstep(0.18, 0.0, d) * (s - 0.986) * 38.0;
-        }
+        vec3 dir = normalize(vP);
+        float h = dir.y;
+        vec3 hor = vec3(0.91, 0.58, 0.29);
+        vec3 peach = vec3(0.85, 0.47, 0.33);
+        vec3 rose = vec3(0.48, 0.30, 0.36);
+        vec3 plum = vec3(0.17, 0.11, 0.18);
+        vec3 night = vec3(0.05, 0.04, 0.08);
+        vec3 col = mix(hor, peach, smoothstep(-0.02, 0.07, h));
+        col = mix(col, rose, smoothstep(0.06, 0.17, h));
+        col = mix(col, plum, smoothstep(0.15, 0.3, h));
+        col = mix(col, night, smoothstep(0.28, 0.62, h));
+        // Low sun glow toward the west horizon
+        float sun = max(dot(dir, normalize(vec3(-0.8, 0.06, -0.6))), 0.0);
+        col += vec3(1.0, 0.62, 0.32) * pow(sun, 18.0) * 0.45 * (1.0 - smoothstep(0.0, 0.3, h));
+        col += (hash(gl_FragCoord.xy * 0.5) - 0.5) * 0.016;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
-  return new THREE.Mesh(geo, mat);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(620, 48, 24), mat);
+  sky.renderOrder = -2;
+  return sky;
 }
 
-// ---- WET ASPHALT GROUND & NEON AVENUES ----
-function buildGroundAndStreets() {
-  const grp = new THREE.Group();
-  const groundMat = new THREE.MeshStandardMaterial({
-    map: asphaltTexture(),
-    color: "#8e8094",
-    roughness: 0.36,
-    metalness: 0.32,
+// Crisp star field that only lives in the darkened upper sky (dir.y > 0.25).
+export function buildStarField({ count = 2600, radius = 560, minY = 0.25, seed = 2022, color = "#fff4e6" } = {}) {
+  const r = rng(seed);
+  const pos = [];
+  const size = [];
+  while (pos.length / 3 < count) {
+    const y = minY + r() * (1 - minY);
+    const theta = r() * Math.PI * 2;
+    const ring = Math.sqrt(1 - y * y);
+    pos.push(Math.cos(theta) * ring * radius, y * radius, Math.sin(theta) * ring * radius);
+    size.push(r() < 0.06 ? 2.6 + r() * 1.2 : 1.1 + r() * 1.1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("size", new THREE.Float32BufferAttribute(size, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    uniforms: { uColor: { value: new THREE.Color(color) }, uMinY: { value: minY }, uPixelRatio: { value: Math.min(2, window.devicePixelRatio || 1) } },
+    vertexShader: `
+      attribute float size;
+      uniform float uMinY;
+      uniform float uPixelRatio;
+      varying float vFade;
+      void main() {
+        vFade = smoothstep(uMinY, uMinY + 0.16, normalize(position).y);
+        gl_PointSize = size * uPixelRatio;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      varying float vFade;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        float a = smoothstep(0.5, 0.15, d) * vFade;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(uColor, a);
+      }
+    `,
   });
-  const plane = addMesh(grp, new THREE.PlaneGeometry(920, 920), groundMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
-  plane.name = "city-ground";
+  const points = new THREE.Points(geo, mat);
+  points.renderOrder = -1;
+  points.frustumCulled = false;
+  return points;
+}
 
-  // Glowing radial avenues from vinyl plaza to each district
-  for (const s of stems) {
-    const [x, z] = s.position;
-    const len = Math.hypot(x, z);
-    const a = Math.atan2(x, z);
-    const lineMat = new THREE.MeshStandardMaterial({
-      color: "#201018",
-      emissive: new THREE.Color(s.color),
-      emissiveIntensity: 1.8,
-      roughness: 0.4,
-    });
-    for (const off of [-1.7, 1.7]) {
-      const line = addMesh(grp, new THREE.PlaneGeometry(0.13, len - 17), lineMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
-      line.position.set(x / 2 + Math.cos(a) * off, 0.02, z / 2 - Math.sin(a) * off);
-      line.rotation.z = -a;
+// ---------- Wet streets, sidewalks, crosswalks, amber streetlamps ----------
+function buildStreets() {
+  const grp = new THREE.Group();
+  const groundMat = new THREE.MeshStandardMaterial({ map: asphaltTexture(), color: "#8a7a80", roughness: 0.42, metalness: 0.25 });
+  const ground = addMesh(grp, new THREE.PlaneGeometry(920, 920), groundMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
+  ground.name = "city-ground";
+
+  const roadMat = new THREE.MeshStandardMaterial({ color: "#2a2228", roughness: 0.16, metalness: 0.55 });
+  const walkTex = concreteTexture({ repeat: [1, 12] });
+  const walkMat = new THREE.MeshStandardMaterial({ map: walkTex, color: "#b09a92", roughness: 0.5, metalness: 0.1 });
+  const pavingMat = new THREE.MeshStandardMaterial({ map: concreteTexture({ repeat: [6, 6], seed: 31 }), color: "#a8928a", roughness: 0.45 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: "#e9dcc6", roughness: 0.5, emissive: new THREE.Color("#3a2c20") });
+
+  // Plaza paving + ring road around the vinyl
+  addMesh(grp, new THREE.RingGeometry(VINYL_RADIUS - 0.2, RING[0], 96), pavingMat, [0, 0.02, 0], [-Math.PI / 2, 0, 0], false);
+  addMesh(grp, new THREE.RingGeometry(RING[0], RING[1], 96), roadMat, [0, 0.015, 0], [-Math.PI / 2, 0, 0], false);
+  addMesh(grp, new THREE.RingGeometry(RING[1], RING[1] + 1.6, 96), pavingMat, [0, 0.03, 0], [-Math.PI / 2, 0, 0], false);
+
+  const lampTex = glowTexture(palette.sunsetAmber);
+  const poleMat = new THREE.MeshStandardMaterial({ color: "#2a2326", metalness: 0.7, roughness: 0.4 });
+  const bulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc27e").multiplyScalar(1.6), toneMapped: false });
+  const lamps = [];
+  const inSpace = (x, z) => builtSpaces.some((s) => x > s.bounds.minX - 1 && x < s.bounds.maxX + 1 && z > s.bounds.minZ - 1 && z < s.bounds.maxZ + 1);
+
+  const len = 70 - RING[1];
+  const mid = (RING[1] + 70) / 2;
+  for (let arm = 0; arm < 4; arm++) {
+    const along = arm % 2 === 0 ? "x" : "z";
+    const sign = arm < 2 ? 1 : -1;
+    const g = new THREE.Group();
+    g.rotation.y = along === "x" ? 0 : Math.PI / 2;
+    g.scale.x = sign;
+    addMesh(g, new THREE.PlaneGeometry(len, ROAD_HALF * 2), roadMat, [mid, 0.015, 0], [-Math.PI / 2, 0, 0], false);
+    for (const side of [-1, 1]) {
+      addMesh(g, new THREE.BoxGeometry(len, 0.08, 2.5), walkMat, [mid, 0.04, side * (ROAD_HALF + 1.25)], [0, 0, 0], false);
+    }
+    for (let d = RING[1] + 7; d < 70; d += 4.5) addMesh(g, new THREE.PlaneGeometry(2, 0.14), stripeMat, [d, 0.025, 0], [-Math.PI / 2, 0, 0], false);
+    for (let i = -3; i <= 3; i++) addMesh(g, new THREE.PlaneGeometry(2.6, 0.55), stripeMat, [RING[1] + 2.2, 0.026, i * 1.1], [-Math.PI / 2, 0, 0], false);
+    grp.add(g);
+    for (let d = RING[1] + 5; d < 68; d += 14) {
+      for (const side of [-1, 1]) {
+        const lx = along === "x" ? sign * d : side * (ROAD_HALF + 1.6);
+        const lz = along === "x" ? side * (ROAD_HALF + 1.6) : sign * d;
+        if (!inSpace(lx, lz)) lamps.push([lx, lz, along === "x" ? -side : 0, along === "z" ? -side : 0]);
+      }
     }
   }
 
-  // Urban street grid bands
-  const roadMat = new THREE.MeshStandardMaterial({
-    color: "#1b1622",
-    roughness: 0.55,
-    metalness: 0.2,
-    transparent: true,
-    opacity: 0.42,
-  });
-  for (let i = -8; i <= 8; i++) {
-    const p = i * 13 + 6.5;
-    for (const horiz of [false, true]) {
-      const m = addMesh(grp, new THREE.PlaneGeometry(240, 3.4), roadMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
-      if (horiz) m.position.set(0, 0.012, p);
-      else {
-        m.position.set(p, 0.012, 0);
-        m.rotation.z = Math.PI / 2;
-      }
-    }
+  // Record-shop forecourt between the avenue and its wide entrance
+  addMesh(grp, new THREE.PlaneGeometry(SHOP.maxX - SHOP.minX + 2, -ROAD_HALF - 2.5 - SHOP.maxZ), pavingMat, [(SHOP.minX + SHOP.maxX) / 2, 0.022, (SHOP.maxZ - ROAD_HALF - 2.5) / 2], [-Math.PI / 2, 0, 0], false);
+
+  for (const [x, z, ox, oz] of lamps) {
+    const lamp = new THREE.Group();
+    lamp.position.set(x, 0, z);
+    addMesh(lamp, new THREE.CylinderGeometry(0.08, 0.12, 5.2, 8), poleMat, [0, 2.6, 0]);
+    addMesh(lamp, new THREE.BoxGeometry(0.08, 0.08, 1.2), poleMat, [ox * 0.55, 5.15, oz * 0.55], [0, Math.atan2(ox, oz), 0], false);
+    addMesh(lamp, new THREE.SphereGeometry(0.2, 12, 8), bulbMat, [ox * 1.1, 5.0, oz * 1.1], [0, 0, 0], false);
+    grp.add(lamp);
+    groundDecal(grp, lampTex, x + ox * 1.1, z + oz * 1.1, 7, 0.32);
+  }
+
+  // Rain puddles: glossy mirror-like patches on the roads
+  const puddleMat = new THREE.MeshStandardMaterial({ color: "#1a1418", roughness: 0.03, metalness: 0.9 });
+  const r = rng(7);
+  for (let i = 0; i < 34; i++) {
+    const d = RING[1] + 2 + r() * 44;
+    const lateral = (r() - 0.5) * ROAD_HALF * 1.6;
+    const arm = Math.floor(r() * 4);
+    const x = arm === 0 ? d : arm === 2 ? -d : lateral;
+    const z = arm === 1 ? d : arm === 3 ? -d : lateral;
+    const p = addMesh(grp, new THREE.CircleGeometry(0.6 + r() * 1.3, 18), puddleMat, [x, 0.02, z], [-Math.PI / 2, 0, r() * 3], false);
+    p.scale.set(1, 0.45 + r() * 0.4, 1);
   }
   return grp;
 }
 
-// ---- GIANT VINYL RECORD PLAZA (with hidden portal at the center spindle!) ----
+// ---------- Giant vinyl record plaza + turntable tonearm + power switch ----------
+function tonearmAngle(needleRadius) {
+  const [bx, bz] = turntable.tonearmBase;
+  const B = Math.hypot(bx, bz);
+  const L = turntable.tonearmLength;
+  const toCenter = Math.atan2(-bx, -bz);
+  const phi = Math.acos(THREE.MathUtils.clamp((B * B + L * L - needleRadius * needleRadius) / (2 * B * L), -1, 1));
+  return toCenter + phi;
+}
+
+export const TONEARM = {
+  playingYaw: tonearmAngle(turntable.needleRadiusPlaying),
+  restingYaw: tonearmAngle(turntable.needleRadiusResting),
+  playingLift: 0.075,
+  restingLift: -0.12,
+};
+
 function buildVinylPlaza() {
   const grp = new THREE.Group();
   const M = getInstrumentMaterials();
-  const R = 15;
+  const R = VINYL_RADIUS;
 
-  const sideMat = new THREE.MeshStandardMaterial({ color: "#0c0910", roughness: 0.28, metalness: 0.25 });
-  const topMat = new THREE.MeshPhysicalMaterial({
-    map: vinylTexture(),
-    roughness: 0.24,
-    metalness: 0.12,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.14,
-  });
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 1.01, 0.65, 128), [sideMat, topMat, sideMat]);
-  disc.position.y = 0.325;
+  const sideMat = new THREE.MeshStandardMaterial({ color: "#0d0a0e", roughness: 0.3, metalness: 0.2 });
+  const topMat = new THREE.MeshPhysicalMaterial({ map: vinylTexture({ label: palette.terracotta, label2: palette.apricot }), roughness: 0.24, metalness: 0.1, clearcoat: 0.85, clearcoatRoughness: 0.14 });
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 1.01, VINYL_TOP, 128), [sideMat, topMat, sideMat]);
+  disc.position.y = VINYL_TOP / 2;
   disc.receiveShadow = true;
   disc.castShadow = true;
   disc.name = "vinyl-disc";
   grp.add(disc);
 
-  // Outer magenta neon rim + inner amber label ring
-  const outerRing = neonRing(R + 0.85, palette.magenta, 0.09, 2.5);
-  outerRing.position.y = 0.09;
-  grp.add(outerRing);
+  // Soft warm rim light (sparse, not neon)
+  const rim = glowRing(R + 0.6, palette.sunsetAmber, 0.05, 0.55);
+  rim.position.y = 0.06;
+  grp.add(rim);
 
-  const labelRing = neonRing(R * 0.34, palette.amber, 0.055, 2.2);
-  labelRing.position.y = 0.68;
-  grp.add(labelRing);
+  addMesh(grp, new THREE.CylinderGeometry(0.18, 0.18, 1.5, 16), M.chrome, [0, VINYL_TOP + 0.4, 0], [0, 0, 0]).raycast = () => null;
 
-  // Subtle strange portal vortex ring right around the spindle (leads to the hidden PR 1 world)
-  const portalRing = neonRing(2.1, "#ff69b4", 0.045, 2.8);
-  portalRing.position.y = 0.69;
-  portalRing.name = "hidden-portal-ring";
-  grp.add(portalRing);
+  // Hidden-world approach cues: glow rings + swirling motes that intensify near the label
+  const cue = new THREE.Group();
+  cue.name = "vinyl-portal-cue";
+  [1.3, 2.3, 3.3].forEach((radius, i) => {
+    const ring = glowRing(radius, i === 1 ? palette.coral : palette.apricot, 0.035, 0);
+    ring.position.y = VINYL_TOP + 0.04 + i * 0.01;
+    ring.name = `portal-ring-${i}`;
+    cue.add(ring);
+  });
+  const r = rng(99);
+  const motes = [];
+  for (let i = 0; i < 140; i++) {
+    const a = r() * Math.PI * 2;
+    const rad = 0.5 + r() * 3.2;
+    motes.push(Math.cos(a) * rad, VINYL_TOP + 0.2 + r() * 2.4, Math.sin(a) * rad);
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute("position", new THREE.Float32BufferAttribute(motes, 3));
+  const moteMat = new THREE.PointsMaterial({ color: palette.apricot, size: 0.12, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const particles = new THREE.Points(moteGeo, moteMat);
+  particles.name = "portal-particles";
+  cue.add(particles);
+  grp.add(cue);
 
-  // Chrome spindle
-  addMesh(grp, new THREE.CylinderGeometry(0.18, 0.18, 1.5, 16), M.chrome, [0, 1.05, 0]);
+  // Tonearm: base pedestal + yaw pivot + lift pivot holding the arm along local +Z
+  const [bx, bz] = turntable.tonearmBase;
+  const base = new THREE.Group();
+  base.position.set(bx, 0, bz);
+  const pedestal = addMesh(base, new THREE.CylinderGeometry(1.15, 1.35, 1.4, 32), M.blackMetal, [0, 0.7, 0]);
+  addMesh(base, new THREE.CylinderGeometry(0.72, 0.72, 0.5, 24), M.chrome, [0, 1.6, 0]);
+  const yawPivot = new THREE.Group();
+  yawPivot.position.y = 1.9;
+  yawPivot.rotation.y = TONEARM.playingYaw;
+  const liftPivot = new THREE.Group();
+  liftPivot.rotation.x = TONEARM.playingLift;
+  const L = turntable.tonearmLength;
+  addMesh(liftPivot, new THREE.CylinderGeometry(0.15, 0.15, L - 0.8, 12), M.chrome, [0, 0, (L - 0.8) / 2], [Math.PI / 2, 0, 0]);
+  addMesh(liftPivot, new THREE.BoxGeometry(0.72, 0.32, 1.5), M.blackMetal, [0, -0.08, L - 0.4]);
+  addMesh(liftPivot, new THREE.BoxGeometry(0.1, 0.32, 0.1), M.chrome, [0, -0.36, L - 0.3]);
+  addMesh(liftPivot, new THREE.CylinderGeometry(0.55, 0.55, 0.9, 20), M.chrome, [0, 0, -1.3], [Math.PI / 2, 0, 0]);
+  yawPivot.add(liftPivot);
+  base.add(yawPivot);
+  // Arm rest post where the arm parks when paused
+  grp.add(base);
 
-  // Turntable tonearm resting on the grooves
-  const arm = new THREE.Group();
-  addMesh(arm, new THREE.CylinderGeometry(1.15, 1.35, 1.4, 24), M.blackMetal, [0, 0.7, 0]);
-  addMesh(arm, new THREE.CylinderGeometry(0.72, 0.72, 0.5, 24), M.chrome, [0, 1.6, 0]);
-  addMesh(arm, new THREE.CylinderGeometry(0.15, 0.15, 13.5, 12), M.chrome, [0, 1.9, 6.2], [Math.PI / 2 - 0.02, 0, 0]);
-  addMesh(arm, new THREE.BoxGeometry(0.72, 0.36, 1.65), M.blackMetal, [0, 1.75, 13.0]);
-  addMesh(arm, new THREE.CylinderGeometry(0.55, 0.55, 0.9, 20), M.chrome, [0, 1.9, -1.3], [Math.PI / 2, 0, 0]);
-  arm.position.set(R + 2.2, 0, -R - 1.2);
-  arm.rotation.y = -2.35;
-  grp.add(arm);
+  // Power switch pad + toggle lever next to the tonearm
+  const [sx, sz] = turntable.switchPosition;
+  const sw = new THREE.Group();
+  sw.position.set(sx, 0, sz);
+  const padLight = new THREE.MeshStandardMaterial({ color: "#3a2a26", emissive: new THREE.Color(palette.sunsetAmber), emissiveIntensity: 1.2, roughness: 0.4 });
+  const pad = addMesh(sw, new THREE.CylinderGeometry(turntable.switchRadius, turntable.switchRadius, 0.06, 40), M.brushedAlum, [0, 0.03, 0], [0, 0, 0], false);
+  const padRing = addMesh(sw, new THREE.TorusGeometry(turntable.switchRadius - 0.08, 0.05, 8, 48), padLight, [0, 0.07, 0], [Math.PI / 2, 0, 0], false);
+  const toward = Math.atan2(bx - sx, bz - sz);
+  const housing = new THREE.Group();
+  housing.position.set(Math.sin(toward) * 1.55, 0, Math.cos(toward) * 1.55);
+  housing.rotation.y = toward + Math.PI / 2;
+  addMesh(housing, new THREE.BoxGeometry(0.9, 0.9, 0.6), M.blackMetal, [0, 0.45, 0]);
+  addMesh(housing, new THREE.BoxGeometry(0.7, 0.05, 0.42), M.brushedAlum, [0, 0.92, 0]);
+  const lever = new THREE.Group();
+  lever.position.set(0, 0.95, 0);
+  addMesh(lever, new THREE.CylinderGeometry(0.05, 0.06, 0.7, 10), M.chrome, [0, 0.35, 0]);
+  addMesh(lever, new THREE.SphereGeometry(0.11, 14, 10), padLight, [0, 0.72, 0]);
+  housing.add(lever);
+  sw.add(housing);
+  grp.add(sw);
 
-  return grp;
+  const interactive = [pad, padRing, housing, pedestal];
+  return { group: grp, disc, cue, particles, yawPivot, liftPivot, lever, padLight, interactive };
 }
 
-// ---- REALISTIC INSTANCED GLASS-CURTAIN-WALL SKYSCRAPERS ----
+// ---------- Glass skyline (instanced) ----------
 function buildGlassSkyline() {
   const grp = new THREE.Group();
-  const r = rng(42);
-
-  // 3 distinct realistic glass architectural styles
   const styles = [
-    glassFacadeTextures({ seed: 1, glassTint: "#28466a", mullionColor: "#11161f", accentColor: "#ff9e5e", cols: 8, rows: 16, litChance: 0.44 }),
-    glassFacadeTextures({ seed: 2, glassTint: "#3c324e", mullionColor: "#16131c", accentColor: "#ff66b2", cols: 6, rows: 14, litChance: 0.38 }),
-    glassFacadeTextures({ seed: 3, glassTint: "#204b56", mullionColor: "#101a1e", accentColor: "#56e6dc", cols: 10, rows: 18, litChance: 0.46 }),
+    glassFacadeTextures({ seed: 1, glassTint: "#3a3442", mullionColor: "#16121a", accentColor: palette.sunsetAmber, cols: 8, rows: 16, litChance: 0.44 }),
+    glassFacadeTextures({ seed: 2, glassTint: "#4a3a36", mullionColor: "#1a1414", accentColor: palette.dustyRose, cols: 6, rows: 14, litChance: 0.38 }),
+    glassFacadeTextures({ seed: 3, glassTint: "#2e4446", mullionColor: "#111818", accentColor: palette.seafoam, cols: 10, rows: 18, litChance: 0.42 }),
   ];
-
-  const roofMat = new THREE.MeshStandardMaterial({ color: "#171a22", roughness: 0.65, metalness: 0.45 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: "#1c171c", roughness: 0.65, metalness: 0.45 });
   const glassMaterials = styles.map((tex) => {
-    const facadeMat = new THREE.MeshPhysicalMaterial({
+    const facade = new THREE.MeshPhysicalMaterial({
       map: tex.map,
       roughnessMap: tex.roughnessMap,
       emissiveMap: tex.emissiveMap,
       emissive: new THREE.Color("#ffffff"),
-      emissiveIntensity: 1.25,
-      roughness: 0.34,
-      metalness: 0.52,
+      emissiveIntensity: 1.1,
+      roughness: 0.3,
+      metalness: 0.55,
       clearcoat: 1.0,
       clearcoatRoughness: 0.08,
-      reflectivity: 1.0,
     });
-    // BoxGeometry material order: +x, -x, +y (roof), -y, +z, -z
-    return [facadeMat, facadeMat, roofMat, roofMat, facadeMat, facadeMat];
+    return [facade, facade, roofMat, roofMat, facade, facade];
   });
-
-  const districtCenters = stems.map((s) => s.position);
-
-  // Collect tower descriptors per glass style so we can render them with InstancedMesh!
-  const buckets = [[], [], []];
-  const setbacks = [[], [], []];
-  const penthouses = [];
-  const antennas = [];
-  const beacons = [];
-  const neonAccents = [];
-
-  const accentPalette = [palette.orange, palette.magenta, palette.teal, palette.violet, palette.amber];
-  const step = 12.5;
-
-  for (let gx = -9; gx <= 9; gx++) {
-    for (let gz = -9; gz <= 9; gz++) {
-      const x = gx * step + (r() - 0.5) * 4.2;
-      const z = gz * step + (r() - 0.5) * 4.2;
-      const rad = Math.hypot(x, z);
-      // Keep central vinyl plaza & outer boundary clean
-      if (rad < 25 || rad > 118) continue;
-      // Leave a wide foreground sightline corridor so the vinyl plaza and all 4 districts read clearly
-      if (z > 28 && Math.abs(x) < 58) continue;
-      // Keep the immediate inner plaza ring clear of tall obstructions
-      if (rad < 34 && z > 0) continue;
-      // Random gaps for streets & plazas
-      if (r() < 0.14) continue;
-
-      // Clear buffer around each of the 4 instrument stages
-      let tooClose = false;
-      for (const [dx, dz] of districtCenters) {
-        if (Math.hypot(x - dx, z - dz) < 16.5) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-
-      const styleIdx = Math.floor(r() * 3);
-      const w = 5.4 + r() * 4.4;
-      const d = 5.2 + r() * 4.2;
-      // Realistic skyline stepping: mid-rises near the districts, tall glass skyscrapers further out
-      const h = 10 + r() * 14 + Math.max(0, rad - 42) * 0.46 + (r() > 0.76 && rad > 46 ? 14 + r() * 18 : 0);
-      const rotY = (r() > 0.5 ? 0 : Math.PI / 2) + (r() - 0.5) * 0.12;
-
-      buckets[styleIdx].push({ x, z, w, h, d, rotY });
-
-      let topY = h;
-      // ~45% of tall towers get a realistic stepped upper glass setback
-      if (h > 24 && r() < 0.48) {
-        const sw = w * (0.64 + r() * 0.14);
-        const sd = d * (0.64 + r() * 0.14);
-        const sh = 5 + r() * 10;
-        setbacks[styleIdx].push({ x, y: h + sh / 2, z, w: sw, h: sh, d: sd, rotY });
-        topY = h + sh;
-      }
-
-      // Rooftop mechanical penthouse
-      if (r() < 0.65) {
-        penthouses.push({ x, y: topY + 0.9, z, w: w * 0.36, h: 1.8, d: d * 0.36, rotY });
-      }
-
-      // Tall chrome spire + red aviation beacon on selected skyscrapers
-      if (topY > 30 && r() < 0.35) {
-        const antH = 6 + r() * 9;
-        antennas.push({ x, y: topY + antH / 2 + 1.2, z, h: antH });
-        beacons.push({ x, y: topY + antH + 1.3, z });
-      }
-
-      // Subtle cyberpunk-funk neon crown rim on ~32% of buildings
-      if (r() < 0.32) {
-        neonAccents.push({
-          x,
-          y: topY + 0.12,
-          z,
-          w: w + 0.12,
-          d: d + 0.12,
-          rotY,
-          color: accentPalette[Math.floor(r() * accentPalette.length)],
-        });
-      }
-    }
-  }
 
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const dummy = new THREE.Object3D();
+  const instanced = (geo, mat, items, place) => {
+    if (!items.length) return;
+    const inst = new THREE.InstancedMesh(geo, mat, items.length);
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    items.forEach((it, i) => {
+      place(it);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    grp.add(inst);
+  };
 
-  // Instanced main glass towers + setbacks
   for (let s = 0; s < 3; s++) {
-    const items = buckets[s];
-    if (items.length > 0) {
-      const inst = new THREE.InstancedMesh(unitBox, glassMaterials[s], items.length);
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      items.forEach((b, i) => {
-        dummy.position.set(b.x, b.h / 2, b.z);
-        dummy.rotation.set(0, b.rotY, 0);
-        dummy.scale.set(b.w, b.h, b.d);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      grp.add(inst);
-    }
-
-    const sets = setbacks[s];
-    if (sets.length > 0) {
-      const inst = new THREE.InstancedMesh(unitBox, glassMaterials[s], sets.length);
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      sets.forEach((b, i) => {
-        dummy.position.set(b.x, b.y, b.z);
-        dummy.rotation.set(0, b.rotY, 0);
-        dummy.scale.set(b.w, b.h, b.d);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      grp.add(inst);
-    }
-  }
-
-  // Instanced rooftop mechanical penthouses
-  if (penthouses.length > 0) {
-    const phMat = new THREE.MeshStandardMaterial({ color: "#1c202a", roughness: 0.55, metalness: 0.5 });
-    const inst = new THREE.InstancedMesh(unitBox, phMat, penthouses.length);
-    penthouses.forEach((p, i) => {
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, p.rotY, 0);
-      dummy.scale.set(p.w, p.h, p.d);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
+    const mine = towers.filter((t) => t.style === s);
+    instanced(unitBox, glassMaterials[s], mine, (t) => {
+      dummy.position.set(t.x, t.h / 2, t.z);
+      dummy.rotation.set(0, t.rotY, 0);
+      dummy.scale.set(t.w, t.h, t.d);
     });
-    inst.instanceMatrix.needsUpdate = true;
-    grp.add(inst);
-  }
-
-  // Instanced spire antennas + aviation beacons
-  if (antennas.length > 0) {
-    const antGeo = new THREE.CylinderGeometry(0.04, 0.14, 1, 6);
-    const antMat = new THREE.MeshStandardMaterial({ color: "#cfd6e0", metalness: 0.9, roughness: 0.25 });
-    const inst = new THREE.InstancedMesh(antGeo, antMat, antennas.length);
-    antennas.forEach((a, i) => {
-      dummy.position.set(a.x, a.y, a.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, a.h, 1);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
+    instanced(unitBox, glassMaterials[s], mine.filter((t) => t.setback), (t) => {
+      dummy.position.set(t.x, t.h + t.setback.h / 2, t.z);
+      dummy.rotation.set(0, t.rotY, 0);
+      dummy.scale.set(t.w * t.setback.w, t.setback.h, t.d * t.setback.d);
     });
-    inst.instanceMatrix.needsUpdate = true;
-    grp.add(inst);
   }
+  instanced(unitBox, new THREE.MeshStandardMaterial({ color: "#211b20", roughness: 0.55, metalness: 0.5 }), towers.filter((t) => t.extras.penthouse), (t) => {
+    dummy.position.set(t.x, t.topY + 0.9, t.z);
+    dummy.rotation.set(0, t.rotY, 0);
+    dummy.scale.set(t.w * 0.36, 1.8, t.d * 0.36);
+  });
+  const tall = towers.filter((t) => t.topY > 30 && t.extras.antenna);
+  instanced(new THREE.CylinderGeometry(0.04, 0.14, 1, 6), new THREE.MeshStandardMaterial({ color: "#cfc6bc", metalness: 0.9, roughness: 0.25 }), tall, (t) => {
+    dummy.position.set(t.x, t.topY + t.extras.antenna / 2 + 1.2, t.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, t.extras.antenna, 1);
+  });
+  instanced(new THREE.SphereGeometry(0.22, 8, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color("#d9614a").multiplyScalar(1.4), toneMapped: false }), tall, (t) => {
+    dummy.position.set(t.x, t.topY + t.extras.antenna + 1.3, t.z);
+    dummy.scale.set(1, 1, 1);
+  });
 
-  if (beacons.length > 0) {
-    const bGeo = new THREE.SphereGeometry(0.24, 8, 8);
-    const bMat = new THREE.MeshStandardMaterial({
-      color: "#ff2a44",
-      emissive: new THREE.Color("#ff2244"),
-      emissiveIntensity: 3.0,
-      toneMapped: false,
-    });
-    const inst = new THREE.InstancedMesh(bGeo, bMat, beacons.length);
-    beacons.forEach((b, i) => {
-      dummy.position.set(b.x, b.y, b.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-    });
-    inst.instanceMatrix.needsUpdate = true;
-    grp.add(inst);
-  }
-
-  // Subtle neon crown bars on selected towers
-  for (const n of neonAccents) {
+  // Soft, sparse warm crown lights on a few towers
+  const crownColors = [palette.sunsetAmber, palette.apricot, palette.terracotta, palette.seafoam];
+  for (const t of towers.filter((tw) => tw.extras.crown)) {
+    const color = crownColors[Math.floor(t.extras.crownColor * crownColors.length)];
     const g = new THREE.Group();
-    g.position.set(n.x, n.y, n.z);
-    g.rotation.y = n.rotY;
-    const bar = neonBar(n.w, n.color, 0.065, 2.2);
-    bar.position.set(0, 0, n.d / 2);
-    g.add(bar);
+    g.position.set(t.x, t.topY + 0.1, t.z);
+    g.rotation.y = t.rotY;
+    const w = t.setback ? t.w * t.setback.w : t.w;
+    const d = t.setback ? t.d * t.setback.d : t.d;
+    addMesh(g, new THREE.BoxGeometry(w + 0.1, 0.1, 0.1), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.2), toneMapped: false }), [0, 0, d / 2], [0, 0, 0], false);
     grp.add(g);
   }
-
   return grp;
 }
 
-// ---- STAGE PLATFORM ----
-function buildStage(w, d, color) {
+// ---------- Intro showcase stage ----------
+function buildIntroStage() {
+  const grp = new THREE.Group();
+  grp.name = "intro-stage";
+  grp.position.set(STAGE.center[0], 0, STAGE.center[1]);
+  grp.rotation.y = STAGE.yaw;
   const M = getInstrumentMaterials();
-  const grp = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({
-    map: woodTexture({ light: "#3d261a", dark: "#160d09", lines: 75, seed: 55 }),
-    color: "#362520",
-    roughness: 0.48,
-    metalness: 0.08,
-  });
-  addMesh(grp, new THREE.BoxGeometry(w, 0.78, d), woodMat, [0, 0.39, 0]);
-  // Chrome rails around stage perimeter
-  for (const sz of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(w + 0.1, 0.08, 0.09), M.chrome, [0, 0.8, sz * (d / 2)], [0, 0, 0], false);
-  for (const sx of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(0.09, 0.08, d + 0.1), M.chrome, [sx * (w / 2), 0.8, 0], [0, 0, 0], false);
-  // Neon strip along the front lip
-  const strip = neonBar(w - 0.6, color, 0.06, 2.8);
-  strip.position.set(0, 0.46, d / 2 + 0.06);
-  grp.add(strip);
-  return grp;
-}
+  const wood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#5a3a26", dark: "#24150c", lines: 75, seed: 55, repeat: [3, 1] }), roughness: 0.5 });
+  const W = STAGE.halfW * 2;
+  const D = STAGE.halfD * 2;
+  addMesh(grp, new THREE.BoxGeometry(W, STAGE.height, D), wood, [0, STAGE.height / 2, 0]);
+  addMesh(grp, new THREE.BoxGeometry(W - 0.6, 0.08, 0.08), new THREE.MeshBasicMaterial({ color: new THREE.Color(palette.sunsetAmber).multiplyScalar(1.3), toneMapped: false }), [0, STAGE.height * 0.55, D / 2 + 0.05], [0, 0, 0], false);
+  addMesh(grp, new THREE.BoxGeometry(W + 0.1, 0.07, 0.08), M.chrome, [0, STAGE.height + 0.02, -D / 2], [0, 0, 0], false);
 
-// ---- FOUR INSTRUMENT DISTRICTS ----
-function buildGuitarDistrict() {
-  const grp = new THREE.Group();
-  grp.add(buildStage(20, 15, palette.orange));
+  const y = STAGE.height;
+  const place = (obj, x, z, rot = 0) => {
+    obj.position.set(x, y, z);
+    obj.rotation.y = rot;
+    grp.add(obj);
+  };
+  place(buildStratStyleGuitar(5.2), -6.5, 2.6, 0.2);
+  place(buildPBassStyleBass(5.2), 0.4, 3.2, -0.12);
+  place(buildComboAmp(4.2), -9.4, -2.6, 0.3);
+  place(buildHeadAndCab(4.4), -3.6, -3.6, 0.1);
+  const drums = buildDrumKit();
+  drums.scale.setScalar(0.62);
+  place(drums, 5, -2.4, -0.25);
+  place(buildElectricPiano(1.3), 9.2, 1.8, -0.45);
 
-  // Realistic Stratocaster-style sunburst guitar on low display stand
-  const guitar = buildStratStyleGuitar(8.4);
-  guitar.position.set(-0.6, 0.8, 0.8);
-  guitar.rotation.y = -0.35;
-  grp.add(guitar);
-
-  // Wah pedal + coiled instrument cable + mic stand
-  const wah = buildWahPedal(1.8);
-  wah.position.set(6.0, 0.8, 4.0);
-  wah.rotation.y = -0.4;
-  grp.add(wah);
-
-  const mic = buildMicStand();
-  mic.position.set(7.6, 0.8, 1.4);
-  grp.add(mic);
-
-  // Backline amp stacks
-  const s1 = buildAmpStack(1.35, "gold");
-  s1.position.set(-6.4, 0.8, -5.0);
-  s1.rotation.y = 0.25;
-  grp.add(s1);
-
-  const s2 = buildAmpStack(1.15, "silver");
-  s2.position.set(-1.6, 0.8, -5.6);
-  s2.rotation.y = 0.04;
-  grp.add(s2);
-
-  const s3 = buildAmpStack(1.5, "oxblood");
-  s3.position.set(6.2, 0.8, -4.6);
-  s3.rotation.y = -0.28;
-  grp.add(s3);
-
-  return grp;
-}
-
-function buildDrumsDistrict() {
-  const grp = new THREE.Group();
-  grp.add(buildStage(20, 16, palette.magenta));
-  const kit = buildDrumKit();
-  kit.position.set(0, 0.8, 0.4);
-  kit.rotation.y = 0.35;
-  grp.add(kit);
-  return grp;
-}
-
-function buildKeysDistrict() {
-  const grp = new THREE.Group();
-  grp.add(buildStage(20, 15, palette.teal));
-
-  const ep = buildElectricPiano(1.75);
-  ep.position.set(-1.4, 0.8, 1.6);
-  ep.rotation.y = 0.28;
-  grp.add(ep);
-
-  const synth = buildFunkSynth(1.55);
-  synth.position.set(5.4, 0.8, -2.0);
-  synth.rotation.y = -0.58;
-  grp.add(synth);
-
-  // Vintage rotary speaker cabinet beside the electric piano
-  const leslieBottom = buildSpeakerCab(3.2, 4.0, 2.4, "oxblood");
-  leslieBottom.position.set(-6.8, 0.8 + 2.0, -4.2);
-  leslieBottom.rotation.y = 0.35;
-  grp.add(leslieBottom);
-
-  const leslieTop = buildSpeakerCab(3.2, 2.2, 2.4, "oxblood");
-  leslieTop.position.set(-6.8, 0.8 + 5.1, -4.2);
-  leslieTop.rotation.y = 0.35;
-  grp.add(leslieTop);
-
-  return grp;
-}
-
-function buildBassDistrict() {
-  const grp = new THREE.Group();
-  grp.add(buildStage(20, 15, palette.violet));
-
-  // Realistic Precision-Bass-style Olympic White + tortoiseshell bass on low display stand
-  const bass = buildPBassStyleBass(8.0);
-  bass.position.set(-0.4, 0.8, 1.0);
-  bass.rotation.y = 0.3;
-  grp.add(bass);
-
-  // Twin tall silver-grille bass stacks
-  const s1 = buildAmpStack(1.65, "silver");
-  s1.position.set(-6.4, 0.8, -4.8);
-  s1.rotation.y = 0.28;
-  grp.add(s1);
-
-  const s2 = buildAmpStack(1.65, "silver");
-  s2.position.set(5.8, 0.8, -4.8);
-  s2.rotation.y = -0.28;
-  grp.add(s2);
-
+  const key = new THREE.PointLight("#ffb77a", 70, 30, 1.6);
+  key.position.set(0, 9, 6);
+  grp.add(key);
   return grp;
 }
 
 export function buildCityWorld() {
   const root = new THREE.Group();
   root.add(buildSky());
-  root.add(buildGroundAndStreets());
-  root.add(buildVinylPlaza());
+  root.add(buildStarField());
+  root.add(buildStreets());
+  const plaza = buildVinylPlaza();
+  root.add(plaza.group);
   root.add(buildGlassSkyline());
-
-  const builders = {
-    guitar: buildGuitarDistrict,
-    drums: buildDrumsDistrict,
-    keys: buildKeysDistrict,
-    bass: buildBassDistrict,
+  root.add(buildIntroStage());
+  const spaces = buildSpaces();
+  root.add(spaces.group);
+  return {
+    root,
+    disc: plaza.disc,
+    portalCue: plaza.cue,
+    portalParticles: plaza.particles,
+    tonearmYaw: plaza.yawPivot,
+    tonearmLift: plaza.liftPivot,
+    switchLever: plaza.lever,
+    switchLight: plaza.padLight,
+    turntableTargets: plaza.interactive,
+    originMonument: spaces.originMonument,
+    originCube: spaces.originCube,
+    steam: spaces.steam,
+    shopRoof: spaces.shopRoof,
   };
+}
 
-  for (const s of stems) {
-    const fn = builders[s.id];
-    if (!fn) continue;
-    const d = fn();
-    d.position.set(s.position[0], 0, s.position[1]);
-    root.add(d);
-  }
-
-  return root;
+// Frees GPU memory for a procedural world (geometries, materials, textures).
+export function disposeObject(root) {
+  const seen = new Set();
+  root.traverse((obj) => {
+    if (obj.geometry && !seen.has(obj.geometry)) {
+      seen.add(obj.geometry);
+      obj.geometry.dispose();
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+    for (const m of mats) {
+      if (seen.has(m)) continue;
+      seen.add(m);
+      for (const value of Object.values(m)) {
+        if (value && value.isTexture && !seen.has(value)) {
+          seen.add(value);
+          value.dispose();
+        }
+      }
+      if (m.uniforms) {
+        for (const u of Object.values(m.uniforms)) if (u.value?.isTexture) u.value.dispose();
+      }
+      m.dispose();
+    }
+    if (obj.isInstancedMesh) obj.dispose();
+  });
+  resetInstrumentMaterials();
 }

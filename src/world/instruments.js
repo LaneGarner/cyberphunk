@@ -4,14 +4,20 @@ import {
   tortoiseshellTexture,
   woodTexture,
   cymbalTexture,
-  tolexTexture,
   grilleClothTexture,
+  pebbledTolexTexture,
+  pebbleBumpTexture,
 } from "./textures.js";
 
 // All instrument geometry is 100% procedural Three.js (zero external models, zero trademarks/logos).
-// Headstocks use original symmetrical generic 3+3 (guitar) and 2+2 (bass) silhouettes.
+// Headstocks are original straight-tapered 6-in-line / 4-in-line outlines with every
+// tuner on the bass (+Y) side: no scroll silhouette, no logos, no wordmarks.
 
 let sharedMats = null;
+
+export function resetInstrumentMaterials() {
+  sharedMats = null;
+}
 
 export function getInstrumentMaterials() {
   if (sharedMats) return sharedMats;
@@ -22,7 +28,8 @@ export function getInstrumentMaterials() {
   const mapleMap = woodTexture({ light: "#e7c38a", dark: "#b6884a", lines: 55, seed: 23 });
   const walnutMap = woodTexture({ light: "#6b3c1f", dark: "#2b1408", lines: 70, seed: 41 });
   const cymbalMap = cymbalTexture();
-  const tolexMap = tolexTexture();
+  const tolexMap = pebbledTolexTexture();
+  const tolexBump = pebbleBumpTexture();
 
   sharedMats = {
     sunburst: new THREE.MeshPhysicalMaterial({
@@ -114,7 +121,7 @@ export function getInstrumentMaterials() {
       clearcoat: 0.8,
     }),
     drumShellRed: new THREE.MeshPhysicalMaterial({
-      color: "#c81d52",
+      color: "#8f3a24",
       roughness: 0.16,
       metalness: 0.18,
       clearcoat: 1.0,
@@ -155,20 +162,27 @@ export function getInstrumentMaterials() {
     }),
     tolex: new THREE.MeshStandardMaterial({
       map: tolexMap,
-      roughness: 0.72,
-      metalness: 0.06,
+      bumpMap: tolexBump,
+      bumpScale: 0.6,
+      roughness: 0.74,
+      metalness: 0.04,
     }),
-    grilleGold: new THREE.MeshStandardMaterial({
-      map: grilleClothTexture({ base: "#3a2916", thread: "#a47c3c" }),
-      roughness: 0.85,
+    grilleWheat: new THREE.MeshStandardMaterial({
+      map: grilleClothTexture({ base: "#4a3a26", thread: "#c9a874", cones: [[0.5, 0.5]] }),
+      roughness: 0.88,
     }),
-    grilleSilver: new THREE.MeshStandardMaterial({
-      map: grilleClothTexture({ base: "#282a30", thread: "#969ca8" }),
-      roughness: 0.82,
+    grilleCab: new THREE.MeshStandardMaterial({
+      map: grilleClothTexture({ base: "#2a2420", thread: "#b8a488" }),
+      roughness: 0.86,
     }),
-    grilleOxblood: new THREE.MeshStandardMaterial({
-      map: grilleClothTexture({ base: "#40121a", thread: "#a23a48" }),
-      roughness: 0.85,
+    piping: new THREE.MeshStandardMaterial({ color: "#efe2c6", roughness: 0.4, metalness: 0.02 }),
+    leather: new THREE.MeshStandardMaterial({ color: "#2a1c16", roughness: 0.62, metalness: 0.02 }),
+    jewel: new THREE.MeshStandardMaterial({
+      color: "#ffb070",
+      emissive: new THREE.Color("#ff7a2a"),
+      emissiveIntensity: 3.2,
+      roughness: 0.15,
+      toneMapped: false,
     }),
   };
 
@@ -198,6 +212,14 @@ function addMesh(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], cast = true
   m.receiveShadow = true;
   parent.add(m);
   return m;
+}
+
+function addString(parent, a, b, radius, mat) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, dir.length(), 6), mat);
+  m.position.addVectors(a, b).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  parent.add(m);
 }
 
 // Tapered 3D trapezoid prism for guitar/bass neck and fretboard.
@@ -233,6 +255,97 @@ function pillShape(w, h) {
   return s;
 }
 
+// Straight-tapered modern in-line headstock (original outline, not a scroll). All tuners
+// sit along the bass (+Y) edge. Returns the tuner post positions from nut outward.
+function buildInlineHeadstock(parent, M, { nutX, faceZ, wNut, count, length, spacing, firstPost, postR, keyW, thick }) {
+  const tipBass = 0.024 + count * 0.0005;
+  const bassEdge = (x) => wNut / 2 + 0.019 - (x - 0.03) * ((wNut / 2 + 0.019 - tipBass) / (length - 0.03));
+  const hs = new THREE.Shape();
+  hs.moveTo(0, -wNut / 2);
+  hs.lineTo(length - 0.012, -0.006);
+  hs.lineTo(length, tipBass - 0.004);
+  hs.lineTo(length - 0.006, tipBass);
+  hs.lineTo(0.03, wNut / 2 + 0.019);
+  hs.quadraticCurveTo(0.008, wNut / 2 + 0.012, 0, wNut / 2);
+  hs.closePath();
+  const geo = new THREE.ExtrudeGeometry(hs, {
+    depth: thick,
+    bevelEnabled: true,
+    bevelThickness: 0.0018,
+    bevelSize: 0.0018,
+    bevelSegments: 3,
+    curveSegments: 16,
+  });
+  addMesh(parent, geo, M.maple, [nutX, 0, faceZ - 0.004]);
+
+  const topZ = faceZ - 0.004 + thick + 0.0018;
+  const posts = [];
+  for (let i = 0; i < count; i++) {
+    const lx = firstPost + i * spacing;
+    const px = nutX + lx;
+    const py = bassEdge(lx) - postR * 2.6;
+    addMesh(parent, new THREE.CylinderGeometry(postR, postR, 0.016, 12), M.chrome, [px, py, topZ + 0.008], [Math.PI / 2, 0, 0]);
+    addMesh(parent, new THREE.CylinderGeometry(postR * 1.6, postR * 1.6, 0.0022, 14), M.chrome, [px, py, topZ + 0.001], [Math.PI / 2, 0, 0], false);
+    // Gear housing behind the headstock + shaft + key button past the bass edge
+    addMesh(parent, new THREE.BoxGeometry(keyW * 0.9, 0.012, 0.012), M.chrome, [px, py + 0.004, faceZ - 0.012]);
+    addMesh(parent, new THREE.CylinderGeometry(0.0018, 0.0018, 0.03, 8), M.chrome, [px, py + 0.02, faceZ - 0.012]);
+    addMesh(parent, new THREE.BoxGeometry(keyW, keyW * 0.9, 0.005), M.chrome, [px, py + 0.036 + keyW * 0.3, faceZ - 0.012]);
+    posts.push([px, py, topZ]);
+  }
+  return posts;
+}
+
+function contourShadeTexture() {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext("2d");
+  const grd = g.createRadialGradient(64, 128, 4, 64, 128, 128);
+  grd.addColorStop(0, "rgba(255, 214, 150, 0.0)");
+  grd.addColorStop(0.55, "rgba(40, 12, 6, 0.28)");
+  grd.addColorStop(0.85, "rgba(255, 220, 170, 0.22)");
+  grd.addColorStop(1, "rgba(0, 0, 0, 0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Simple adjustable floor stand for showing an instrument upright.
+function uprightStand(M, height) {
+  const grp = new THREE.Group();
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + Math.PI / 2;
+    addMesh(grp, new THREE.CylinderGeometry(0.012, 0.012, 0.32, 8), M.blackMetal, [Math.cos(a) * 0.13, 0.04, Math.sin(a) * 0.13 - 0.06], [Math.sin(a) * 1.25, 0, -Math.cos(a) * 1.25]);
+  }
+  addMesh(grp, new THREE.CylinderGeometry(0.012, 0.014, height, 8), M.blackMetal, [0, height / 2, -0.06]);
+  addMesh(grp, new THREE.BoxGeometry(0.26, 0.02, 0.07), M.rubber, [0, 0.16, 0.01]);
+  addMesh(grp, new THREE.CylinderGeometry(0.02, 0.02, 0.05, 8), M.rubber, [0, height, -0.03], [Math.PI / 2, 0, 0]);
+  return grp;
+}
+
+// Places an instrument either flat-ish on a low display stand or upright on a floor stand.
+function mountInstrument(root, inst, M, scale, { mount, bodyLen, tailX, displayX }) {
+  if (mount === "upright") {
+    inst.rotation.set(-0.14, 0, Math.PI / 2);
+    inst.position.set(0, -tailX * scale + 0.03 * scale, 0.02 * scale);
+    inst.scale.setScalar(scale);
+    root.add(inst);
+    const stand = uprightStand(M, bodyLen * 1.9);
+    stand.scale.setScalar(scale);
+    root.add(stand);
+    return;
+  }
+  inst.rotation.set(-Math.PI / 2 + 0.28, 0, 0);
+  inst.position.set(displayX, 0.18, 0);
+  inst.scale.setScalar(scale);
+  root.add(inst);
+  const stand = stageDisplayStand(scale * 0.42, scale * 0.34, M);
+  stand.position.set(displayX * scale, 0, 0);
+  root.add(stand);
+}
+
 // Sleek low velvet/metal display stand that tilts the instrument slightly toward the viewer.
 function stageDisplayStand(width, depth, M) {
   const grp = new THREE.Group();
@@ -254,7 +367,7 @@ function stageDisplayStand(width, depth, M) {
  *   +Z = front face (pickguard, strings, frets)
  * Scale 1.0 ~= 1.0m real guitar length (~0.99m). We pass scale ~ 5.5 for monumental stage scale.
  */
-export function buildStratStyleGuitar(scale = 5.5) {
+export function buildStratStyleGuitar(scale = 5.5, { mount = "display" } = {}) {
   const M = getInstrumentMaterials();
   const root = new THREE.Group();
   const guitar = new THREE.Group();
@@ -288,13 +401,20 @@ export function buildStratStyleGuitar(scale = 5.5) {
   const bodyGeo = new THREE.ExtrudeGeometry(body, {
     depth: bodyThick,
     bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
-    bevelSegments: 5,
-    curveSegments: 44,
+    bevelThickness: 0.009,
+    bevelSize: 0.009,
+    bevelSegments: 8,
+    curveSegments: 56,
   });
   normalizeExtrudeUVs(bodyGeo);
   addMesh(guitar, bodyGeo, M.sunburst, [0, 0, 0]);
+
+  // Sculpted forearm contour (front, bass-side lower bout) and belly cut (back) shading
+  const shade = new THREE.MeshBasicMaterial({ map: contourShadeTexture(), transparent: true, depthWrite: false });
+  const arm = addMesh(guitar, new THREE.CircleGeometry(0.11, 32, 0, Math.PI), shade, [-0.1, 0.098, bodyThick + 0.0092], [0, 0, 0.42], false);
+  arm.renderOrder = 1;
+  const belly = addMesh(guitar, new THREE.CircleGeometry(0.13, 32, 0, Math.PI), shade, [0.0, 0.07, -0.0092], [Math.PI, 0, 2.9], false);
+  belly.renderOrder = 1;
 
   const faceZ = bodyThick + 0.008; // exact front face height of body
 
@@ -445,102 +565,51 @@ export function buildStratStyleGuitar(scale = 5.5) {
     prevFretX = fx;
   }
 
-  // ---- 7. GENERIC SYMMETRICAL 3+3 HEADSTOCK (NON-TRADEMARKED, ZERO LOGOS) ----
-  const hsLen = 0.165;
-  const hs = new THREE.Shape();
-  hs.moveTo(0, -wNut / 2);
-  hs.quadraticCurveTo(0.028, -0.036, 0.055, -0.042);
-  hs.lineTo(hsLen - 0.018, -0.035);
-  hs.quadraticCurveTo(hsLen + 0.008, 0, hsLen - 0.018, 0.035);
-  hs.lineTo(0.055, 0.042);
-  hs.quadraticCurveTo(0.028, 0.036, 0, wNut / 2);
-  hs.closePath();
-
-  const hsGeo = new THREE.ExtrudeGeometry(hs, {
-    depth: 0.014,
-    bevelEnabled: true,
-    bevelThickness: 0.0015,
-    bevelSize: 0.0015,
-    bevelSegments: 2,
+  // ---- 7. STRAIGHT-TAPERED 6-IN-LINE HEADSTOCK (ORIGINAL OUTLINE, ZERO LOGOS) ----
+  const posts = buildInlineHeadstock(guitar, M, {
+    nutX,
+    faceZ,
+    wNut,
+    count: 6,
+    length: 0.19,
+    spacing: 0.0255,
+    firstPost: 0.04,
+    postR: 0.0034,
+    keyW: 0.014,
+    thick: 0.014,
   });
-  addMesh(guitar, hsGeo, M.maple, [nutX, 0, faceZ - 0.004]);
+  // String tree holding the B and high-e strings down
+  addMesh(guitar, new THREE.CylinderGeometry(0.003, 0.003, 0.012, 8), M.chrome, [nutX + 0.075, -0.003, faceZ + 0.017], [0, 0, Math.PI / 2]);
 
-  // 6 chrome tuning machines (3 on +Y bass side, 3 on -Y treble side) + tuner buttons
-  const postPositions = [];
-  for (let side = 0; side < 2; side++) {
-    const sign = side === 0 ? 1 : -1; // +Y (low E,A,D) then -Y (G,B,e)
-    for (let i = 0; i < 3; i++) {
-      const px = nutX + 0.048 + i * 0.038;
-      const py = sign * (0.024 - i * 0.002);
-      // Tuning post rising through headstock face
-      addMesh(guitar, new THREE.CylinderGeometry(0.0036, 0.0036, 0.018, 10), M.chrome, [px, py, faceZ + 0.012], [Math.PI / 2, 0, 0]);
-      // Tuner bushing
-      addMesh(guitar, new THREE.CylinderGeometry(0.0055, 0.0055, 0.002, 10), M.chrome, [px, py, faceZ + 0.011], [Math.PI / 2, 0, 0], false);
-      // Tuner gear housing + key button sticking out the edge
-      addMesh(guitar, new THREE.BoxGeometry(0.014, 0.012, 0.012), M.chrome, [px, py + sign * 0.012, faceZ - 0.002]);
-      addMesh(guitar, new THREE.CylinderGeometry(0.002, 0.002, 0.018, 8), M.chrome, [px, py + sign * 0.024, faceZ + 0.002]);
-      addMesh(guitar, new THREE.BoxGeometry(0.015, 0.014, 0.006), M.chrome, [px, py + sign * 0.034, faceZ + 0.002]);
-      postPositions.push([px, py]);
-    }
-  }
-
-  // ---- 8. SIX GRADUATED METALLIC STRINGS (bridge saddles -> nut -> tuner posts) ----
-  // Order: i=0 is low E (+Y bass side), i=5 is high e (-Y treble side)
-  const stringPostOrder = [
-    postPositions[0], // Low E -> bass post 0
-    postPositions[1], // A     -> bass post 1
-    postPositions[2], // D     -> bass post 2
-    postPositions[5], // G     -> treble post 2
-    postPositions[4], // B     -> treble post 1
-    postPositions[3], // High e -> treble post 0
-  ];
+  // ---- 8. SIX GRADUATED NICKEL STRINGS (saddles -> nut -> in-line posts) ----
+  // i = 0 is low E on the +Y bass side, wound to the post nearest the nut.
   const stringZ = fbTopZ + 0.0042;
   for (let i = 0; i < 6; i++) {
     const syBridge = 0.0265 - i * 0.0106;
     const syNut = 0.0175 - i * 0.007;
     const radius = 0.0014 - i * 0.00014;
-    const [postX, postY] = stringPostOrder[i];
-
-    // Main span: bridge saddle to nut
+    const [postX, postY, postZ] = posts[i];
     const p0 = new THREE.Vector3(bridgeX - 0.004, syBridge, faceZ + 0.0135);
     const p1 = new THREE.Vector3(nutX, syNut, stringZ);
-    const p2 = new THREE.Vector3(postX, postY, faceZ + 0.016);
-
-    for (const [a, b] of [[p0, p1], [p1, p2]]) {
-      const dir = new THREE.Vector3().subVectors(b, a);
-      const len = dir.length();
-      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
-      const cyl = new THREE.CylinderGeometry(radius, radius, len, 6);
-      const m = new THREE.Mesh(cyl, M.nickelString);
-      m.position.copy(mid);
-      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      guitar.add(m);
-    }
+    const p2 = new THREE.Vector3(postX, postY, postZ + 0.008);
+    addString(guitar, p0, p1, radius, M.nickelString);
+    addString(guitar, p1, p2, radius, M.nickelString);
   }
 
   // ---- 9. CHROME STRAP BUTTONS ----
   addMesh(guitar, new THREE.CylinderGeometry(0.006, 0.005, 0.01, 12), M.chrome, [-0.238, 0, bodyThick * 0.5], [0, 0, Math.PI / 2]);
   addMesh(guitar, new THREE.CylinderGeometry(0.006, 0.005, 0.01, 12), M.chrome, [0.224, 0.132, bodyThick * 0.5], [0, 0, Math.PI / 2 - 0.5]);
 
-  // Orient guitar face-up (+Z -> +Y) and tilt slightly toward camera on display stand
-  guitar.rotation.set(-Math.PI / 2 + 0.28, 0, 0);
-  guitar.position.set(-0.08, 0.18, 0);
-  guitar.scale.setScalar(scale);
-  root.add(guitar);
-
-  const stand = stageDisplayStand(scale * 0.42, scale * 0.34, M);
-  stand.position.set(-0.08 * scale, 0, 0);
-  root.add(stand);
-
+  mountInstrument(root, guitar, M, scale, { mount, bodyLen: 0.46, tailX: -0.238, displayX: -0.08 });
   return root;
 }
 
 /**
  * Realistic Precision-Bass-STYLE Electric Bass (100% procedural, zero trademarks/logos).
  * Vintage Olympic Cream-White gloss clearcoat + tortoiseshell pickguard + staggered split-coil pickup
- * + 20 frets + generic symmetrical 2+2 headstock + 4 thick wound bass strings.
+ * + 20 frets + straight-tapered 4-in-line headstock + 4 thick wound bass strings.
  */
-export function buildPBassStyleBass(scale = 5.6) {
+export function buildPBassStyleBass(scale = 5.6, { mount = "display" } = {}) {
   const M = getInstrumentMaterials();
   const root = new THREE.Group();
   const bass = new THREE.Group();
@@ -684,81 +753,40 @@ export function buildPBassStyleBass(scale = 5.6) {
     prevFretX = fx;
   }
 
-  // ---- 7. GENERIC SYMMETRICAL 2+2 BASS HEADSTOCK (NON-TRADEMARKED, ZERO LOGOS) ----
-  const hsLen = 0.195;
-  const hs = new THREE.Shape();
-  hs.moveTo(0, -wNut / 2);
-  hs.quadraticCurveTo(0.032, -0.044, 0.068, -0.052);
-  hs.lineTo(hsLen - 0.022, -0.042);
-  hs.quadraticCurveTo(hsLen + 0.012, 0, hsLen - 0.022, 0.042);
-  hs.lineTo(0.068, 0.052);
-  hs.quadraticCurveTo(0.032, 0.044, 0, wNut / 2);
-  hs.closePath();
-
-  const hsGeo = new THREE.ExtrudeGeometry(hs, {
-    depth: 0.016,
-    bevelEnabled: true,
-    bevelThickness: 0.0018,
-    bevelSize: 0.0018,
-    bevelSegments: 2,
+  // ---- 7. STRAIGHT-TAPERED 4-IN-LINE BASS HEADSTOCK (ORIGINAL OUTLINE, ZERO LOGOS) ----
+  const posts = buildInlineHeadstock(bass, M, {
+    nutX,
+    faceZ,
+    wNut,
+    count: 4,
+    length: 0.2,
+    spacing: 0.042,
+    firstPost: 0.045,
+    postR: 0.0062,
+    keyW: 0.024,
+    thick: 0.016,
   });
-  addMesh(bass, hsGeo, M.maple, [nutX, 0, faceZ - 0.004]);
+  addMesh(bass, new THREE.CylinderGeometry(0.004, 0.004, 0.016, 8), M.chrome, [nutX + 0.09, -0.004, faceZ + 0.02], [0, 0, Math.PI / 2]);
 
-  // 4 large chrome bass tuning machines (2 on +Y side, 2 on -Y side)
-  const posts = [];
-  for (let side = 0; side < 2; side++) {
-    const sign = side === 0 ? 1 : -1;
-    for (let i = 0; i < 2; i++) {
-      const px = nutX + 0.065 + i * 0.064;
-      const py = sign * (0.029 - i * 0.003);
-      addMesh(bass, new THREE.CylinderGeometry(0.0068, 0.0068, 0.024, 12), M.chrome, [px, py, faceZ + 0.015], [Math.PI / 2, 0, 0]);
-      addMesh(bass, new THREE.CylinderGeometry(0.0095, 0.0095, 0.0025, 12), M.chrome, [px, py, faceZ + 0.013], [Math.PI / 2, 0, 0], false);
-      // Large bass tuner paddle sticking out the side
-      addMesh(bass, new THREE.BoxGeometry(0.02, 0.016, 0.014), M.chrome, [px, py + sign * 0.015, faceZ - 0.002]);
-      addMesh(bass, new THREE.CylinderGeometry(0.003, 0.003, 0.024, 8), M.chrome, [px, py + sign * 0.032, faceZ + 0.002]);
-      addMesh(bass, new THREE.BoxGeometry(0.024, 0.024, 0.006), M.chrome, [px, py + sign * 0.048, faceZ + 0.002]);
-      posts.push([px, py]);
-    }
-  }
-
-  // ---- 8. FOUR THICK WOUND METALLIC BASS STRINGS (E, A, D, G) ----
-  const postOrder = [posts[0], posts[1], posts[3], posts[2]];
+  // ---- 8. FOUR THICK WOUND BASS STRINGS (E, A, D, G -> posts from nut outward) ----
   const stringZ = fbTopZ + 0.0055;
   for (let i = 0; i < 4; i++) {
     const syBridge = 0.0285 - i * 0.019;
     const syNut = 0.0165 - i * 0.011;
-    const radius = 0.0027 - i * 0.00038; // noticeably thicker bass strings!
-    const [postX, postY] = postOrder[i];
-
+    const radius = 0.0027 - i * 0.00038;
+    const [postX, postY, postZ] = posts[i];
     const p0 = new THREE.Vector3(bridgeX + 0.004, syBridge, faceZ + 0.0165);
     const p1 = new THREE.Vector3(nutX, syNut, stringZ);
-    const p2 = new THREE.Vector3(postX, postY, faceZ + 0.02);
-
-    for (const [a, b] of [[p0, p1], [p1, p2]]) {
-      const dir = new THREE.Vector3().subVectors(b, a);
-      const len = dir.length();
-      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
-      const cyl = new THREE.CylinderGeometry(radius, radius, len, 8);
-      const m = new THREE.Mesh(cyl, M.nickelString);
-      m.position.copy(mid);
-      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      bass.add(m);
-    }
+    const p2 = new THREE.Vector3(postX, postY, postZ + 0.01);
+    addString(bass, p0, p1, radius, M.nickelString);
+    addString(bass, p1, p2, radius, M.nickelString);
   }
 
   // Chrome strap buttons
   addMesh(bass, new THREE.CylinderGeometry(0.007, 0.006, 0.011, 12), M.chrome, [-0.264, 0, bodyThick * 0.5], [0, 0, Math.PI / 2]);
   addMesh(bass, new THREE.CylinderGeometry(0.007, 0.006, 0.011, 12), M.chrome, [0.252, 0.142, bodyThick * 0.5], [0, 0, Math.PI / 2 - 0.5]);
 
-  bass.rotation.set(-Math.PI / 2 + 0.28, 0, 0);
-  bass.position.set(-0.14, 0.19, 0);
-  bass.scale.setScalar(scale);
-  root.add(bass);
-
-  const stand = stageDisplayStand(scale * 0.44, scale * 0.36, M);
-  stand.position.set(-0.14 * scale, 0, 0);
-  root.add(stand);
-
+  mountInstrument(root, bass, M, scale, { mount, bodyLen: 0.51, tailX: -0.264, displayX: -0.14 });
   return root;
 }
 
@@ -968,102 +996,144 @@ export function buildElectricPiano(scale = 1.65) {
   return grp;
 }
 
-// ---- ANALOG FUNK SYNTH (walnut end cheeks, tilted knob panel, 49 keys) ----
-export function buildFunkSynth(scale = 1.45) {
-  const M = getInstrumentMaterials();
-  const grp = new THREE.Group();
-  const W = 4.2;
-  const D = 1.85;
-  const H = 2.55;
-
-  // X-frame chrome keyboard stand
-  for (const sx of [-W * 0.32, W * 0.32]) {
-    addMesh(grp, new THREE.CylinderGeometry(0.055, 0.055, 3.1, 8), M.blackMetal, [sx, H * 0.5, 0], [0.58, 0, 0]);
-    addMesh(grp, new THREE.CylinderGeometry(0.055, 0.055, 3.1, 8), M.blackMetal, [sx, H * 0.5, 0], [-0.58, 0, 0]);
-  }
-  addMesh(grp, new THREE.CylinderGeometry(0.05, 0.05, W * 0.68, 8), M.blackMetal, [0, H * 0.5, 0], [0, 0, Math.PI / 2]);
-
-  // Synth chassis + walnut cheeks
-  addMesh(grp, new THREE.BoxGeometry(W - 0.16, 0.36, D), M.blackMetal, [0, H + 0.18, 0]);
-  for (const sx of [-1, 1]) {
-    addMesh(grp, new THREE.BoxGeometry(0.14, 0.58, D + 0.08), M.walnut, [sx * (W / 2 - 0.05), H + 0.28, 0]);
-  }
-  // Tilted rear control panel with knobs
-  addMesh(grp, new THREE.BoxGeometry(W - 0.24, 0.62, 0.12), M.blackMetal, [0, H + 0.62, -D * 0.32], [-0.45, 0, 0]);
-  for (let i = 0; i < 10; i++) {
-    addMesh(grp, new THREE.CylinderGeometry(0.055, 0.06, 0.1, 10), M.chrome, [-W * 0.38 + i * (W * 0.76 / 9), H + 0.65, -D * 0.24], [Math.PI / 2 - 0.45, 0, 0], false);
-  }
-  // 29-white-key (49-key) keybed
-  const keys = buildKeybed(29, (W - 0.48) / 29, 0.72, M);
-  keys.position.set(0, H + 0.38, D * 0.22);
-  grp.add(keys);
-
-  grp.scale.setScalar(scale);
-  return grp;
+// ---- REALISTIC AMPS (generic, zero logos) ----
+// Shared amp details: piping frame, corner protectors, handle, control panel.
+function ampPiping(grp, M, w, h, z, t = 0.03) {
+  addMesh(grp, new THREE.BoxGeometry(w, t, t), M.piping, [0, h / 2, z], [0, 0, 0], false);
+  addMesh(grp, new THREE.BoxGeometry(w, t, t), M.piping, [0, -h / 2, z], [0, 0, 0], false);
+  addMesh(grp, new THREE.BoxGeometry(t, h, t), M.piping, [-w / 2, 0, z], [0, 0, 0], false);
+  addMesh(grp, new THREE.BoxGeometry(t, h, t), M.piping, [w / 2, 0, z], [0, 0, 0], false);
 }
 
-// ---- AMP STACKS, WAH PEDAL, MIC STAND ----
-export function buildSpeakerCab(w, h, d, grille = "gold") {
-  const M = getInstrumentMaterials();
-  const grp = new THREE.Group();
-  addMesh(grp, new THREE.BoxGeometry(w, h, d), M.tolex, [0, 0, 0]);
-  const gMat = grille === "silver" ? M.grilleSilver : grille === "oxblood" ? M.grilleOxblood : M.grilleGold;
-  addMesh(grp, new THREE.PlaneGeometry(w * 0.88, h * 0.88), gMat, [0, 0, d / 2 + 0.015], [0, 0, 0], false);
-  // Chrome corner guards
+function ampCorners(grp, M, w, h, d, size) {
+  const geo = new THREE.BoxGeometry(size, size, size);
   for (const sx of [-1, 1]) {
     for (const sy of [-1, 1]) {
-      addMesh(grp, new THREE.BoxGeometry(0.22, 0.22, 0.22), M.chrome, [sx * (w / 2 - 0.05), sy * (h / 2 - 0.05), d / 2 - 0.05], [0, 0, 0], false);
+      for (const sz of [-1, 1]) {
+        const mat = sy < 0 ? M.blackMetal : M.chrome;
+        addMesh(grp, geo, mat, [sx * (w / 2 - size * 0.4), sy * (h / 2 - size * 0.4), sz * (d / 2 - size * 0.4)], [0, 0, 0], false);
+      }
     }
   }
+}
+
+function ampHandle(grp, M, y, span) {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-span / 2, y, 0),
+    new THREE.Vector3(-span * 0.32, y + span * 0.16, 0),
+    new THREE.Vector3(span * 0.32, y + span * 0.16, 0),
+    new THREE.Vector3(span / 2, y, 0),
+  ]);
+  const strap = addMesh(grp, new THREE.TubeGeometry(curve, 20, span * 0.05, 8, false), M.leather);
+  strap.scale.z = 1.6;
+  for (const sx of [-1, 1]) {
+    addMesh(grp, new THREE.BoxGeometry(span * 0.16, span * 0.06, span * 0.16), M.chrome, [sx * span * 0.5, y + span * 0.02, 0]);
+  }
+}
+
+// Recessed brushed panel: chicken-head knobs, 1/4" jacks, toggle switches, jewel pilot light.
+function ampControlPanel(M, w, h, knobs) {
+  const grp = new THREE.Group();
+  addMesh(grp, new THREE.BoxGeometry(w, h, 0.02), M.brushedAlum, [0, 0, 0]);
+  addMesh(grp, new THREE.BoxGeometry(w + 0.03, 0.02, 0.05), M.blackMetal, [0, h / 2, 0.01], [0, 0, 0], false);
+  addMesh(grp, new THREE.BoxGeometry(w + 0.03, 0.02, 0.05), M.blackMetal, [0, -h / 2, 0.01], [0, 0, 0], false);
+  const r = h * 0.17;
+  for (let i = 0; i < 2; i++) {
+    const x = -w / 2 + w * 0.06 + i * w * 0.07;
+    addMesh(grp, new THREE.CylinderGeometry(r * 0.55, r * 0.55, 0.03, 14), M.chrome, [x, 0, 0.02], [Math.PI / 2, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(r * 0.28, r * 0.28, 0.032, 10), M.rubber, [x, 0, 0.022], [Math.PI / 2, 0, 0], false);
+  }
+  for (let i = 0; i < knobs; i++) {
+    const x = -w / 2 + w * 0.24 + (i * w * 0.56) / Math.max(1, knobs - 1);
+    const knob = new THREE.Group();
+    knob.position.set(x, 0, 0.012);
+    knob.rotation.z = -0.9 + ((i * 0.73) % 1.8);
+    addMesh(knob, new THREE.CylinderGeometry(r * 0.9, r, r * 0.5, 18), M.blackPlastic, [0, 0, r * 0.25], [Math.PI / 2, 0, 0], false);
+    addMesh(knob, new THREE.BoxGeometry(r * 0.42, r * 1.9, r * 0.5), M.blackPlastic, [0, r * 0.35, r * 0.6], [0, 0, 0], false);
+    addMesh(knob, new THREE.BoxGeometry(r * 0.1, r * 0.8, 0.004), M.piping, [0, r * 0.8, r * 0.86], [0, 0, 0], false);
+    grp.add(knob);
+  }
+  for (let i = 0; i < 2; i++) {
+    const x = w / 2 - w * 0.17 + i * w * 0.06;
+    addMesh(grp, new THREE.CylinderGeometry(r * 0.3, r * 0.3, 0.02, 10), M.chrome, [x, 0, 0.015], [Math.PI / 2, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(r * 0.07, r * 0.07, r * 1.1, 8), M.chrome, [x, r * 0.2, r * 0.5], [Math.PI / 2 - 0.5, 0, 0], false);
+  }
+  addMesh(grp, new THREE.CylinderGeometry(r * 0.5, r * 0.5, 0.02, 14), M.chrome, [w / 2 - w * 0.05, 0, 0.012], [Math.PI / 2, 0, 0], false);
+  addMesh(grp, new THREE.SphereGeometry(r * 0.38, 16, 12), M.jewel, [w / 2 - w * 0.05, 0, 0.03], [0, 0, 0], false);
   return grp;
 }
 
-export function buildAmpStack(scale = 1.4, grille = "gold") {
+/** 1x12 combo amp: top-mounted control panel, cream piping, wheat grille, leather handle. */
+export function buildComboAmp(scale = 1) {
   const M = getInstrumentMaterials();
   const grp = new THREE.Group();
-  const w = 2.6 * scale;
-  const h = 2.6 * scale;
-  const d = 1.35 * scale;
-  const bottom = buildSpeakerCab(w, h, d, grille);
-  bottom.position.y = h / 2;
-  grp.add(bottom);
-
-  const top = buildSpeakerCab(w, h * 0.96, d * 0.92, grille);
-  top.position.y = h + h * 0.48;
-  grp.add(top);
-
-  // Amp head on top
-  const headH = h * 0.36;
-  addMesh(grp, new THREE.BoxGeometry(w * 0.94, headH, d * 0.84), M.tolex, [0, h * 1.96 + headH / 2, 0]);
-  addMesh(grp, new THREE.BoxGeometry(w * 0.84, headH * 0.48, 0.04), M.brushedAlum, [0, h * 1.96 + headH * 0.5, d * 0.42 + 0.01], [0, 0, 0], false);
-  for (let i = 0; i < 6; i++) {
-    addMesh(grp, new THREE.CylinderGeometry(0.06 * scale, 0.06 * scale, 0.1 * scale, 10), M.blackMetal, [(-0.32 + i * 0.125) * w, h * 1.96 + headH * 0.5, d * 0.42 + 0.06], [Math.PI / 2, 0, 0], false);
+  const w = 0.62;
+  const h = 0.5;
+  const d = 0.26;
+  const body = new THREE.Group();
+  body.position.y = h / 2 + 0.025;
+  addMesh(body, new THREE.BoxGeometry(w, h, d), M.tolex, [0, 0, 0]);
+  const gw = w * 0.86;
+  const gh = h * 0.66;
+  const gy = -h * 0.1;
+  addMesh(body, new THREE.PlaneGeometry(gw, gh), M.grilleWheat, [0, gy, d / 2 - 0.008], [0, 0, 0], false);
+  const pipe = new THREE.Group();
+  pipe.position.set(0, gy, d / 2 - 0.004);
+  ampPiping(pipe, M, gw, gh, 0, 0.012);
+  body.add(pipe);
+  // Recessed top-front control panel strip
+  const panel = ampControlPanel(M, w * 0.88, h * 0.16, 6);
+  panel.position.set(0, h / 2 - h * 0.1, d / 2 - 0.018);
+  body.add(panel);
+  ampCorners(body, M, w, h, d, 0.05);
+  ampHandle(body, M, h / 2, w * 0.36);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) addMesh(grp, new THREE.CylinderGeometry(0.018, 0.022, 0.025, 10), M.rubber, [sx * w * 0.4, 0.0125, sz * d * 0.35]);
   }
-  return grp;
-}
-
-export function buildWahPedal(scale = 1.8) {
-  const M = getInstrumentMaterials();
-  const grp = new THREE.Group();
-  addMesh(grp, new THREE.BoxGeometry(0.7, 0.22, 1.5), M.blackMetal, [0, 0.11, 0]);
-  const rocker = new THREE.Group();
-  rocker.position.set(0, 0.3, 0);
-  rocker.rotation.x = 0.18;
-  addMesh(rocker, new THREE.BoxGeometry(0.62, 0.1, 1.38), M.blackMetal, [0, 0, 0]);
-  for (let i = -4; i <= 4; i++) {
-    addMesh(rocker, new THREE.BoxGeometry(0.54, 0.03, 0.06), M.rubber, [0, 0.06, i * 0.13], [0, 0, 0], false);
-  }
-  grp.add(rocker);
+  grp.add(body);
   grp.scale.setScalar(scale);
   return grp;
 }
 
-export function buildMicStand() {
+/** Head-and-cab stack: 4x12 cabinet + amp head with front control panel. */
+export function buildHeadAndCab(scale = 1) {
   const M = getInstrumentMaterials();
   const grp = new THREE.Group();
-  addMesh(grp, new THREE.CylinderGeometry(0.5, 0.5, 0.09, 24), M.blackMetal, [0, 0.05, 0]);
-  addMesh(grp, new THREE.CylinderGeometry(0.045, 0.05, 4.3, 10), M.chrome, [0, 2.2, 0]);
-  addMesh(grp, new THREE.CylinderGeometry(0.14, 0.11, 0.65, 12), M.blackMetal, [0, 4.45, 0.08], [0.35, 0, 0]);
-  addMesh(grp, new THREE.SphereGeometry(0.19, 16, 12), M.brushedAlum, [0, 4.78, 0.2]);
+  const w = 0.76;
+  const ch = 0.76;
+  const cd = 0.36;
+  const cab = new THREE.Group();
+  cab.position.y = ch / 2 + 0.03;
+  addMesh(cab, new THREE.BoxGeometry(w, ch, cd), M.tolex, [0, 0, 0]);
+  addMesh(cab, new THREE.PlaneGeometry(w * 0.88, ch * 0.88), M.grilleCab, [0, 0, cd / 2 - 0.008], [0, 0, 0], false);
+  const cabPipe = new THREE.Group();
+  cabPipe.position.z = cd / 2 - 0.004;
+  ampPiping(cabPipe, M, w * 0.88, ch * 0.88, 0, 0.012);
+  cab.add(cabPipe);
+  ampCorners(cab, M, w, ch, cd, 0.06);
+  for (const sx of [-1, 1]) addMesh(cab, new THREE.BoxGeometry(0.03, 0.08, 0.14), M.blackMetal, [sx * (w / 2 + 0.012), 0.05, 0]);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) addMesh(grp, new THREE.CylinderGeometry(0.022, 0.026, 0.03, 10), M.rubber, [sx * w * 0.4, 0.015, sz * cd * 0.36]);
+  }
+  grp.add(cab);
+
+  const hh = 0.26;
+  const hd = 0.27;
+  const head = new THREE.Group();
+  head.position.y = ch + 0.03 + hh / 2 + 0.005;
+  addMesh(head, new THREE.BoxGeometry(w, hh, hd), M.tolex, [0, 0, 0]);
+  addMesh(head, new THREE.PlaneGeometry(w * 0.9, hh * 0.34), M.grilleWheat, [0, hh * 0.24, hd / 2 - 0.006], [0, 0, 0], false);
+  const headPipe = new THREE.Group();
+  headPipe.position.set(0, hh * 0.24, hd / 2 - 0.003);
+  ampPiping(headPipe, M, w * 0.9, hh * 0.34, 0, 0.01);
+  head.add(headPipe);
+  const panel = ampControlPanel(M, w * 0.9, hh * 0.36, 7);
+  panel.position.set(0, -hh * 0.2, hd / 2 - 0.016);
+  head.add(panel);
+  ampCorners(head, M, w, hh, hd, 0.045);
+  ampHandle(head, M, hh / 2, w * 0.34);
+  grp.add(head);
+
+  grp.scale.setScalar(scale);
   return grp;
 }

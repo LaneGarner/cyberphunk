@@ -236,7 +236,7 @@ export function vinylTexture({ label = "#e0632a", label2 = "#f2c14e" } = {}) {
     const start = a * Math.PI + 0.55;
     const grd = g.createRadialGradient(cx, cy, S * 0.16, cx, cy, S * 0.49);
     grd.addColorStop(0, "rgba(255,190,150,0.0)");
-    grd.addColorStop(0.5, "rgba(255,180,210,0.14)");
+    grd.addColorStop(0.5, "rgba(255,200,160,0.14)");
     grd.addColorStop(1, "rgba(255,190,150,0.0)");
     g.fillStyle = grd;
     g.beginPath();
@@ -296,7 +296,7 @@ export function asphaltTexture() {
     g.fillRect(x, y, 1.8, 1.8);
   }
   // Subtle pavement tile seams
-  g.strokeStyle = "rgba(255, 200, 220, 0.045)";
+  g.strokeStyle = "rgba(240, 210, 180, 0.045)";
   g.lineWidth = 1.5;
   for (let p = 0; p < S; p += 128) {
     g.beginPath(); g.moveTo(p, 0); g.lineTo(p, S); g.stroke();
@@ -341,8 +341,8 @@ export function glassFacadeTextures({
   const mullX = Math.max(3, cellW * 0.1);
   const spandrelH = Math.max(6, cellH * 0.24); // structural floor slab band
 
-  const warmColors = ["#ffd08a", "#ffb86c", "#ffe4b5", "#ff9e5e"];
-  const coolColors = ["#8be4f0", "#b8d8ff", "#d4b8ff", accentColor];
+  const warmColors = ["#f6cf98", "#f0b376", "#f4e3c8", "#e8944a"];
+  const coolColors = ["#9cc9c2", "#d9b9a6", "#c48a86", accentColor];
 
   for (let row = 0; row < rows; row++) {
     // Some entire floors are dark mechanical/unoccupied, others lively
@@ -370,8 +370,8 @@ export function glassFacadeTextures({
       // Subtle diagonal sky reflection gradient per pane
       const refl = gMap.createLinearGradient(px, py, px + pw, py + ph);
       refl.addColorStop(0, "rgba(255, 200, 175, 0.14)");
-      refl.addColorStop(0.5, "rgba(120, 170, 220, 0.06)");
-      refl.addColorStop(1, "rgba(20, 14, 30, 0.18)");
+      refl.addColorStop(0.5, "rgba(232, 148, 74, 0.08)");
+      refl.addColorStop(1, "rgba(30, 16, 22, 0.18)");
       gMap.fillStyle = refl;
       gMap.fillRect(px, py, pw, ph);
 
@@ -420,4 +420,178 @@ export function glassFacadeTextures({
     roughnessMap: toTex(cRough, { repeat: [1, 1], srgb: false }),
     emissiveMap: toTex(cEmis, { repeat: [1, 1], srgb: true }),
   };
+}
+
+// Pebbled amp tolex with fine leather-like grain.
+export function pebbledTolexTexture({ base = "#17130f", repeat = [2, 2], seed = 11 } = {}) {
+  const S = 256;
+  const [c, g] = makeCanvas(S, S);
+  const r = rng(seed);
+  g.fillStyle = base;
+  g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 2600; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const rad = 1.4 + r() * 2.6;
+    const grd = g.createRadialGradient(x - rad * 0.3, y - rad * 0.3, 0, x, y, rad);
+    grd.addColorStop(0, "rgba(255,236,210,0.10)");
+    grd.addColorStop(0.7, "rgba(0,0,0,0.0)");
+    grd.addColorStop(1, "rgba(0,0,0,0.45)");
+    g.fillStyle = grd;
+    g.beginPath();
+    g.arc(x, y, rad, 0, Math.PI * 2);
+    g.fill();
+  }
+  return toTex(c, { repeat });
+}
+
+// Pebble bump map that matches pebbledTolexTexture's grain.
+export function pebbleBumpTexture({ repeat = [2, 2], seed = 11 } = {}) {
+  const S = 256;
+  const [c, g] = makeCanvas(S, S);
+  const r = rng(seed);
+  g.fillStyle = "#808080";
+  g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 2600; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const rad = 1.4 + r() * 2.6;
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, "#c8c8c8");
+    grd.addColorStop(1, "#5a5a5a");
+    g.fillStyle = grd;
+    g.beginPath();
+    g.arc(x, y, rad, 0, Math.PI * 2);
+    g.fill();
+  }
+  return toTex(c, { repeat, srgb: false });
+}
+
+// Warm aged brick for alley storefronts.
+export function brickTexture({ base = "#7a3f2c", mortar = "#3a2620", repeat = [4, 3], seed = 5 } = {}) {
+  const W = 512;
+  const H = 512;
+  const [c, g] = makeCanvas(W, H);
+  const r = rng(seed);
+  g.fillStyle = mortar;
+  g.fillRect(0, 0, W, H);
+  const bh = 32;
+  const bw = 96;
+  for (let row = 0; row < H / bh; row++) {
+    const off = row % 2 ? bw / 2 : 0;
+    for (let x = -bw; x < W + bw; x += bw) {
+      const tint = 0.78 + r() * 0.35;
+      const col = new THREE.Color(base).multiplyScalar(tint);
+      g.fillStyle = `#${col.getHexString()}`;
+      g.fillRect(x + off + 3, row * bh + 3, bw - 6, bh - 6);
+      g.fillStyle = "rgba(0,0,0,0.12)";
+      g.fillRect(x + off + 3, row * bh + bh - 9, bw - 6, 6);
+    }
+  }
+  return toTex(c, { repeat });
+}
+
+// Rain-wet cobblestone for the alley floor.
+export function cobbleTexture({ repeat = [2, 8], seed = 9 } = {}) {
+  const S = 512;
+  const [c, g] = makeCanvas(S, S);
+  const r = rng(seed);
+  g.fillStyle = "#1c1618";
+  g.fillRect(0, 0, S, S);
+  const cell = 42;
+  for (let y = 0; y < S; y += cell) {
+    const off = (y / cell) % 2 ? cell / 2 : 0;
+    for (let x = -cell; x < S + cell; x += cell) {
+      const v = 46 + Math.floor(r() * 30);
+      g.fillStyle = `rgb(${v + 10},${v},${v - 2})`;
+      g.beginPath();
+      g.ellipse(x + off + cell / 2, y + cell / 2, cell * 0.44, cell * 0.4, r() * 0.5, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "rgba(255,210,170,0.06)";
+      g.beginPath();
+      g.ellipse(x + off + cell * 0.42, y + cell * 0.38, cell * 0.2, cell * 0.12, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  return toTex(c, { repeat });
+}
+
+// Pale poured concrete for sidewalks and plaza paving.
+export function concreteTexture({ repeat = [8, 8], seed = 21 } = {}) {
+  const S = 256;
+  const [c, g] = makeCanvas(S, S);
+  const r = rng(seed);
+  g.fillStyle = "#5a4f4c";
+  g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 5000; i++) {
+    const v = 70 + Math.floor(r() * 40);
+    g.fillStyle = `rgba(${v + 8},${v},${v - 4},0.35)`;
+    g.fillRect(r() * S, r() * S, 1.5, 1.5);
+  }
+  g.strokeStyle = "rgba(20,14,14,0.5)";
+  g.lineWidth = 2;
+  g.strokeRect(1, 1, S - 2, S - 2);
+  return toTex(c, { repeat });
+}
+
+// Grid of warm-toned abstract album sleeves (no text, no logos).
+export function sleeveAtlasTexture({ seed = 77, cols = 8, rows = 4 } = {}) {
+  const W = 1024;
+  const H = 512;
+  const [c, g] = makeCanvas(W, H);
+  const r = rng(seed);
+  const tones = ["#e8944a", "#f0b376", "#d97855", "#5ba8a0", "#7a546e", "#c48a86", "#f4e3c8", "#3e4a5a", "#a65a3a", "#2c2426"];
+  const pick = () => tones[Math.floor(r() * tones.length)];
+  const cw = W / cols;
+  const ch = H / rows;
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = col * cw;
+      const y = row * ch;
+      g.fillStyle = pick();
+      g.fillRect(x, y, cw, ch);
+      const kind = Math.floor(r() * 4);
+      g.fillStyle = pick();
+      if (kind === 0) {
+        g.beginPath();
+        g.arc(x + cw * (0.3 + r() * 0.4), y + ch * (0.3 + r() * 0.4), cw * (0.18 + r() * 0.18), 0, Math.PI * 2);
+        g.fill();
+      } else if (kind === 1) {
+        for (let i = 0; i < 5; i++) {
+          g.fillStyle = pick();
+          g.fillRect(x, y + ch * (0.5 + i * 0.1), cw, ch * 0.06);
+        }
+      } else if (kind === 2) {
+        g.beginPath();
+        g.moveTo(x, y + ch);
+        g.lineTo(x + cw * r(), y + ch * 0.35);
+        g.lineTo(x + cw, y + ch);
+        g.fill();
+      } else {
+        const grd = g.createLinearGradient(x, y, x, y + ch);
+        grd.addColorStop(0, pick());
+        grd.addColorStop(1, pick());
+        g.fillStyle = grd;
+        g.fillRect(x + cw * 0.1, y + ch * 0.1, cw * 0.8, ch * 0.8);
+      }
+      g.strokeStyle = "rgba(0,0,0,0.35)";
+      g.strokeRect(x + 1, y + 1, cw - 2, ch - 2);
+    }
+  }
+  return toTex(c, { clamp: true });
+}
+
+// Soft radial glow for lamp light pools and portal halos.
+export function glowTexture(color = "#f0b376") {
+  const S = 128;
+  const [c, g] = makeCanvas(S, S);
+  const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  const col = new THREE.Color(color);
+  const rgb = `${Math.round(col.r * 255)},${Math.round(col.g * 255)},${Math.round(col.b * 255)}`;
+  grd.addColorStop(0, `rgba(${rgb},0.9)`);
+  grd.addColorStop(0.4, `rgba(${rgb},0.35)`);
+  grd.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+  return toTex(c, { clamp: true });
 }

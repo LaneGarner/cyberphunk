@@ -1,32 +1,94 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { computeMix } from "./mix.js";
-import { stems, drone, filter } from "./config.js";
+import {
+  computeCityMix,
+  computeHiddenMix,
+  computeOriginMix,
+  equalPower,
+  loopStepSeconds,
+  summedLevel,
+} from "./mix.js";
+import { builtSpaces, drone, shimmer, vinylPortal, masterBus, hiddenZones } from "./config.js";
 
-test("wide view plays ambient drone and keeps district grooves very low", () => {
-  const m = computeMix({ targetX: 0, targetZ: 0, cameraDist: 86, stems, drone, filter });
-  assert.ok(m.droneLevel > 0.65, `expected high drone, got ${m.droneLevel}`);
-  for (const s of stems) {
-    assert.ok(m.levels[s.id] < 0.05, `expected quiet ${s.id} in wide view, got ${m.levels[s.id]}`);
+const base = { spaces: builtSpaces, drone, shimmer, portal: vinylPortal, master: masterBus.gain };
+const city = (x, z, extra = {}) => computeCityMix({ ...base, x, z, ...extra });
+
+test("open street between spaces plays the drone alone", () => {
+  const m = city(0, 40);
+  assert.ok(Math.abs(m.droneLevel - drone.volume) < 1e-9, `expected full drone, got ${m.droneLevel}`);
+  for (const s of builtSpaces) assert.equal(m.levels[s.slug], 0, `${s.slug} should be silent`);
+  assert.equal(m.activeSpace, null);
+  assert.equal(m.master, masterBus.gain);
+});
+
+for (const s of builtSpaces) {
+  test(`standing in ${s.slug} plays its ${s.bpm} BPM loop and fades the drone out`, () => {
+    const m = city(s.center[0], s.center[1]);
+    assert.equal(m.activeSpace, s.slug);
+    assert.ok(Math.abs(m.levels[s.slug] - s.volume) < 1e-9, `expected full ${s.slug}`);
+    assert.ok(m.droneLevel < 1e-9, `expected drone out, got ${m.droneLevel}`);
+    for (const other of builtSpaces) {
+      if (other !== s) assert.equal(m.levels[other.slug], 0, `${other.slug} should be silent in ${s.slug}`);
+    }
+  });
+}
+
+test("each space loop steps on its own sixteenth-note clock", () => {
+  assert.equal(loopStepSeconds(120), 0.125);
+  assert.ok(Math.abs(loopStepSeconds(98) - 60 / 98 / 4) < 1e-12);
+  assert.deepEqual(builtSpaces.map((s) => s.bpm), [98, 108, 120]);
+});
+
+test("equal-power crossfade keeps constant energy for every t", () => {
+  for (let i = 0; i <= 20; i++) {
+    const { fadeIn, fadeOut } = equalPower(i / 20);
+    assert.ok(Math.abs(fadeIn ** 2 + fadeOut ** 2 - 1) < 1e-12);
   }
-  assert.equal(m.activeDistrict, null);
-  assert.ok(m.filterHz < 1100);
 });
 
-test("mid zoom over guitar district brings in guitar groove and lowers drone", () => {
-  const m = computeMix({ targetX: 26, targetZ: 20, cameraDist: 38, stems, drone, filter });
-  assert.ok(m.droneLevel < 0.5, `expected lower drone, got ${m.droneLevel}`);
-  assert.ok(m.levels.guitar > 0.5, `expected strong guitar, got ${m.levels.guitar}`);
-  assert.ok(m.levels.guitar > m.levels.keys, "guitar should lead over opposite district keys");
-  assert.equal(m.activeDistrict, "guitar");
+test("walking from the street into each space keeps normalized energy constant", () => {
+  for (const s of builtSpaces) {
+    for (let d = 0; d <= 26; d += 0.5) {
+      const m = city(s.center[0] + d, s.center[1]);
+      const energy = (m.droneLevel / drone.volume) ** 2 + (m.levels[s.slug] / s.volume) ** 2;
+      assert.ok(Math.abs(energy - 1) < 1e-9, `${s.slug} at +${d}: energy ${energy}`);
+    }
+  }
 });
 
-test("close zoom over bass district pulls bass forward solo-ish and opens filter", () => {
-  const m = computeMix({ targetX: 26, targetZ: -22, cameraDist: 12, stems, drone, filter });
-  assert.ok(m.droneLevel < 0.12, `expected minimal drone up close, got ${m.droneLevel}`);
-  assert.ok(m.levels.bass > 0.8, `expected solo-ish bass, got ${m.levels.bass}`);
-  assert.ok(m.levels.drums < 0.05, `expected distant drums ducked, got ${m.levels.drums}`);
-  assert.ok(m.levels.guitar < 0.1, `expected guitar ducked up close to bass, got ${m.levels.guitar}`);
-  assert.equal(m.activeDistrict, "bass");
-  assert.ok(m.filterHz > 14000);
+test("summed layers keep headroom everywhere in the city", () => {
+  for (let x = -60; x <= 60; x += 2) {
+    for (let z = -60; z <= 60; z += 2) {
+      const peak = summedLevel(city(x, z)) * masterBus.gain;
+      assert.ok(peak < 0.5, `sum ${peak} at ${x},${z} exceeds -6 dBFS budget`);
+    }
+  }
+});
+
+test("approaching the vinyl centre raises the shimmer cue", () => {
+  assert.equal(city(0, 20).shimmerLevel, 0);
+  assert.ok(city(0, 8).shimmerLevel > 0);
+  assert.ok(city(0, 3).shimmerLevel > city(0, 8).shimmerLevel);
+});
+
+test("pause mutes the master but holds the layer balance for resume", () => {
+  const playing = city(28, 22);
+  const paused = city(28, 22, { paused: true });
+  assert.equal(paused.master, 0);
+  assert.deepEqual(paused.levels, playing.levels);
+  assert.equal(computeOriginMix({ ...base, paused: true }).master, 0);
+  assert.equal(computeHiddenMix({ ...base, x: 0, z: 0, speed: 0, zones: hiddenZones, paused: true }).master, 0);
+});
+
+test("hidden world zones drive layers and speed opens the filter", () => {
+  const still = computeHiddenMix({ ...base, x: 0, z: 1, speed: 0, zones: hiddenZones });
+  const fast = computeHiddenMix({ ...base, x: 0, z: 1, speed: 7, zones: hiddenZones });
+  assert.ok(still.levels["record-shop"] > 0.5);
+  assert.ok(still.filterHz < 400 && fast.filterHz > 13000);
+});
+
+test("origin room is a quiet drone bed", () => {
+  const m = computeOriginMix(base);
+  assert.ok(m.droneLevel > 0 && m.droneLevel < drone.volume);
+  assert.ok(Object.values(m.levels).every((v) => v === 0));
 });

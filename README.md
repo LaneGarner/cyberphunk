@@ -48,6 +48,18 @@ If a file fails to load, the placeholder plays instead.
 
 You can also change each stem's zone position, fade distances, color and volume in `src/config.js`.
 
+## Adding your own songs
+
+Each of the nine places has its own music slot in `src/config.js`, and you can fill one without changing any code.
+
+1. Trim your song to a clean loop that starts on beat 1 and lasts a whole number of bars. Save it as a WAV.
+2. Put it in that place's folder, `public/stems/<place>/`, for example `public/stems/rooftop/sunset.wav`. Create the folder if it doesn't exist yet.
+3. In `src/config.js`, find that place and set `file: "/stems/<place>/<filename>.wav"`, for example `file: "/stems/rooftop/sunset.wav"`.
+4. Set `bpm`, `key` and `bars` on the same place to match your loop.
+5. Reload the page.
+
+While `file` is `null`, the place plays the placeholder synth loop named in its `placeholder` field. If your file fails to load, the placeholder plays instead.
+
 ## Code map
 
 - `src/config.js`: world, stems and music settings.

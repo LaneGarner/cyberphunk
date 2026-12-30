@@ -6,42 +6,56 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld } from "./city.js";
-import { input } from "./input.js";
-import { cameraConfig } from "../config.js";
-import { updateCameraMix } from "../audio/engine.js";
+import { buildCityWorld, disposeObject, buildingAABBs, groundHeightAt, TONEARM, STAGE } from "./city.js";
+import { SHOP, ROOFTOP } from "./spaces.js";
+import { PlayerFigure } from "./PlayerFigure.jsx";
+import { usePlayerRig } from "./rig.js";
+import { worldState } from "./input.js";
+import { turntable, vinylPortal, originMonument, spaces, palette } from "../config.js";
+import { placeAt, isInside } from "../places.js";
+import { smoothstep } from "../mix.js";
+import { listener } from "../audio/engine.js";
 
-const WALK_SPEED = 7.5;
-const RUN_SPEED = 16.0;
 const noRaycast = () => null;
 
-// Optional deterministic camera presets for automated verification & PR screenshots (?shot=...)
-const SHOTS = {
-  desktop: {
-    wide: { pos: [4, 30, 82], target: [0, 8, -12], fov: 46, player: [0, 12] },
-    district: { pos: [38, 14, 42], target: [26, 2.5, 20], fov: 40, player: [19, 25] },
-    close: { pos: [29.6, 7.2, 30.2], target: [25.5, 2.0, 20.6], fov: 35, player: [18, 27] },
-    guitar: { pos: [29.6, 7.2, 30.2], target: [25.5, 2.0, 20.6], fov: 35, player: [18, 27] },
-    bass: { pos: [30.4, 7.4, -11.2], target: [25.8, 2.1, -21.2], fov: 35, player: [19, -15] },
-    drums: { pos: [-16.0, 10.5, 36.5], target: [-26.0, 2.6, 22.0], fov: 38, player: [-18, 27] },
-    keys: { pos: [-14.0, 10.0, -10.0], target: [-24.5, 2.5, -23.5], fov: 38, player: [-17, -18] },
-    city: { pos: [0, 16, 48], target: [0, 20, -48], fov: 48, player: [0, 12] },
-  },
-  phone: {
-    wide: { pos: [0, 44, 108], target: [0, 10, -10], fov: 58, player: [0, 12] },
-    district: { pos: [36, 19, 46], target: [26, 2.5, 20], fov: 46, player: [19, 25] },
-    close: { pos: [29.4, 8.8, 32.0], target: [25.5, 2.0, 20.6], fov: 42, player: [18, 27] },
-    bass: { pos: [30.0, 9.0, -9.2], target: [25.8, 2.1, -21.2], fov: 42, player: [19, -15] },
-  },
+function stageWorld(lx, lz, y) {
+  const c = Math.cos(STAGE.yaw);
+  const s = Math.sin(STAGE.yaw);
+  return [STAGE.center[0] + lx * c + lz * s, y, STAGE.center[1] - lx * s + lz * c];
+}
+
+function figureCam(angle) {
+  const p = [0, 23];
+  return {
+    player: p,
+    facing: 0,
+    cam: { pos: [p[0] + Math.sin(angle) * 4.6, 2.3, p[1] + Math.cos(angle) * 4.6], target: [p[0], 1.05, p[1]], fov: 36 },
+  };
+}
+
+// Deterministic views for automated visual checks (?shot=...).
+export const CITY_SHOTS = {
+  wide: { player: [0, 11.5], facing: Math.PI, dist: 82, yaw: 0.1, pitch: 0.4 },
+  city: { player: [0, 11.5], cam: { pos: [0, 16, 48], target: [0, 20, -48], fov: 48 } },
+  rooftop: { player: [27, 22], facing: 2.4, cam: { pos: [10, 15, 42], target: [28, 4.5, 22], fov: 44 } },
+  noodle: { player: [-28, 12], facing: Math.PI, cam: { pos: [-28, 4.2, -1], target: [-28, 2.6, 16], fov: 50 } },
+  "record-shop": { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } },
+  turntable: { player: [13.5, -11.5], facing: 2.2, cam: { pos: [9, 6.5, -4], target: [17.5, 1.2, -14.5], fov: 44 } },
+  guitar: { player: stageWorld(-12, 8, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(-5.4, 9, 6.5), target: stageWorld(-5.4, 2.6, 1.4), fov: 40 } },
+  bass: { player: stageWorld(8, 9, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(1.8, 10, 6.8), target: stageWorld(1.8, 3.2, 1.4), fov: 40 } },
+  amps: { player: stageWorld(-14, 8, 0).filter((_, i) => i !== 1), cam: { pos: stageWorld(-6.5, 8, 4.5), target: stageWorld(-6.5, -3, 2.6), fov: 44 } },
+  "figure-front": figureCam(0),
+  "figure-side": figureCam(Math.PI / 2),
+  "figure-threequarter": figureCam(Math.PI / 4),
+  "figure-back": figureCam(Math.PI),
 };
 
-// Warm sunset-gradient studio environment map so glass skyscrapers & clearcoat instruments gleam realistically.
-function SunsetEnv() {
+// Warm golden-hour environment so glass towers and clearcoat finishes pick up sunset reflections.
+export function SunsetEnv({ intensity = 1 }) {
   const { gl, scene } = useThree();
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl);
     const envScene = new THREE.Scene();
-
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
@@ -49,450 +63,270 @@ function SunsetEnv() {
         varying vec3 vP;
         void main() {
           float h = normalize(vP).y;
-          vec3 ground = vec3(0.08, 0.04, 0.08);
-          vec3 hor = vec3(0.95, 0.52, 0.30);
-          vec3 mid = vec3(0.45, 0.20, 0.35);
-          vec3 top = vec3(0.12, 0.08, 0.22);
-          vec3 c = mix(ground, hor, smoothstep(-0.35, 0.05, h));
-          c = mix(c, mid, smoothstep(0.05, 0.38, h));
-          c = mix(c, top, smoothstep(0.38, 0.9, h));
+          vec3 c = mix(vec3(0.10, 0.06, 0.07), vec3(0.95, 0.58, 0.32), smoothstep(-0.35, 0.05, h));
+          c = mix(c, vec3(0.55, 0.32, 0.36), smoothstep(0.05, 0.38, h));
+          c = mix(c, vec3(0.14, 0.10, 0.16), smoothstep(0.38, 0.9, h));
           gl_FragColor = vec4(c, 1.0);
         }
       `,
     });
-    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat));
-
-    const addPanel = (color, pos, size, intensity) => {
-      const m = new THREE.Mesh(
-        new THREE.PlaneGeometry(size, size),
-        new THREE.MeshBasicMaterial({
-          color: new THREE.Color(color).multiplyScalar(intensity),
-          side: THREE.DoubleSide,
-        })
-      );
-      m.position.set(pos[0], pos[1], pos[2]);
+    const sphereGeo = new THREE.SphereGeometry(50, 32, 16);
+    envScene.add(new THREE.Mesh(sphereGeo, skyMat));
+    const panelGeo = new THREE.PlaneGeometry(1, 1);
+    const panelMats = [];
+    const addPanel = (color, pos, size, strength) => {
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(strength), side: THREE.DoubleSide });
+      panelMats.push(mat);
+      const m = new THREE.Mesh(panelGeo, mat);
+      m.scale.setScalar(size);
+      m.position.set(...pos);
       m.lookAt(0, 0, 0);
       envScene.add(m);
     };
-    addPanel("#ffc080", [22, 32, 14], 20, 4.5);
-    addPanel("#ff4fa0", [-32, 10, 12], 16, 2.8);
-    addPanel("#36e0d4", [14, 10, -32], 16, 2.2);
-    addPanel("#a26bff", [28, 12, -24], 14, 2.0);
+    addPanel("#ffc58a", [-34, 8, -22], 22, 4.2);
+    addPanel(palette.terracotta, [30, 10, 14], 16, 1.6);
+    addPanel(palette.seafoam, [14, 12, -32], 14, 1.0);
+    addPanel(palette.duskPlum, [-10, 30, 26], 16, 1.2);
 
     const rt = pmrem.fromScene(envScene, 0.05);
     scene.environment = rt.texture;
-    scene.environmentIntensity = 1.05;
+    scene.environmentIntensity = intensity;
     return () => {
+      scene.environment = null;
       rt.dispose();
       pmrem.dispose();
+      sphereGeo.dispose();
+      skyMat.dispose();
+      panelGeo.dispose();
+      panelMats.forEach((m) => m.dispose());
     };
-  }, [gl, scene]);
+  }, [gl, scene, intensity]);
   return null;
 }
 
-function BloomPost() {
+export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
   const { gl, scene, camera, size } = useThree();
-  const composer = useMemo(() => {
-    const c = new EffectComposer(gl);
-    c.addPass(new RenderPass(scene, camera));
-    const b = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), 0.25, 0.42, 1.38);
-    c.addPass(b);
-    c.addPass(new OutputPass());
-    return c;
+  const passes = useMemo(() => {
+    const composer = new EffectComposer(gl);
+    const render = new RenderPass(scene, camera);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), strength, radius, threshold);
+    const output = new OutputPass();
+    composer.addPass(render);
+    composer.addPass(bloom);
+    composer.addPass(output);
+    return { composer, render, bloom, output };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, scene, camera]);
 
+  useEffect(
+    () => () => {
+      passes.render.dispose?.();
+      passes.bloom.dispose();
+      passes.output.dispose();
+      passes.composer.dispose();
+    },
+    [passes]
+  );
   useEffect(() => {
-    composer.setSize(size.width, size.height);
-  }, [composer, size]);
-
-  useFrame(() => {
-    composer.render();
-  }, 1);
-
+    passes.composer.setSize(size.width, size.height);
+  }, [passes, size]);
+  useFrame(() => passes.composer.render(), 1);
   return null;
 }
 
-function CityPlayerAndCamera({ reducedMotion, active, shotPreset, onEnterHiddenWorld }) {
-  const group = useRef();
-  const marker = useRef();
-  const { camera, gl, size } = useThree();
+function approach(current, target, rate, dt) {
+  return current + (target - current) * Math.min(1, dt * rate);
+}
 
-  // Start the small figure near the front rim of the vinyl plaza facing into the city.
-  const pos = useRef(new THREE.Vector3(0, 0.65, 11.5));
-  const yawRef = useRef(cameraConfig.initialYaw);
-  const targetYawRef = useRef(cameraConfig.initialYaw);
-  const distRef = useRef(cameraConfig.initialDistance);
-  const targetDistRef = useRef(cameraConfig.initialDistance);
-  const portalTimer = useRef(0);
-  const raycaster = useMemo(() => new THREE.Raycaster(), []);
-  const groundPlane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
-  const hitPoint = useMemo(() => new THREE.Vector3(), []);
+export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, rigRef }) {
+  const world = useMemo(() => buildCityWorld(), []);
+  useEffect(() => () => disposeObject(world.root), [world]);
 
-  // Pointer orbit + wheel zoom + pinch zoom + short tap/click-to-walk on the canvas DOM element.
+  const anim = useRef({
+    spin: paused ? 0 : turntable.playingSpin,
+    yaw: paused ? TONEARM.restingYaw : TONEARM.playingYaw,
+    lift: paused ? TONEARM.restingLift : TONEARM.playingLift,
+    switchDwell: 0,
+    switchArmed: true,
+    portalDwell: 0,
+    originDwell: 0,
+    place: undefined,
+    time: 0,
+  });
+
+  const handlers = useRef({ onTogglePlayback, onEnterRealm, onPlaceChange });
+  handlers.current = { onTogglePlayback, onEnterRealm, onPlaceChange };
+
+  const onTap = useMemo(() => {
+    const hits = [];
+    return (raycaster) => {
+      hits.length = 0;
+      raycaster.intersectObjects(world.turntableTargets, true, hits);
+      if (hits.length) {
+        handlers.current.onTogglePlayback();
+        return true;
+      }
+      raycaster.intersectObject(world.originMonument, true, hits);
+      if (hits.length) {
+        handlers.current.onEnterRealm("origin");
+        return true;
+      }
+      return false;
+    };
+  }, [world]);
+
+  const rig = usePlayerRig({
+    memoryKey: "city",
+    start: spawn.position,
+    startDistance: spawn.dist,
+    startYaw: spawn.yaw,
+    startPitch: spawn.pitch,
+    groundAt: groundHeightAt,
+    colliders: buildingAABBs,
+    reducedMotion,
+    onTap,
+  });
+
   useEffect(() => {
-    const dom = gl.domElement;
-    const pointers = new Map();
-    let dragStart = null;
-    let dragged = false;
-    let lastPinchDist = null;
-
-    const onWheel = (e) => {
-      e.preventDefault();
-      const factor = Math.exp(e.deltaY * 0.0011);
-      targetDistRef.current = THREE.MathUtils.clamp(
-        targetDistRef.current * factor,
-        cameraConfig.minDistance,
-        cameraConfig.maxDistance
-      );
-    };
-
-    const onPointerDown = (e) => {
-      if (e.button !== 0 && e.pointerType === "mouse") return;
-      dom.setPointerCapture?.(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 1) {
-        dragStart = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY };
-        dragged = false;
-        lastPinchDist = null;
-      } else if (pointers.size === 2) {
-        dragged = true;
-        const pts = [...pointers.values()];
-        lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      }
-    };
-
-    const onPointerMove = (e) => {
-      if (!pointers.has(e.pointerId)) return;
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-      if (pointers.size === 2) {
-        const pts = [...pointers.values()];
-        const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        if (lastPinchDist && d > 10) {
-          const ratio = lastPinchDist / d;
-          targetDistRef.current = THREE.MathUtils.clamp(
-            targetDistRef.current * ratio,
-            cameraConfig.minDistance,
-            cameraConfig.maxDistance
-          );
-        }
-        lastPinchDist = d;
-      } else if (pointers.size === 1 && dragStart) {
-        const totalDist = Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y);
-        if (totalDist > 6) dragged = true;
-        if (dragged) {
-          const dx = e.clientX - dragStart.lastX;
-          targetYawRef.current -= dx * 0.0065;
-        }
-        dragStart.lastX = e.clientX;
-        dragStart.lastY = e.clientY;
-      }
-    };
-
-    const onPointerUp = (e) => {
-      const wasSingleTap = pointers.size === 1 && !dragged;
-      pointers.delete(e.pointerId);
-      if (pointers.size < 2) lastPinchDist = null;
-      if (pointers.size === 0) dragStart = null;
-
-      // Short click/tap without dragging walks the figure to that point on the ground plane!
-      if (wasSingleTap) {
-        const rect = dom.getBoundingClientRect();
-        const ndc = new THREE.Vector2(
-          ((e.clientX - rect.left) / rect.width) * 2 - 1,
-          -((e.clientY - rect.top) / rect.height) * 2 + 1
-        );
-        raycaster.setFromCamera(ndc, camera);
-        if (raycaster.ray.intersectPlane(groundPlane, hitPoint)) {
-          input.target = { x: hitPoint.x, z: hitPoint.z };
-        }
-      }
-    };
-
-    dom.addEventListener("wheel", onWheel, { passive: false });
-    dom.addEventListener("pointerdown", onPointerDown);
-    dom.addEventListener("pointermove", onPointerMove);
-    dom.addEventListener("pointerup", onPointerUp);
-    dom.addEventListener("pointercancel", onPointerUp);
+    if (rigRef) rigRef.current = rig.api;
     return () => {
-      dom.removeEventListener("wheel", onWheel);
-      dom.removeEventListener("pointerdown", onPointerDown);
-      dom.removeEventListener("pointermove", onPointerMove);
-      dom.removeEventListener("pointerup", onPointerUp);
-      dom.removeEventListener("pointercancel", onPointerUp);
+      if (rigRef && rigRef.current === rig.api) rigRef.current = null;
     };
-  }, [gl, camera, raycaster, groundPlane, hitPoint]);
+  }, [rig.api, rigRef]);
 
-  // Expose helper for automated verification of zoom/pan/position/mix
   useEffect(() => {
-    window.__cyberphunkControl = {
-      setState: ({ x, z, dist, yaw }) => {
-        if (typeof x === "number") pos.current.x = x;
-        if (typeof z === "number") pos.current.z = z;
-        if (typeof dist === "number") {
-          targetDistRef.current = THREE.MathUtils.clamp(dist, cameraConfig.minDistance, cameraConfig.maxDistance);
-          distRef.current = targetDistRef.current;
-        }
-        if (typeof yaw === "number") {
-          targetYawRef.current = yaw;
-          yawRef.current = yaw;
-        }
-        input.target = null;
-      },
-      getState: () => ({
-        x: pos.current.x,
-        z: pos.current.z,
-        dist: distRef.current,
-        yaw: yawRef.current,
-      }),
-    };
-    return () => {
-      delete window.__cyberphunkControl;
-    };
-  }, []);
+    const preset = shot ? CITY_SHOTS[shot] : null;
+    if (preset) rig.api.setShot(preset);
+  }, [shot, rig.api]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    const a = anim.current;
+    a.time += dt;
+    const p = rig.state.pos;
+    const frozen = Boolean(rig.state.shot);
 
-    if (shotPreset) {
-      camera.fov = shotPreset.fov;
-      camera.position.set(...shotPreset.pos);
-      camera.lookAt(...shotPreset.target);
-      camera.updateProjectionMatrix();
-      const [px, pz] = shotPreset.player || [0, 12];
-      if (group.current) group.current.position.set(px, Math.hypot(px, pz) < 15.2 ? 0.65 : 0, pz);
-      const d = Math.hypot(
-        shotPreset.pos[0] - shotPreset.target[0],
-        shotPreset.pos[1] - shotPreset.target[1],
-        shotPreset.pos[2] - shotPreset.target[2]
-      );
-      updateCameraMix(shotPreset.target[0], shotPreset.target[2], d);
-      return;
-    }
+    // Giant vinyl: steady slow spin while playing, smooth deceleration to a full stop when paused.
+    const spinTarget = paused ? 0 : reducedMotion ? turntable.reducedMotionSpin : turntable.playingSpin;
+    a.spin = approach(a.spin, spinTarget, paused ? 0.8 : 0.6, dt);
+    if (a.spin < 0.0005 && paused) a.spin = 0;
+    world.disc.rotation.y -= a.spin * dt;
 
-    // Keyboard zoom (+/- or E/Q)
-    const k = input.keys;
-    if (k.has("zoomIn")) targetDistRef.current = Math.max(cameraConfig.minDistance, targetDistRef.current * (1 - dt * 1.4));
-    if (k.has("zoomOut")) targetDistRef.current = Math.min(cameraConfig.maxDistance, targetDistRef.current * (1 + dt * 1.4));
+    // Tonearm: lift then swing out on pause; swing in then lower on play.
+    const liftedEnough = a.lift < TONEARM.restingLift * 0.6;
+    const overRecord = Math.abs(a.yaw - TONEARM.playingYaw) < 0.02;
+    const yawTarget = paused ? (liftedEnough ? TONEARM.restingYaw : a.yaw) : TONEARM.playingYaw;
+    const liftTarget = paused ? TONEARM.restingLift : overRecord ? TONEARM.playingLift : TONEARM.restingLift;
+    const rate = reducedMotion ? 20 : 1;
+    a.lift = approach(a.lift, liftTarget, 3 * rate, dt);
+    a.yaw = approach(a.yaw, yawTarget, 1.8 * rate, dt);
+    world.tonearmYaw.rotation.y = a.yaw;
+    world.tonearmLift.rotation.x = a.lift;
+    world.switchLever.rotation.x = approach(world.switchLever.rotation.x, paused ? -0.55 : 0.55, 10, dt);
+    world.switchLight.emissiveIntensity = approach(world.switchLight.emissiveIntensity, paused ? 0.2 : 1.2, 6, dt);
 
-    // Smoothly damp camera distance & yaw
-    const damp = reducedMotion ? 1 : Math.min(1, dt * 8);
-    distRef.current += (targetDistRef.current - distRef.current) * damp;
-    yawRef.current += (targetYawRef.current - yawRef.current) * damp;
-
-    // Player movement relative to current camera yaw!
-    const p = pos.current;
-    let inX = 0;
-    let inZ = 0;
-    let fromTarget = false;
-    const walkFrac = WALK_SPEED / RUN_SPEED;
-    let speedFrac = 0;
-
-    if (k.has("forward")) inZ -= 1;
-    if (k.has("back")) inZ += 1;
-    if (k.has("left")) inX -= 1;
-    if (k.has("right")) inX += 1;
-    if (inX !== 0 || inZ !== 0) speedFrac = k.has("run") ? 1 : walkFrac;
-
-    const stickLen = Math.min(1, Math.hypot(input.stick.x, input.stick.y));
-    if (speedFrac === 0 && stickLen > 0.08) {
-      inX = input.stick.x;
-      inZ = input.stick.y;
-      speedFrac = walkFrac + (1 - walkFrac) * Math.max(0, (stickLen - 0.5) / 0.5);
-    }
-
-    let dx = 0;
-    let dz = 0;
-    let dirLen = Math.hypot(inX, inZ);
-    if (dirLen > 0) {
-      // Rotate screen-space input by camera yaw so Up always moves into the screen
-      const cosY = Math.cos(yawRef.current);
-      const sinY = Math.sin(yawRef.current);
-      dx = inX * cosY + inZ * sinY;
-      dz = -inX * sinY + inZ * cosY;
-      input.target = null;
-    } else if (input.target) {
-      dx = input.target.x - p.x;
-      dz = input.target.z - p.z;
-      dirLen = Math.hypot(dx, dz);
-      if (dirLen < 0.12) {
-        input.target = null;
-        dirLen = 0;
-      } else {
-        fromTarget = true;
-        speedFrac = walkFrac;
-      }
-    }
-
-    let vx = 0;
-    let vz = 0;
-    if (dirLen > 0) {
-      let stepDist = speedFrac * RUN_SPEED * dt;
-      if (fromTarget) stepDist = Math.min(stepDist, dirLen);
-      vx = (dx / dirLen) * (stepDist / dt);
-      vz = (dz / dirLen) * (stepDist / dt);
-      p.x += vx * dt;
-      p.z += vz * dt;
-      if (fromTarget && stepDist >= dirLen) input.target = null;
-    }
-
-    // Keep player inside the playable city radius
-    const rad = Math.hypot(p.x, p.z);
-    if (rad > cameraConfig.bounds) {
-      p.x *= cameraConfig.bounds / rad;
-      p.z *= cameraConfig.bounds / rad;
-    }
-
-    // Raise figure slightly when standing on the vinyl record disc or a stage platform
-    let groundY = 0;
-    if (rad < 15.1) groundY = 0.65;
-    else if (
-      (Math.abs(p.x - 26) < 10.2 && Math.abs(p.z - 20) < 7.7) ||
-      (Math.abs(p.x + 26) < 10.2 && Math.abs(p.z - 22) < 8.2) ||
-      (Math.abs(p.x + 24) < 10.2 && Math.abs(p.z + 24) < 7.7) ||
-      (Math.abs(p.x - 26) < 10.2 && Math.abs(p.z + 22) < 7.7)
-    ) {
-      groundY = 0.8;
-    }
-    p.y += (groundY - p.y) * Math.min(1, dt * 14);
-
-    if (group.current) {
-      group.current.position.set(p.x, p.y, p.z);
-      if (!reducedMotion && Math.hypot(vx, vz) > 0.2) {
-        group.current.rotation.y = Math.atan2(vx, vz);
-      }
-    }
-    if (marker.current) {
-      marker.current.visible = Boolean(input.target);
-      if (input.target) marker.current.position.set(input.target.x, groundY + 0.04, input.target.z);
-    }
-
-    // Position camera smoothly around the figure based on zoom distance & yaw
-    const d = distRef.current;
-    const aspect = size.width / size.height;
-    const portraitBoost = aspect < 0.9 ? 1.18 : 1.0;
-    const effDist = d * portraitBoost;
-    // Pitch tilts gently lower as you zoom in close to inspect instruments & skyscrapers
-    const zoomFrac = THREE.MathUtils.clamp((d - cameraConfig.minDistance) / (cameraConfig.maxDistance - cameraConfig.minDistance), 0, 1);
-    const pitch = THREE.MathUtils.lerp(0.36, 0.48, zoomFrac);
-    const horiz = effDist * Math.cos(pitch);
-    const elev = effDist * Math.sin(pitch);
-
-    const lookX = p.x;
-    const lookY = p.y + THREE.MathUtils.lerp(1.4, 3.2, zoomFrac);
-    const lookZ = p.z - THREE.MathUtils.lerp(0.5, 4.0, zoomFrac);
-
-    camera.fov = aspect < 0.9 ? 54 : 44;
-    camera.position.set(
-      lookX + Math.sin(yawRef.current) * horiz,
-      Math.max(2.2, p.y + elev),
-      lookZ + Math.cos(yawRef.current) * horiz
-    );
-    camera.lookAt(lookX, lookY, lookZ);
-    camera.updateProjectionMatrix();
-
-    // Music follows both player position and camera zoom distance!
-    updateCameraMix(p.x, p.z, d);
-
-    // Hidden portal discovery: stand on the glowing vinyl center spindle and zoom in close!
-    if (active && rad < 2.4 && d < 26) {
-      if (portalTimer.current === 0) portalTimer.current = performance.now();
-      if (performance.now() - portalTimer.current > 650) {
-        portalTimer.current = 0;
-        input.target = null;
-        onEnterHiddenWorld();
+    // Walk-on power switch: ~0.5 s dwell, re-armed only after stepping well off the pad.
+    const dSwitch = Math.hypot(p.x - turntable.switchPosition[0], p.z - turntable.switchPosition[1]);
+    if (!frozen && dSwitch < turntable.switchRadius) {
+      a.switchDwell += dt;
+      if (a.switchArmed && a.switchDwell >= turntable.dwellSeconds) {
+        a.switchArmed = false;
+        handlers.current.onTogglePlayback();
       }
     } else {
-      portalTimer.current = 0;
+      a.switchDwell = 0;
+      if (dSwitch > turntable.rearmDistance) a.switchArmed = true;
     }
 
-    if (typeof window !== "undefined") {
-      window.__cyberphunk = {
-        ...(window.__cyberphunk || {}),
-        player: { x: Number(p.x.toFixed(2)), z: Number(p.z.toFixed(2)) },
-      };
+    // Vinyl centre: glow rings, motes and the shimmer cue intensify as you near the label.
+    const rad = Math.hypot(p.x, p.z);
+    const near = 1 - smoothstep(vinylPortal.triggerRadius, vinylPortal.cueRadius, rad);
+    const pulse = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(a.time * 2.4);
+    world.portalCue.children.forEach((child, i) => {
+      if (child.isPoints) {
+        child.material.opacity = near * 0.85;
+        if (!reducedMotion) child.rotation.y += dt * (0.25 + near * 0.9);
+      } else {
+        child.material.opacity = (0.08 + near * (0.55 - i * 0.1)) * pulse;
+      }
+    });
+    if (!frozen && rad < vinylPortal.triggerRadius) {
+      a.portalDwell += dt;
+      if (a.portalDwell > vinylPortal.dwellSeconds) {
+        a.portalDwell = 0;
+        handlers.current.onEnterRealm("hidden");
+      }
+    } else {
+      a.portalDwell = 0;
+    }
+
+    // Rooftop origin monument: hovering coral cube; step onto its tile to enter.
+    world.originCube.position.y = 1.3 + (reducedMotion ? 0 : Math.sin(a.time * 1.3) * 0.12);
+    if (!reducedMotion) world.originCube.rotation.y += dt * 0.4;
+    const [mx, mz] = originMonument.position;
+    if (!frozen && p.y > ROOFTOP.deck.y - 0.5 && Math.hypot(p.x - mx, p.z - mz) < originMonument.radius) {
+      a.originDwell += dt;
+      if (a.originDwell > originMonument.dwellSeconds) {
+        a.originDwell = 0;
+        handlers.current.onEnterRealm("origin");
+      }
+    } else {
+      a.originDwell = 0;
+    }
+
+    // Noodle steam wisps
+    for (const s of world.steam.children) {
+      const t = (a.time * 0.22 + s.userData.phase) % 1;
+      s.position.set(s.userData.base[0] + Math.sin(t * 6 + s.userData.phase * 9) * 0.15, 1.7 + t * 2.2, s.userData.base[1]);
+      s.material.opacity = Math.sin(t * Math.PI) * 0.22;
+      s.scale.setScalar(0.5 + t * 1.1);
+    }
+
+    world.shopRoof.visible = !isInside(SHOP, p.x, p.z, -0.2);
+
+    listener.mode = "city";
+    listener.x = p.x;
+    listener.z = p.z;
+    listener.speed = rig.state.speed;
+    worldState.realm = "city";
+    worldState.x = p.x;
+    worldState.y = p.y;
+    worldState.z = p.z;
+
+    const place = placeAt(p.x, p.z, spaces);
+    if (place !== a.place) {
+      a.place = place;
+      worldState.place = place;
+      handlers.current.onPlaceChange(place);
     }
   });
 
-  // Same small white capsule + pink nose figure from PR 1, scaled for the city (1.45x).
   return (
     <>
-      <group ref={group} position={[0, 0.65, 11.5]} scale={1.45}>
-        <mesh position={[0, 0.6, 0]} castShadow raycast={noRaycast}>
-          <capsuleGeometry args={[0.35, 0.5, 6, 16]} />
-          <meshStandardMaterial color="#ffffff" roughness={0.35} emissive="#ffeedd" emissiveIntensity={0.18} />
-        </mesh>
-        <mesh position={[0, 0.75, 0.42]} castShadow raycast={noRaycast}>
-          <sphereGeometry args={[0.12, 12, 12]} />
-          <meshStandardMaterial color="#ff69b4" emissive="#ff2f8a" emissiveIntensity={0.5} />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} raycast={noRaycast}>
-          <ringGeometry args={[0.42, 0.58, 32]} />
-          <meshBasicMaterial color="#ff69b4" transparent opacity={0.55} />
-        </mesh>
-      </group>
-      <mesh ref={marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
-        <ringGeometry args={[0.45, 0.65, 32]} />
-        <meshBasicMaterial color="#ffe2b0" transparent opacity={0.75} />
-      </mesh>
-    </>
-  );
-}
-
-export default function CityScene({ reducedMotion, active, onEnterHiddenWorld }) {
-  const world = useMemo(() => buildCityWorld(), []);
-  const vinylRef = useRef(null);
-
-  useEffect(() => {
-    vinylRef.current = world.getObjectByName("vinyl-disc");
-  }, [world]);
-
-  // Gently spin the giant vinyl plaza when audio is active and reducedMotion is off.
-  useFrame((_, rawDelta) => {
-    if (vinylRef.current && active && !reducedMotion) {
-      vinylRef.current.rotation.y -= Math.min(rawDelta, 0.05) * 0.14;
-    }
-  });
-
-  // Check optional ?shot= query param for deterministic captures
-  const shotPreset = useMemo(() => {
-    const q = new URLSearchParams(window.location.search);
-    const shot = q.get("shot");
-    if (!shot) return null;
-    const view = q.get("view") || (window.innerWidth < 700 ? "phone" : "desktop");
-    return SHOTS[view]?.[shot] || SHOTS.desktop[shot] || null;
-  }, []);
-
-  return (
-    <>
-      <fogExp2 attach="fog" args={["#5a2736", 0.0046]} />
+      <fogExp2 attach="fog" args={["#6c4044", 0.0042]} />
       <SunsetEnv />
-      <hemisphereLight args={["#e89c94", "#321a28", 1.25]} />
+      <hemisphereLight args={["#f0b08e", "#2c1a22", 1.05]} />
       <directionalLight
-        position={[-44, 62, 36]}
-        intensity={2.0}
-        color="#ffd4b2"
+        position={[-70, 34, -30]}
+        intensity={2.3}
+        color="#ffc896"
         castShadow
         shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-85}
-        shadow-camera-right={85}
-        shadow-camera-top={85}
-        shadow-camera-bottom={-85}
+        shadow-camera-left={-80}
+        shadow-camera-right={80}
+        shadow-camera-top={80}
+        shadow-camera-bottom={-80}
         shadow-camera-far={220}
+        shadow-bias={-0.0004}
       />
-      {/* Warm rim/key lights for the 4 districts and vinyl plaza */}
-      <pointLight position={[26, 14, 24]} intensity={55} distance={48} color="#ff9852" />
-      <pointLight position={[-26, 14, 26]} intensity={52} distance={48} color="#ff56a2" />
-      <pointLight position={[-24, 14, -20]} intensity={48} distance={48} color="#34dcd0" />
-      <pointLight position={[26, 14, -18]} intensity={55} distance={48} color="#a876ff" />
-      <pointLight position={[0, 16, 0]} intensity={55} distance={44} color="#ffc274" />
-      <primitive object={world} />
-      <CityPlayerAndCamera
-        reducedMotion={reducedMotion}
-        active={active}
-        shotPreset={shotPreset}
-        onEnterHiddenWorld={onEnterHiddenWorld}
-      />
+      <pointLight position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
+      <pointLight position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
+      <primitive object={world.root} />
+      <PlayerFigure ref={rig.figure} scale={1.45} />
+      <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+        <ringGeometry args={[0.45, 0.65, 32]} />
+        <meshBasicMaterial color={palette.cream} transparent opacity={0.75} />
+      </mesh>
       <BloomPost />
     </>
   );
