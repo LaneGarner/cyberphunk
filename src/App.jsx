@@ -271,7 +271,7 @@ export default function App() {
     setStarting(true);
     try {
       await startAudio();
-      if (!recordEngagedRef.current) setAudioPaused(true);
+      if (!recordEngagedRef.current) setEnginePaused(true);
       setStarted(true);
       if (reducedMotion) {
         setWordmarkStage("docked");
@@ -296,7 +296,7 @@ export default function App() {
     if (recordEngagedRef.current) return;
     recordEngagedRef.current = true;
     setPaused(false);
-    setAudioPaused(false);
+    setEnginePaused(false);
   }, []);
 
   const transitionOverlay = useRef(null);
