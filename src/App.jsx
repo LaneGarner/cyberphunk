@@ -356,8 +356,15 @@ export default function App() {
                 ))}
               </button>
             ) : (
-              <span className="launch-word launch-word--loading" aria-hidden="true">
-                loading
+              <span className="launch-word launch-word--loading launch-word--kerned" aria-hidden="true">
+                {[
+                  ["l", "-0.16em"], ["o", "-0.08em"], ["a", "-0.08em"], ["d", "-0.16em"],
+                  ["i", "-0.16em"], ["n", "-0.08em"], ["g", "0em"],
+                ].map(([ch, mr], i) => (
+                  <span key={i} aria-hidden="true" style={{ marginRight: mr }}>
+                    {ch}
+                  </span>
+                ))}
               </span>
             )}
             <div
