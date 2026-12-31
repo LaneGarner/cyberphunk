@@ -18,10 +18,13 @@ export const MOVE_KEYS = {
 export const CONTEXT_KEY = "KeyE";
 export const PLAY_KEY = "KeyP";
 export const JUMP_KEY = "Space";
+export const FAST_DROP_KEY = "KeyC";
 
 export const HELD_KEYS = {
   ...MOVE_KEYS,
   run: ["ShiftLeft", "ShiftRight"],
+  jumpHold: [JUMP_KEY],
+  fastDrop: [FAST_DROP_KEY],
   zoomIn: ["Equal", "NumpadAdd", CONTEXT_KEY],
   zoomOut: ["Minus", "NumpadSubtract", "KeyQ"],
 };
@@ -396,7 +399,8 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     { label: "Walk", ways: [{ keys: letters, join: " " }, { keys: arrows, join: " " }] },
     { label: "Run (hold while walking)", ways: run.map((k) => ({ keys: [k], join: "+" })) },
     { label: "Ultra speed (hold while walking)", ways: [{ keys: [cmd, run[0]], join: "+" }] },
-    { label: "Jump (press again in mid-air to boost higher)", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },
+    { label: "Jump and fly (tap faster to climb; after 7 taps, hold to cruise-fly)", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },
+    { label: "Drop faster while airborne (hold)", ways: [{ keys: [L(FAST_DROP_KEY)], join: "+" }] },
     { label: "Zoom in (third person)", ways: [...chordsOf(HELD_KEYS.zoomIn), { keys: [cmd, L(HELD_KEYS.zoomIn[0])], join: "+" }] },
     { label: "Zoom out (third person)", ways: [...chordsOf(HELD_KEYS.zoomOut), { keys: [cmd, L(HELD_KEYS.zoomOut[0])], join: "+" }] },
     { label: "Action: shoot or interact (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
@@ -443,7 +447,8 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
       rows: [
         { label: "Walk (push farther to run; in first person, toward where you look)", ways: [{ keys: [word("Stick, bottom left")], join: "+" }] },
         { label: "Orbit the camera (look around in first person)", ways: [{ keys: [word("One-finger drag")], join: "+" }] },
-        { label: "Jump (tap again in mid-air to boost)", ways: [{ keys: [word("Jump button, bottom right")], join: "+" }] },
+        { label: "Jump and fly (tap figure; after 7 taps, hold to cruise-fly)", ways: [{ keys: [word("Tap figure")], join: "+" }] },
+        { label: "Drop faster while airborne", ways: [{ keys: [word("Press and hold figure")], join: "+" }] },
         { label: "Zoom (third person)", ways: [{ keys: [word("Pinch")], join: "+" }, { keys: [word("Zoom buttons, bottom right")], join: "+" }] },
         { label: "Walk to a spot", ways: [{ keys: [word("Tap the ground")], join: "+" }] },
         { label: "Jog, then ultra speed (tap faster)", ways: [{ keys: [word("Tap the ground repeatedly")], join: "+" }] },

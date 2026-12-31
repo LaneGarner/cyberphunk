@@ -22,7 +22,9 @@ export const input = {
   enabled: false,
   keys: keyTracker.actions, // actions held right now ("forward", "run", "ultra", ...)
   stick: { x: 0, y: 0, mag: 0 }, // touch joystick, each axis -1..1
-  target: null,          // ground point from click/tap: { x, z }
+  target: null,
+  touchJumpHeld: false,
+  touchFastDrop: false,          // ground point from click/tap: { x, z }
   tapCadence: createTapCadence(), // recent ground clicks/taps, for click-to-walk speed
 };
 
@@ -70,6 +72,8 @@ export function resetInput() {
   input.stick.y = 0;
   input.stick.mag = 0;
   input.target = null;
+  input.touchJumpHeld = false;
+  input.touchFastDrop = false;
   resetTapCadence(input.tapCadence);
 }
 
@@ -84,6 +88,8 @@ export function pollKeys(now) {
 }
 
 let touchJumps = 0;
+export function setTouchJumpHold(held) { input.touchJumpHeld = Boolean(held); }
+export function setTouchFastDrop(held) { input.touchFastDrop = Boolean(held); }
 export function queueTouchJump() {
   if (input.enabled) touchJumps++;
 }

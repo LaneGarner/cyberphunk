@@ -175,33 +175,79 @@ export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radiu
   }
 }
 
-// ---------- Multi-jump & rooftop landing physics (Spacebar, no fall damage) ----------
+// ---------- Multi-jump, float, hold-to-fly, fast-drop & landing grip (no fall damage) ----------
 export const JUMP_VY = 7.6;
 export const JUMP_GRAVITY = 13.5;
+export const HOLD_TO_FLY_TAPS = 7;
+export const APEX_VY_BAND = 2.6;
+export const CRUISE_VY = 2.4;
+export const CRUISE_SPEED_MULT = 1.65;
+export const MAX_AIR_SPEED_MULT = 2.8;
+export const FAST_DROP_GRAVITY_MULT = 2.6;
+export const FAST_DROP_MAX_VY = -24;
 
 export function createJump() {
-  return { air: false, vy: 0, carryX: 0, carryZ: 0, boosts: 0 };
+  return {
+    air: false,
+    vy: 0,
+    carryX: 0,
+    carryZ: 0,
+    boosts: 0,
+    tapTimes: [],
+    tapRate: 0,
+    airSpeedMult: 1,
+    holdFlying: false,
+    fastDropping: false,
+    thrusterLevel: 0,
+    landingGripTimer: 0,
+  };
 }
 
-/**
- * Triggers an initial jump or an unlimited mid-air boost (like the 2022 OriginWorld box).
- * Returns the new vertical velocity.
- */
-export function triggerJump(jump, vx = 0, vz = 0, { vy = JUMP_VY } = {}) {
-  jump.vy = jump.air ? Math.max(jump.vy, 0) * 0.45 + vy : vy;
+export function triggerJump(jump, vx = 0, vz = 0, { vy = JUMP_VY, now = null } = {}) {
+  const t = typeof now === "number" ? now : (typeof performance !== "undefined" ? performance.now() / 1000 : 0);
+  if (!Array.isArray(jump.tapTimes)) jump.tapTimes = [];
+  jump.tapTimes.push(t);
+  const cutoff = t - 1.5;
+  while (jump.tapTimes.length > 0 && jump.tapTimes[0] < cutoff) jump.tapTimes.shift();
+  const span = jump.tapTimes.length >= 2 ? Math.max(0.25, t - jump.tapTimes[0]) : 1.0;
+  const tapRate = jump.tapTimes.length >= 2 ? (jump.tapTimes.length - 1) / span : 0;
+  jump.tapRate = tapRate;
+
+  const rateBoost = Math.max(0, Math.min(0.55, (tapRate - 1.5) * 0.14));
+  const boostVy = vy * (1 + rateBoost);
+  jump.vy = jump.air ? Math.max(jump.vy, 0) * 0.45 + boostVy : vy;
   jump.air = true;
   jump.carryX = vx;
   jump.carryZ = vz;
   jump.boosts += 1;
+  jump.airSpeedMult = 1 + Math.max(0, Math.min(MAX_AIR_SPEED_MULT - 1, (tapRate - 1.2) * 0.36));
+  jump.thrusterLevel = Math.min(1, 0.48 + tapRate * 0.11);
+  jump.landingGripTimer = 0;
   return jump.vy;
 }
 
-/**
- * Steps world-space vertical jump/fall physics against the live support floor height.
- * Soft landing from any height: zero damage, returns { y, landed, impactSpeed }.
- */
-export function stepJump(jump, y, floorY, dt, { gravity = JUMP_GRAVITY } = {}) {
+export function applyLandingGrip(vx, vz, dt, { hasMoveInput = false, groundSpeed = 5.5 } = {}) {
+  const speed = Math.hypot(vx, vz);
+  if (speed < 1e-4) return { vx: 0, vz: 0 };
+  if (!hasMoveInput) {
+    const damp = Math.exp(-26 * dt);
+    const nx = vx * damp;
+    const nz = vz * damp;
+    return Math.hypot(nx, nz) < 0.08 ? { vx: 0, vz: 0 } : { vx: nx, vz: nz };
+  }
+  if (speed <= groundSpeed) return { vx, vz };
+  const excess = speed - groundSpeed;
+  const nextSpeed = groundSpeed + excess * Math.exp(-16 * dt);
+  const scale = nextSpeed / speed;
+  return { vx: vx * scale, vz: vz * scale };
+}
+
+export function stepJump(jump, y, floorY, dt, { gravity = JUMP_GRAVITY, holdJump = false, fastDrop = false } = {}) {
+  if (jump.landingGripTimer > 0) jump.landingGripTimer = Math.max(0, jump.landingGripTimer - dt);
   if (!jump.air) {
+    jump.holdFlying = false;
+    jump.fastDropping = false;
+    jump.thrusterLevel = 0;
     if (floorY < y - 0.35) {
       jump.air = true;
       jump.vy = 0;
@@ -209,13 +255,39 @@ export function stepJump(jump, y, floorY, dt, { gravity = JUMP_GRAVITY } = {}) {
       return { y: floorY, landed: false, impactSpeed: 0 };
     }
   }
-  jump.vy -= gravity * dt;
+
+  const holdFlying = Boolean(holdJump && jump.boosts >= HOLD_TO_FLY_TAPS && !fastDrop);
+  const fastDropping = Boolean(fastDrop);
+  jump.holdFlying = holdFlying;
+  jump.fastDropping = fastDropping;
+
+  if (holdFlying) {
+    jump.vy += (CRUISE_VY - jump.vy) * Math.min(1, dt * 6);
+    jump.airSpeedMult = Math.max(jump.airSpeedMult || 1, CRUISE_SPEED_MULT);
+    jump.thrusterLevel = Math.max(jump.thrusterLevel || 0, 0.72);
+  } else if (fastDropping) {
+    jump.vy = Math.max(FAST_DROP_MAX_VY, jump.vy - gravity * FAST_DROP_GRAVITY_MULT * dt);
+    jump.thrusterLevel = Math.max(0, (jump.thrusterLevel || 0) - dt * 5);
+  } else {
+    const gScale = Math.abs(jump.vy) < APEX_VY_BAND ? 0.52 : jump.vy < 0 ? 0.78 : 1.0;
+    jump.vy -= gravity * gScale * dt;
+    jump.airSpeedMult = 1 + ((jump.airSpeedMult || 1) - 1) * Math.exp(-1.1 * dt);
+    jump.thrusterLevel = Math.max(0, (jump.thrusterLevel || 0) - dt * 1.4);
+  }
+
   const nextY = y + jump.vy * dt;
   if (jump.vy <= 0 && nextY <= floorY) {
     const impactSpeed = Math.abs(jump.vy);
     jump.air = false;
     jump.vy = 0;
     jump.boosts = 0;
+    jump.tapTimes = [];
+    jump.tapRate = 0;
+    jump.airSpeedMult = 1;
+    jump.holdFlying = false;
+    jump.fastDropping = false;
+    jump.thrusterLevel = 0;
+    jump.landingGripTimer = 0.28;
     return { y: floorY, landed: true, impactSpeed };
   }
   return { y: nextY, landed: false, impactSpeed: 0 };
