@@ -30,7 +30,7 @@ import { input, worldState } from "./input.js";
 import { intro } from "./intro.js";
 import { turntable, vinylPortal, originMonument, spaces, palette , stages, stageBand } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
-import { placeAt, createPlaceTracker } from "../places.js";
+import { placeAt, createPlaceTracker, isInside } from "../places.js";
 import { smoothstep } from "../mix.js";
 import { listener } from "../audio/engine.js";
 
