@@ -17,6 +17,8 @@ export function createSpaceInteractions() {
   let carriedRecord = null;
   let playingRecord = null;
   let coffeesPoured = 0;
+  let pizzaCount = 0;
+  let pizzaBaking = false;
 
   return {
     promptFor(place, opts = {}) {
@@ -31,6 +33,7 @@ export function createSpaceInteractions() {
         return "pick up a record";
       }
       if (place === "coffee-shop") return coffeesPoured > 0 ? "make another pour-over" : "make pour-over";
+      if (place === "pizzeria") return pizzaBaking ? "skip pizza bake" : pizzaCount === 0 ? "make pizza" : "make another pizza";
       return null;
     },
     instrumentFor(place) {
@@ -62,6 +65,15 @@ export function createSpaceInteractions() {
         carriedRecord = RECORD_SHOP_VINYLS[vinylIndex];
         return { kind: "vinyl", record: carriedRecord, index: vinylIndex, notes: carriedRecord.notes };
       }
+      if (place === "pizzeria") {
+        if (pizzaBaking) {
+          pizzaBaking = false;
+          pizzaCount += 1;
+          return { kind: "pizza-skip", count: pizzaCount };
+        }
+        pizzaBaking = true;
+        return { kind: "pizza-start", count: pizzaCount + 1 };
+      }
       if (place === "coffee-shop") {
         coffeesPoured += 1;
         return { kind: "coffee", count: coffeesPoured, notes: ["A4", "C#5", "E5"] };
@@ -76,6 +88,9 @@ export function createSpaceInteractions() {
       return null;
     },
     get vinylIndex() { return vinylIndex; },
+    finishPizza() { if (pizzaBaking) { pizzaBaking = false; pizzaCount += 1; } return pizzaCount; },
+    get pizzaCount() { return pizzaCount; },
+    get pizzaBaking() { return pizzaBaking; },
     get carriedRecord() { return carriedRecord; },
     get playingRecord() { return playingRecord; },
     get coffeesPoured() { return coffeesPoured; },

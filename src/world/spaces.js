@@ -24,10 +24,16 @@ export const PIZZERIA = {
   shell: { minX: -41, maxX: -15, minZ: 4.6, maxZ: 32.4 },
   room: { minX: -40.6, maxX: -15.4, minZ: 5, maxZ: 22 },
   wall: 0.4,
-  height: 6,
+  height: 10.2,
   doorMinX: -30,
   doorMaxX: -26,
   doorHeight: 3.6,
+  loft: {
+    y: 4.1,
+    width: 2.8,
+    westStair: { minX: -40.4, maxX: -38.4, minZ: 15.8, maxZ: 21.4 },
+    eastStair: { minX: -17.6, maxX: -15.6, minZ: 15.8, maxZ: 21.4 },
+  },
 };
 
 const PR = PIZZERIA.room;
@@ -68,8 +74,15 @@ export const spaceColliders = {
       [21.2, 16.2], [21.2, 27.8], [32, 16.2], [35, 16.2], [30.8, 27.9],
     ].map(([px, pz]) => ({ minX: px - 0.55, maxX: px + 0.55, minZ: pz - 0.55, maxZ: pz + 0.55, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 1.3 })),
   ],
-  // Pizzeria booths, tables, counter, brick oven, prep table, firewood, palm, drinks fridge
-  pizzeria: Object.values(PIZZERIA_FURNITURE),
+  // Pizzeria booths, tables, counter, brick oven, prep table, firewood, palm, drinks fridge + loft inner atrium railings
+  pizzeria: [
+    ...Object.values(PIZZERIA_FURNITURE),
+    // Loft inner atrium guard railings (y: 4.1..5.2 so ground floor stays open underneath)
+    { minX: PR.minX + 2.65, maxX: PR.minX + 2.85, minZ: PR.minZ + 2.7, maxZ: PR.maxZ - 2.7, minY: 4.1, height: 5.2 },
+    { minX: PR.maxX - 2.85, maxX: PR.maxX - 2.65, minZ: PR.minZ + 2.7, maxZ: PR.maxZ - 2.7, minY: 4.1, height: 5.2 },
+    { minX: PR.minX + 2.7, maxX: PR.maxX - 2.7, minZ: PR.minZ + 2.65, maxZ: PR.minZ + 2.85, minY: 4.1, height: 5.2 },
+    { minX: PR.minX + 2.7, maxX: PR.maxX - 2.7, minZ: PR.maxZ - 2.85, maxZ: PR.maxZ - 2.65, minY: 4.1, height: 5.2 },
+  ],
   // Record shop shell (wide entrance gap), bins, booth glass, counter
   "record-shop": [
     aabb(SHOP.minX, SHOP.doorMinX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
@@ -101,6 +114,26 @@ export const spaceGround = {
     if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) return d.y;
     const r = ROOFTOP.ramp;
     if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * d.y;
+    return null;
+  },
+  pizzeria(x, z, fromY = 0) {
+    const R = PIZZERIA.room;
+    const L = PIZZERIA.loft;
+    if (x < R.minX || x > R.maxX || z < R.minZ || z > R.maxZ) return null;
+    // Two staircases up to the 4-sided wraparound loft
+    for (const st of [L.westStair, L.eastStair]) {
+      if (x >= st.minX && x <= st.maxX && z >= st.minZ && z <= st.maxZ) {
+        const t = Math.max(0, Math.min(1, (z - st.minZ) / (st.maxZ - st.minZ)));
+        return t * L.y;
+      }
+    }
+    // 4-sided loft balcony ring (walkable only when above stair approach height)
+    const onRing =
+      x <= R.minX + L.width ||
+      x >= R.maxX - L.width ||
+      z <= R.minZ + L.width ||
+      z >= R.maxZ - L.width;
+    if (onRing && fromY >= 2.4 && fromY !== Infinity) return L.y;
     return null;
   },
   ...phase2Ground,
@@ -493,16 +526,169 @@ function buildPizzeria() {
     }
   }
 
-  // Dim warm overhead pendant lights
-  for (const [lx, lz] of [[-34.5, 10.5], [-21.5, 10.5], [-28, 13.5]]) {
-    const l = new THREE.PointLight("#ffb36b", 18, 13, 1.8);
-    l.position.set(lx, 4.4, lz);
+  // Double-height warm overhead pendant lights hanging down into the atrium
+  for (const [lx, lz] of [[-33.5, 10.5], [-22.5, 10.5], [-28, 13.5]]) {
+    const l = new THREE.PointLight("#ffb36b", 22, 18, 1.6);
+    l.position.set(lx, 6.2, lz);
     grp.add(l);
-    addMesh(grp, new THREE.ConeGeometry(0.32, 0.28, 12, 1, true), darkWood, [lx, 4.65, lz], [0, 0, 0], false);
-    addMesh(grp, new THREE.SphereGeometry(0.11, 10, 8), glowMat("#ffcb88", 1.0), [lx, 4.5, lz], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.02, 0.02, 3.6, 6), steel, [lx, 8.2, lz], [0, 0, 0], false);
+    addMesh(grp, new THREE.ConeGeometry(0.36, 0.3, 12, 1, true), darkWood, [lx, 6.45, lz], [0, 0, 0], false);
+    addMesh(grp, new THREE.SphereGeometry(0.12, 10, 8), glowMat("#ffcb88", 1.0), [lx, 6.28, lz], [0, 0, 0], false);
   }
 
-  return { group: grp, ovenGlow };
+  // Round 4 Phase 9: 4-sided walkable wraparound loft mezzanine (y = 4.1) + 2 staircases + railings + upstairs seating
+  const L = PIZZERIA.loft;
+  const ly = L.y;
+  const lw = L.width;
+  const railMat = new THREE.MeshStandardMaterial({ color: "#262328", metalness: 0.72, roughness: 0.36 });
+  // 4 deck walkways forming a continuous loop around the open double-height atrium
+  boxBetween(grp, darkWood, R.minX, R.minX + lw, ly - 0.22, ly, R.minZ, R.maxZ); // west loft
+  boxBetween(grp, darkWood, R.maxX - lw, R.maxX, ly - 0.22, ly, R.minZ, R.maxZ); // east loft
+  boxBetween(grp, darkWood, R.minX + lw, R.maxX - lw, ly - 0.22, ly, R.minZ, R.minZ + lw); // south loft
+  boxBetween(grp, darkWood, R.minX + lw, R.maxX - lw, ly - 0.22, ly, R.maxZ - lw, R.maxZ); // north loft
+  // Cantilevered steel corbel brackets supporting the loft above head height (y: 2.6..3.9)
+  for (const [sx, sz] of [[R.minX + lw - 0.18, R.minZ + lw - 0.18], [R.maxX - lw + 0.18, R.minZ + lw - 0.18], [R.minX + lw - 0.18, R.maxZ - lw + 0.18], [R.maxX - lw + 0.18, R.maxZ - lw + 0.18]]) {
+    addMesh(grp, new THREE.BoxGeometry(0.24, 1.2, 0.24), railMat, [sx, 3.3, sz], [0, 0, 0], false);
+  }
+  // Inner atrium guard railings along all 4 sides
+  boxBetween(grp, railMat, R.minX + lw - 0.08, R.minX + lw, ly + 0.96, ly + 1.04, R.minZ + lw, R.maxZ - lw, false);
+  boxBetween(grp, railMat, R.maxX - lw, R.maxX - lw + 0.08, ly + 0.96, ly + 1.04, R.minZ + lw, R.maxZ - lw, false);
+  boxBetween(grp, railMat, R.minX + lw, R.maxX - lw, ly + 0.96, ly + 1.04, R.minZ + lw - 0.08, R.minZ + lw, false);
+  boxBetween(grp, railMat, R.minX + lw, R.maxX - lw, ly + 0.96, ly + 1.04, R.maxZ - lw, R.maxZ - lw + 0.08, false);
+  // Mid-rails + vertical posts
+  boxBetween(grp, railMat, R.minX + lw - 0.06, R.minX + lw, ly + 0.48, ly + 0.54, R.minZ + lw, R.maxZ - lw, false);
+  boxBetween(grp, railMat, R.maxX - lw, R.maxX - lw + 0.06, ly + 0.48, ly + 0.54, R.minZ + lw, R.maxZ - lw, false);
+  boxBetween(grp, railMat, R.minX + lw, R.maxX - lw, ly + 0.48, ly + 0.54, R.minZ + lw - 0.06, R.minZ + lw, false);
+  boxBetween(grp, railMat, R.minX + lw, R.maxX - lw, ly + 0.48, ly + 0.54, R.maxZ - lw, R.maxZ - lw + 0.06, false);
+  for (let px = R.minX + lw; px <= R.maxX - lw + 0.01; px += 2.8) {
+    addMesh(grp, new THREE.BoxGeometry(0.06, 1.0, 0.06), railMat, [px, ly + 0.5, R.minZ + lw - 0.04], [0, 0, 0], false);
+    addMesh(grp, new THREE.BoxGeometry(0.06, 1.0, 0.06), railMat, [px, ly + 0.5, R.maxZ - lw + 0.04], [0, 0, 0], false);
+  }
+  for (let pz = R.minZ + lw; pz <= R.maxZ - lw + 0.01; pz += 2.4) {
+    addMesh(grp, new THREE.BoxGeometry(0.06, 1.0, 0.06), railMat, [R.minX + lw - 0.04, ly + 0.5, pz], [0, 0, 0], false);
+    addMesh(grp, new THREE.BoxGeometry(0.06, 1.0, 0.06), railMat, [R.maxX - lw + 0.04, ly + 0.5, pz], [0, 0, 0], false);
+  }
+
+  // Two walkable staircases (west & east walls) climbing to the loft
+  const stairGroup = new THREE.Group();
+  stairGroup.userData.nonSolid = true;
+  for (const st of [L.westStair, L.eastStair]) {
+    const steps = 14;
+    const dz = (st.maxZ - st.minZ) / steps;
+    const dy = ly / steps;
+    for (let s = 0; s < steps; s++) {
+      boxBetween(stairGroup, warmWood, st.minX, st.maxX, s * dy, (s + 1) * dy, st.minZ + s * dz, st.minZ + (s + 1) * dz + 0.04, false);
+    }
+    const stairLen = Math.hypot(st.maxZ - st.minZ, ly);
+    const stairAng = Math.atan2(ly, st.maxZ - st.minZ);
+    const railX = st === L.westStair ? st.maxX - 0.04 : st.minX + 0.04;
+    addMesh(stairGroup, new THREE.BoxGeometry(0.06, 0.06, stairLen), railMat, [railX, ly / 2 + 0.85, (st.minZ + st.maxZ) / 2], [-stairAng, 0, 0], false);
+  }
+  grp.add(stairGroup);
+
+  // Upstairs loft seating: compact cafe tables with warm lamps along south, west, and east balconies
+  for (const [utx, utz] of [
+    [-34, R.minZ + 1.3], [-28, R.minZ + 1.3], [-22, R.minZ + 1.3],
+    [R.minX + 1.35, 10.5], [R.minX + 1.35, 13.8],
+    [R.maxX - 1.35, 10.5], [R.maxX - 1.35, 13.8],
+  ]) {
+    addMesh(grp, new THREE.CylinderGeometry(0.46, 0.46, 0.05, 14), warmWood, [utx, ly + 0.74, utz], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.05, 0.12, 0.72, 8), darkWood, [utx, ly + 0.36, utz], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.06, 0.08, 0.14, 8), glowMat("#ffbe78", 0.9), [utx, ly + 0.84, utz], [0, 0, 0], false);
+    addMesh(grp, new THREE.BoxGeometry(0.36, 0.05, 0.36), darkWood, [utx, ly + 0.45, utz + 0.62], [0, 0, 0], false);
+  }
+
+  // Instanced display-case stack of finished freshly-baked pizzas (grows each time a pie finishes)
+  const MAX_STACK_PIES = 24;
+  const pieGeo = new THREE.CylinderGeometry(0.4, 0.42, 0.055, 16);
+  const bakedCrustMat = new THREE.MeshStandardMaterial({ color: "#d89242", roughness: 0.62 });
+  const pieStackInst = new THREE.InstancedMesh(pieGeo, bakedCrustMat, MAX_STACK_PIES);
+  pieStackInst.count = 0;
+  pieStackInst.frustumCulled = false;
+  grp.add(pieStackInst);
+  const _pieMat = new THREE.Matrix4();
+  let bakedCount = 0;
+  const pushBakedPie = () => {
+    const idx = Math.min(bakedCount, MAX_STACK_PIES - 1);
+    const col = idx % 3;
+    const tier = Math.floor(idx / 3);
+    _pieMat.makeTranslation(-26.4 + col * 1.1, 1.38 + tier * 0.065, (ct.minZ + ct.maxZ) / 2);
+    pieStackInst.setMatrixAt(idx, _pieMat);
+    bakedCount = Math.min(bakedCount + 1, MAX_STACK_PIES);
+    pieStackInst.count = bakedCount;
+    pieStackInst.instanceMatrix.needsUpdate = true;
+  };
+
+  // Live animated pizza-on-peel (prep table -> oven -> bake -> stack in display case)
+  const activePie = new THREE.Group();
+  activePie.visible = false;
+  addMesh(activePie, new THREE.CylinderGeometry(0.42, 0.44, 0.05, 16), crust, [0, 0.03, 0], [0, 0, 0], false);
+  addMesh(activePie, new THREE.CylinderGeometry(0.36, 0.36, 0.02, 16), sauce, [0, 0.06, 0], [0, 0, 0], false);
+  addMesh(activePie, new THREE.CylinderGeometry(0.33, 0.33, 0.015, 16), cheese, [0, 0.075, 0], [0, 0, 0], false);
+  // Peel blade & handle
+  addMesh(activePie, new THREE.BoxGeometry(0.55, 0.025, 0.58), warmWood, [0, 0, 0], [0, 0, 0], false);
+  addMesh(activePie, new THREE.CylinderGeometry(0.025, 0.025, 1.3, 8), warmWood, [0, 0, -0.9], [Math.PI / 2, 0, 0], false);
+  grp.add(activePie);
+
+  const pizzeriaAnim = {
+    active: false,
+    t: 0,
+    duration: 6.0,
+    get count() { return bakedCount; },
+    start(reducedMotion = false) {
+      if (reducedMotion) {
+        pushBakedPie();
+        this.active = false;
+        activePie.visible = false;
+        return;
+      }
+      this.active = true;
+      this.t = 0;
+      activePie.visible = true;
+    },
+    skip() {
+      if (!this.active) return;
+      this.active = false;
+      activePie.visible = false;
+      pushBakedPie();
+    },
+    update(dt) {
+      if (!this.active) return;
+      this.t += dt;
+      const p = Math.min(1, this.t / this.duration);
+      const prepX = (pt.minX + pt.maxX) / 2, prepZ = (pt.minZ + pt.maxZ) / 2;
+      const caseX = -25.3, caseZ = (ct.minZ + ct.maxZ) / 2;
+      if (p < 0.25) {
+        // Prep table dough stretch & sauce
+        const u = p / 0.25;
+        activePie.position.set(prepX, 1.05 + Math.sin(u * Math.PI * 3) * 0.08, prepZ);
+        activePie.rotation.set(0, u * Math.PI * 2, 0);
+      } else if (p < 0.45) {
+        // Carry from prep table into glowing brick oven
+        const u = (p - 0.25) / 0.2;
+        activePie.position.set(prepX + (ox - prepX) * u, 1.15 + Math.sin(u * Math.PI) * 0.45, prepZ + (oz - prepZ) * u);
+        activePie.rotation.set(0, 0, 0);
+      } else if (p < 0.78) {
+        // Bake inside oven with warm flare
+        const u = (p - 0.45) / 0.33;
+        activePie.position.set(ox, 1.32, oz - 0.2);
+        activePie.rotation.set(0, u * Math.PI, 0);
+        ovenLight.intensity = 44 + Math.sin(u * Math.PI * 6) * 8;
+      } else if (p < 1) {
+        // Pull out & carry to display case
+        const u = (p - 0.78) / 0.22;
+        activePie.position.set(ox + (caseX - ox) * u, 1.35 + Math.sin(u * Math.PI) * 0.35, oz + (caseZ - oz) * u);
+        ovenLight.intensity = 34;
+      } else {
+        this.active = false;
+        activePie.visible = false;
+        ovenLight.intensity = 34;
+        pushBakedPie();
+      }
+    },
+  };
+
+  return { group: grp, ovenGlow, pizzeriaAnim };
 }
 
 // ---------- 3. Record Shop with Listening Booth ----------

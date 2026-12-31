@@ -36,3 +36,18 @@ test("Round 4 Phase 8: crate-dig picks up record, listening room plays it on tur
   assert.equal(left.kind, "turntable-stop");
   assert.equal(si.playingRecord, null);
 });
+
+
+test("Round 4 Phase 9: pizzeria one-press automatic pizza making + skippable bake", () => {
+  const si = createSpaceInteractions();
+  assert.equal(si.promptFor("pizzeria"), "make pizza");
+  const start = si.interact("pizzeria");
+  assert.equal(start.kind, "pizza-start");
+  assert.equal(si.pizzaBaking, true);
+  assert.equal(si.promptFor("pizzeria"), "skip pizza bake");
+  const skip = si.interact("pizzeria");
+  assert.equal(skip.kind, "pizza-skip");
+  assert.equal(si.pizzaBaking, false);
+  assert.equal(si.pizzaCount, 1);
+  assert.equal(si.promptFor("pizzeria"), "make another pizza");
+});

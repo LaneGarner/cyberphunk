@@ -724,6 +724,14 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       const inListeningRoom = isInListeningRoom();
       const act = spaceInteractions.interact(pl, { inListeningRoom });
       if (act) {
+        if (act.kind === "pizza-start") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.spaces?.pizzeria?.pizzeriaAnim?.start(rm);
+          if (rm) spaceInteractions.finishPizza();
+        }
+        if (act.kind === "pizza-skip") {
+          world.spaces?.pizzeria?.pizzeriaAnim?.skip();
+        }
         if (act.kind === "turntable-play") {
           setRecordShopTrack(act.record.file);
         } else if (act.kind === "turntable-stop") {
@@ -926,6 +934,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const skyScale = Math.max(1, camDistNow / 240);
     world.skyRig.scale.setScalar(skyScale);
     starGlobe.update(camDistNow, a.time, gl.getPixelRatio(), reducedMotion);
+    const pa = world.spaces?.pizzeria?.pizzeriaAnim;
+    if (pa) {
+      const wasActive = pa.active;
+      pa.update(dt);
+      if (wasActive && !pa.active) spaceInteractions.finishPizza();
+    }
     const wv = weatherRef.current;
     if (fogRef.current) {
       const fogKeep = 1 - Math.max(0, Math.min(1, (camDistNow - 140) / 240));
