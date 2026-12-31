@@ -28,6 +28,9 @@ import {
   tapTargetFraction,
   stepTapSpeed,
   clickWalkFraction,
+  createTurnState,
+  stepTurn,
+  TURN_TUNING,
   keySpeedFraction,
   moveWithSubsteps,
   hopPhysics,
@@ -522,6 +525,36 @@ function sourceFiles(dir) {
     return /\.(js|jsx|mjs|ts|tsx)$/.test(d.name) && !/\.test\.js$/.test(d.name) ? [p] : [];
   });
 }
+
+test("smooth arrow turning: quick tap gives small precise turn, hold ramps smoothly, release eases out, frame-rate independent", () => {
+  // 1. Quick 60ms tap turns a small, precise angle (well under 10 degrees)
+  const tapTurn = createTurnState();
+  let tapAngle = 0;
+  for (let i = 0; i < 4; i++) tapAngle += stepTurn(tapTurn, 1, 1 / 60);
+  assert.ok(tapAngle > 0.01 && tapAngle < 0.14, `quick tap angle ${tapAngle.toFixed(3)} rad should be small and precise`);
+
+  // 2. Holding ramps angular velocity up smoothly over ~0.28s
+  const holdTurn = createTurnState();
+  const earlyStep = stepTurn(holdTurn, 1, 1 / 60);
+  for (let i = 0; i < 20; i++) stepTurn(holdTurn, 1, 1 / 60);
+  const fullStep = stepTurn(holdTurn, 1, 1 / 60);
+  assert.ok(fullStep > earlyStep * 2.5, `hold ramps up: early=${earlyStep.toFixed(4)} full=${fullStep.toFixed(4)}`);
+  assert.ok(Math.abs(holdTurn.vel) <= TURN_TUNING.maxRate + 1e-6);
+
+  // 3. Release eases smoothly back to 0 instead of snapping
+  const afterRelease = stepTurn(holdTurn, 0, 1 / 60);
+  assert.ok(afterRelease > 0 && Math.abs(holdTurn.vel) < TURN_TUNING.maxRate);
+  for (let i = 0; i < 60; i++) stepTurn(holdTurn, 0, 1 / 60);
+  assert.equal(holdTurn.vel, 0);
+
+  // 4. Frame-rate independence (60fps vs 120fps over 0.3s within ~6%)
+  const t60 = createTurnState();
+  const t120 = createTurnState();
+  let a60 = 0, a120 = 0;
+  for (let i = 0; i < 18; i++) a60 += stepTurn(t60, 1, 1 / 60);
+  for (let i = 0; i < 36; i++) a120 += stepTurn(t120, 1, 1 / 120);
+  assert.ok(Math.abs(a60 - a120) / a60 < 0.08, `60fps (${a60.toFixed(3)}) vs 120fps (${a120.toFixed(3)})`);
+});
 
 test("lint: no hardcoded key checks or unrouted key listeners outside src/world/keys.js", () => {
   const src = fileURLToPath(new URL(".", import.meta.url));

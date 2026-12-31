@@ -130,7 +130,7 @@ export const yawForFacing = (facing) => Math.atan2(Math.sin(facing + Math.PI), M
  * Smoothly swings camera yaw behind the figure when follow-from-behind is active.
  * Pauses while dragging or walking straight backward so backing up never spins the camera.
  */
-export function stepFollowYaw(yaw, facing, dt, { active = true, dragging = false, movingBack = false, reducedMotion = false, rate = 3.5 } = {}) {
+export function stepFollowYaw(yaw, facing, dt, { active = true, dragging = false, movingBack = false, reducedMotion = false, rate = 2.4 } = {}) {
   if (!active || dragging || movingBack) return yaw;
   const target = yawForFacing(facing);
   const diff = Math.atan2(Math.sin(target - yaw), Math.cos(target - yaw));

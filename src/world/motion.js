@@ -1,5 +1,43 @@
 import { resolveCircle } from "./collision.js";
 
+// ---------- Smooth frame-rate-independent arrow/key turning ----------
+// A quick tap gives a small, precise turn; holding ramps angular velocity smoothly over
+// ~0.28 s up to maxRate, and releasing eases back down to zero with no snap.
+export const TURN_TUNING = {
+  rampSeconds: 0.28,
+  releaseRate: 14,
+  minRate: 0.55, // rad/s at initial tap
+  maxRate: 2.35, // rad/s at full hold
+};
+
+export function createTurnState() {
+  return { hold: 0, dir: 0, vel: 0 };
+}
+
+/**
+ * Steps smooth turning for input direction `inDir` (-1 left, +1 right, 0 released).
+ * Returns the yaw delta (radians) to apply this frame. Frame-rate independent.
+ */
+export function stepTurn(turn, inDir, dt, { reducedMotion = false } = {}) {
+  const dir = Math.sign(inDir || 0);
+  if (dir !== 0) {
+    if (dir !== turn.dir) turn.hold = 0;
+    turn.dir = dir;
+    turn.hold = Math.min(TURN_TUNING.rampSeconds, turn.hold + dt);
+    const t = turn.hold / TURN_TUNING.rampSeconds;
+    // Smoothstep ease-in from gentle tap rate to full hold rate
+    const ease = t * t * (3 - 2 * t);
+    const targetVel = dir * (TURN_TUNING.minRate + (TURN_TUNING.maxRate - TURN_TUNING.minRate) * ease);
+    turn.vel = reducedMotion ? targetVel : turn.vel + (targetVel - turn.vel) * (1 - Math.exp(-16 * dt));
+  } else {
+    turn.hold = 0;
+    turn.dir = 0;
+    turn.vel = reducedMotion ? 0 : turn.vel * Math.exp(-TURN_TUNING.releaseRate * dt);
+    if (Math.abs(turn.vel) < 1e-4) turn.vel = 0;
+  }
+  return turn.vel * dt;
+}
+
 // Walk = walkSpeed, Shift = runSpeed, Cmd/Ctrl+Shift = runSpeed * ULTRA_MULTIPLIER.
 export const ULTRA_MULTIPLIER = 2.25;
 

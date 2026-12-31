@@ -9,6 +9,8 @@ import {
   hopPhysics,
   createHop,
   createJump,
+  createTurnState,
+  stepTurn,
   triggerJump,
   stepJump,
   JUMP_VY,
@@ -156,6 +158,7 @@ export function usePlayerRig({
       vz: 0,
       hop: createHop(),
       jump: createJump(),
+      turn: createTurnState(),
       shot: null,
       look: DEFAULT_LOOK,
       tLook: DEFAULT_LOOK,
@@ -412,10 +415,23 @@ export function usePlayerRig({
       let speedFrac = 0;
       if (k.has("forward")) inZ -= 1;
       if (k.has("back")) inZ += 1;
-      if (k.has("left")) inX -= 1;
-      if (k.has("right")) inX += 1;
+      const keyTurn = (k.has("right") ? 1 : 0) - (k.has("left") ? 1 : 0);
+      // In follow-camera mode, Left/Right smoothly steer yaw & heading instead of snapping 90°.
+      const steerTurn = !firstPerson && prefersFollowCamera() && keyTurn !== 0;
+      const dYaw = stepTurn(state.turn, !firstPerson && prefersFollowCamera() ? keyTurn : 0, dt, { reducedMotion });
+      if (dYaw !== 0) {
+        state.tYaw -= dYaw;
+        state.yaw -= dYaw * (reducedMotion ? 1 : 0.65);
+      }
+      if (!steerTurn) {
+        if (k.has("left")) inX -= 1;
+        if (k.has("right")) inX += 1;
+      } else if (inZ === 0) {
+        // Turning in place with Left/Right still gently turns the figure to face the new heading.
+        state.facing += wrapAngle(facingForYaw(state.tYaw) - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 8));
+      }
       if (inX !== 0 || inZ !== 0) speedFrac = keySpeedFraction(k, walkFrac);
-      movingBack = inZ > 0 && Math.abs(inX) < 0.05;
+      movingBack = inZ > 0 && Math.abs(inX) < 0.05 && keyTurn === 0;
 
       const stickLen = Math.min(1, Math.hypot(input.stick.x, input.stick.y));
       if (speedFrac === 0 && stickLen > 0.08) {
@@ -546,7 +562,7 @@ export function usePlayerRig({
     // to come back to in third person).
     const wantFacing = firstPerson ? facingForYaw(state.yaw) : moving > 0.2 ? Math.atan2(vx, vz) : null;
     if (wantFacing !== null) {
-      state.facing += wrapAngle(wantFacing - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 12));
+      state.facing += wrapAngle(wantFacing - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 8));
     }
     if (!shot && !firstPerson && input.enabled && intro.phase === "done" && moving > 0.25 && prefersFollowCamera()) {
       state.tYaw = stepFollowYaw(state.tYaw, state.facing, dt, {
