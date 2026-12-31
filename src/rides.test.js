@@ -31,7 +31,7 @@ test("scooter and e-bike mount, ride, dismount, and auto-park outside indoor doo
     const rides = createRideController();
     const v = rides.vehicles.find((x) => x.kind === kind);
     const label = RIDE_SPECS[kind].label;
-    assert.equal(rides.promptAt(v.x + 1, v.z), `Ride ${label}`);
+    assert.equal(rides.promptAt(v.x + 1, v.z), `ride ${label}`);
 
     const m = rides.toggle(v.x + 1, v.z, 0.5);
     assert.equal(m.action, "mount");

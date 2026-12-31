@@ -351,14 +351,18 @@ test("tap speed: Shift forces jog and Cmd/Ctrl+Shift forces ultra during click-t
   assert.equal(clickWalkFraction(ULTRA_MULTIPLIER, shiftOnly.actions, walkFrac), ULTRA_MULTIPLIER);
 });
 
-// ---------- Keymap: E context, F ride, Esc order, shortcut list ----------
+// ---------- Keymap: E action key, Esc order, shortcut list ----------
 
-test("keymap: F is reserved for rides, E is the context key, Esc is the back command", () => {
-  assert.deepEqual(COMMAND_KEYS.ride.codes, ["KeyF"]);
-  assert.equal(commandFor(ev("KeyF")), "ride");
+test("keymap: E is the one action key, F and P are free, Esc is the back command", () => {
+  assert.equal(COMMAND_KEYS.ride, undefined, "no separate ride command");
+  assert.equal(COMMAND_KEYS.play, undefined, "no separate play command");
+  assert.equal(commandFor(ev("KeyF")), null, "F is unmapped");
+  assert.equal(commandFor(ev("KeyP")), null, "P is unmapped");
+  assert.equal(KEY_ACTIONS.KeyF, undefined);
+  assert.equal(KEY_ACTIONS.KeyP, undefined);
   assert.equal(commandFor({ ...ev("Escape"), key: "Escape" }), "back");
   assert.equal(commandFor(ev("KeyM")), "map");
-  assert.equal(commandFor(ev("KeyF", { metaKey: true })), null, "modifier shortcuts stay with the browser");
+  assert.equal(commandFor(ev("KeyM", { metaKey: true })), null, "modifier shortcuts stay with the browser");
   assert.equal(CONTEXT_KEY, "KeyE");
   assert.equal(KEY_ACTIONS.KeyE, "zoomIn", "E falls back to zoom in");
   const all = Object.values(COMMAND_KEYS).flatMap((d) => d.codes ?? []);
@@ -433,14 +437,17 @@ test("keymap: modal Tab focus trap wraps at the ends", () => {
   assert.equal(focusTrapTarget({ key: "x" }, [a], a), undefined);
 });
 
-test("shortcut list: ride, context key and click/tap speed are listed", () => {
+test("shortcut list: E action key (ride, play, interact, shoot) and click/tap speed are listed", () => {
   const sections = shortcutSections({ isMac: true, touch: true });
   const rows = (title) => sections.find((s) => s.title === title).rows.map((r) => r.label);
   const keyboard = sections.find((s) => s.title === "Keyboard").rows;
-  const ride = keyboard.find((r) => /ride/i.test(r.label));
-  assert.ok(ride && ride.ways[0].keys[0].text === "F");
   const action = keyboard.find((r) => /shoot/i.test(r.label));
   assert.ok(action && action.ways[0].keys[0].text === "E");
+  assert.ok(/ride/i.test(action.label) && /instrument/i.test(action.label) && /interact/i.test(action.label));
+  const keyboardKeys = keyboard.flatMap((r) => r.ways.flatMap((w) => w.keys.map((k) => k.text)));
+  assert.ok(!keyboardKeys.includes("F") && !keyboardKeys.includes("P"), "F and P are free outside play mode");
+  const enterPlay = sections.find((s) => s.title === "Play mode").rows.find((r) => /enter play mode/i.test(r.label));
+  assert.equal(enterPlay.ways[0].keys[0].text, "E");
   assert.ok(rows("Mouse and trackpad").some((l) => /click faster/i.test(l)));
   assert.ok(rows("Mouse and trackpad").some((l) => /jog or ultra/i.test(l)));
   assert.ok(rows("Touch").some((l) => /tap faster/i.test(l)));
@@ -489,7 +496,7 @@ test("shortcut list: every keymap entry appears, with Mac or PC names", () => {
   assert.ok(shortcutSections({ isMac: true }).some((s) => s.rows.some((r) => r.ways.some((w) => w.keys.some((k) => k.text === "⌘ Cmd")))));
   assert.ok(shortcutSections({ isMac: false }).some((s) => s.rows.some((r) => r.ways.some((w) => w.keys.some((k) => k.text === "Ctrl")))));
   const onlyRegistered = shortcutSections({ commands: ["map", "back"] }).find((s) => s.title === "Keyboard").rows;
-  assert.ok(!onlyRegistered.some((r) => /ride/i.test(r.label)), "unhandled commands are left out of the menu");
+  assert.ok(!onlyRegistered.some((r) => /first-person/i.test(r.label)), "unhandled commands are left out of the menu");
 });
 
 // ---------- Lint: every key binding goes through src/world/keys.js ----------
@@ -579,4 +586,35 @@ test("lint: the scanner catches stray key handlers and allows the modal Tab trap
   assert.ok(keyBindingViolations(`<div onKeyDown={go} />`).length);
   assert.deepEqual(keyBindingViolations(`if (e.key !== "Tab") return;`), []);
   assert.deepEqual(keyBindingViolations(`import { x } from "./world/input.js";\nwindow.addEventListener("keydown", x);`), []);
+});
+
+test("Round 5: E runs every action by priority — shoot, then ride (bike, scooter, paddleboard, train), then play or interact", () => {
+  assert.ok(CONTEXT_PRIORITY.shoot > CONTEXT_PRIORITY.ride && CONTEXT_PRIORITY.ride > CONTEXT_PRIORITY.play);
+  const chain = createPriorityChain();
+  const ran = [];
+  const avail = { shoot: false, ride: false, play: false };
+  for (const id of ["shoot", "ride", "play"]) {
+    chain.register({ id, priority: CONTEXT_PRIORITY[id], available: () => avail[id], run: () => ran.push(id) });
+  }
+  const pressE = () => isContextPress(ev("KeyE")) && chain.run();
+  assert.equal(pressE(), false, "nothing nearby: E falls back to zoom in");
+  avail.play = true;
+  pressE();
+  avail.ride = true;
+  pressE();
+  avail.shoot = true;
+  pressE();
+  assert.deepEqual(ran, ["play", "ride", "shoot"]);
+  assert.equal(CONTEXT_KEY, "KeyE");
+});
+
+test("Round 5: CityScene routes rides, instruments and space interactions through E context actions", () => {
+  const scene = readFileSync(new URL("./world/CityScene.jsx", import.meta.url), "utf8");
+  assert.ok(/registerContextAction\(\{\s*id: "ride"/.test(scene), "rides are an E context action");
+  assert.ok(/registerContextAction\(\{\s*id: "play"/.test(scene), "instruments and interactions are an E context action");
+  assert.ok(!/registerCommand\("play"/.test(scene), "no P play command");
+  assert.ok(!/commandFor\(e\) === "ride"/.test(scene), "no F ride command");
+  assert.ok(!/key: "p"/.test(scene) && !/key: "f"/.test(scene), "hints always name E");
+  const app = readFileSync(new URL("./App.jsx", import.meta.url), "utf8");
+  assert.ok(!app.includes("(f)") && app.includes("{ridePrompt} (e)"), "ride hint shows E");
 });

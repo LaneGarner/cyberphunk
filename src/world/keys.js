@@ -13,10 +13,9 @@ export const MOVE_KEYS = {
   right: ["KeyD", "ArrowRight"],
 };
 
-// E is the context key: a registered context action (shoot, play / leave play) takes the
-// press; with none available it falls back to holding zoom in.
+// E is the one action key: a registered context action (shoot, ride, play an instrument,
+// interact with a space) takes the press; with none available it falls back to holding zoom in.
 export const CONTEXT_KEY = "KeyE";
-export const PLAY_KEY = "KeyP";
 export const JUMP_KEY = "Space";
 export const FAST_DROP_KEY = "KeyC";
 
@@ -31,12 +30,9 @@ export const HELD_KEYS = {
 
 export const KEY_ACTIONS = Object.fromEntries(Object.entries(HELD_KEYS).flatMap(([action, codes]) => codes.map((c) => [c, action])));
 
-// One-press commands, matched by physical code or by produced character. F is reserved
-// for mounting and dismounting a ride.
+// One-press commands, matched by physical code or by produced character.
 export const COMMAND_KEYS = {
-  play: { codes: [PLAY_KEY] },
   toggleView: { codes: ["KeyV"] },
-  ride: { codes: ["KeyF"] },
   map: { codes: ["KeyM"] },
   menu: { codes: ["Backquote"] },
   shortcuts: { keys: ["?"] },
@@ -47,11 +43,22 @@ export const COMMAND_KEYS = {
 export const ESCAPE_PRIORITY = { map: 30, menu: 30, play: 10 };
 
 // E context actions, highest priority first. Zoom in is the fallback when none applies.
-export const CONTEXT_PRIORITY = { shoot: 30, play: 20 };
-export const PLAY_NOTE_KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyJ", "KeyK", "KeyL", "Semicolon"];
-export const PLAY_CHORD_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyU", "KeyI", "KeyO", "KeyP"];
+export const CONTEXT_PRIORITY = { shoot: 40, ride: 30, play: 20 };
+
+// Play mode copies Logic Musical Typing / Ableton computer MIDI keyboard: the home row is the
+// white keys from C, the row above holds the black keys. Listed in chromatic order from C.
+export const PLAY_WHITE_KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote"];
+export const PLAY_BLACK_KEYS = ["KeyW", "KeyE", "KeyT", "KeyY", "KeyU", "KeyO", "KeyP"];
+export const PLAY_NOTE_KEYS = [
+  "KeyA", "KeyW", "KeyS", "KeyE", "KeyD", "KeyF", "KeyT", "KeyG", "KeyY", "KeyH", "KeyU", "KeyJ",
+  "KeyK", "KeyO", "KeyL", "KeyP", "Semicolon", "Quote",
+];
 export const PLAY_OCTAVE_DOWN_KEY = "KeyZ";
 export const PLAY_OCTAVE_UP_KEY = "KeyX";
+export const PLAY_VELOCITY_DOWN_KEY = "KeyC";
+export const PLAY_VELOCITY_UP_KEY = "KeyV";
+export const PLAY_SUSTAIN_KEY = "Tab";
+export const PLAY_CHORDS_TOGGLE_KEY = "KeyQ";
 export const PLAY_EXIT_KEYS = ["Escape"];
 
 const MOVE_CODES = new Set(Object.values(MOVE_KEYS).flat());
@@ -359,6 +366,8 @@ const KEY_NAMES = {
   Backquote: ["`", "Backtick"],
   Space: ["Space", "Spacebar"],
   Semicolon: [";", "Semicolon"],
+  Quote: ["'", "Apostrophe"],
+  Tab: ["Tab", "Tab"],
 };
 
 /** Visible label and spoken name for a key code or character, with Mac or PC names. */
@@ -403,12 +412,10 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     { label: "Drop faster while airborne (hold)", ways: [{ keys: [L(FAST_DROP_KEY)], join: "+" }] },
     { label: "Zoom in (third person)", ways: [...chordsOf(HELD_KEYS.zoomIn), { keys: [cmd, L(HELD_KEYS.zoomIn[0])], join: "+" }] },
     { label: "Zoom out (third person)", ways: [...chordsOf(HELD_KEYS.zoomOut), { keys: [cmd, L(HELD_KEYS.zoomOut[0])], join: "+" }] },
-    { label: "Action: shoot or interact (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
+    { label: "Action: ride, play an instrument, interact or shoot (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
   ];
   const commandRows = {
-    play: "Play instrument (at a stage or room instrument)",
     toggleView: "First-person view on or off",
-    ride: "Get on or off a ride",
     map: "Open or close the city map",
     menu: "Open or close the menu",
     shortcuts: "Show keyboard shortcuts",
@@ -430,10 +437,13 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
   ];
 
   const playMode = [
-    { label: "Enter play mode at an instrument", ways: [{ keys: [L(PLAY_KEY)], join: "+" }] },
-    { label: "Play notes or drum kit", ways: [{ keys: PLAY_NOTE_KEYS.map(L), join: " " }] },
-    { label: "Play chords or drum accents", ways: [{ keys: PLAY_CHORD_KEYS.map(L), join: " " }] },
+    { label: "Enter play mode at an instrument", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
+    { label: "White keys, C up to F (drum pads on drums)", ways: [{ keys: PLAY_WHITE_KEYS.map(L), join: " " }] },
+    { label: "Black keys (drum pads on drums)", ways: [{ keys: PLAY_BLACK_KEYS.map(L), join: " " }] },
     { label: "Octave down / up", ways: [{ keys: [L(PLAY_OCTAVE_DOWN_KEY), L(PLAY_OCTAVE_UP_KEY)], join: " " }] },
+    { label: "Velocity down / up", ways: [{ keys: [L(PLAY_VELOCITY_DOWN_KEY), L(PLAY_VELOCITY_UP_KEY)], join: " " }] },
+    { label: "Sustain (hold)", ways: [{ keys: [L(PLAY_SUSTAIN_KEY)], join: "+" }] },
+    { label: "Notes or chords mode", ways: [{ keys: [L(PLAY_CHORDS_TOGGLE_KEY)], join: "+" }] },
     { label: "Leave play mode", ways: [{ keys: [L("Escape")], join: "+" }] },
   ];
   const sections = [

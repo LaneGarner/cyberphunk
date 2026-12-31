@@ -495,6 +495,40 @@ export const TONEARM = {
   restingLift: -0.12,
 };
 
+const NEEDLE_YAW_EPS = 0.02;
+const NEEDLE_LIFT_EPS = 0.004;
+
+export function needleOnRecord(arm) {
+  return Math.abs(arm.yaw - TONEARM.playingYaw) < NEEDLE_YAW_EPS && Math.abs(arm.lift - TONEARM.playingLift) < NEEDLE_LIFT_EPS;
+}
+
+function approachArm(current, target, rate, dt) {
+  return current + (target - current) * Math.min(1, dt * rate);
+}
+
+/**
+ * Advances the tonearm one frame: lift then swing out on pause, swing in then lower on play.
+ * Returns contact=true on the single frame the needle first touches the vinyl while playing.
+ * Reduced motion skips the swing and drops the needle at once.
+ */
+export function stepTonearm(arm, { paused, reducedMotion = false, dt }) {
+  if (reducedMotion) {
+    arm.yaw = paused ? TONEARM.restingYaw : TONEARM.playingYaw;
+    arm.lift = paused ? TONEARM.restingLift : TONEARM.playingLift;
+  } else {
+    const liftedEnough = arm.lift < TONEARM.restingLift * 0.6;
+    const overRecord = Math.abs(arm.yaw - TONEARM.playingYaw) < NEEDLE_YAW_EPS;
+    const yawTarget = paused ? (liftedEnough ? TONEARM.restingYaw : arm.yaw) : TONEARM.playingYaw;
+    const liftTarget = paused ? TONEARM.restingLift : overRecord ? TONEARM.playingLift : TONEARM.restingLift;
+    arm.lift = approachArm(arm.lift, liftTarget, 3, dt);
+    arm.yaw = approachArm(arm.yaw, yawTarget, 1.8, dt);
+  }
+  const down = !paused && needleOnRecord(arm);
+  const contact = down && !arm.needleDown;
+  arm.needleDown = down;
+  return { contact, down };
+}
+
 function buildVinylPlaza() {
   const grp = new THREE.Group();
   const M = getInstrumentMaterials();

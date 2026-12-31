@@ -37,6 +37,7 @@ import { SPACE_CEILINGS } from "../world/shells.js";
 import { placeAt } from "../places.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
 import { createLiveDrone, computeDroneParams } from "./liveDrone.js";
+import { createSeamlessDroneBuffer } from "./droneBuffer.js";
 import { intro, onIntroDone } from "../world/intro.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
@@ -186,13 +187,14 @@ export function getDroneEnvironment() {
 }
 
 function makeDrone(out, gate) {
-  // Lean live interactive 4-oscillator Web Audio drone driven by weather, time, stars & place vibe.
+  // The original recorded seamless loop, processed live by weather, time, stars & place vibe.
   const rawCtx = Tone.getContext().rawContext;
-  const live = createLiveDrone(rawCtx, null);
+  const live = createLiveDrone(rawCtx, createSeamlessDroneBuffer(rawCtx));
   Tone.connect(live.output, out);
   live.updateParams(computeDroneParams(droneEnv));
   gate.ensureRunning = live.ensureRunning;
   gate.updateParams = live.updateParams;
+  gate.needleDrop = live.restart;
   gate.resume = () => live.ensureRunning();
 }
 
@@ -1111,6 +1113,14 @@ export function setPaused(next) {
   }
 }
 
+/** The needle touched the vinyl: the drone loop starts from its top and the music fades in. */
+export function dropNeedle() {
+  if (!paused) return false;
+  engine?.drone?.synth?.gate?.needleDrop?.();
+  setPaused(false);
+  return true;
+}
+
 export function isAudioStarted() {
   return engine !== null;
 }
@@ -1203,19 +1213,19 @@ function ensurePlayRack() {
   };
   const drumPool = createDrumVoicePool({
     voicesPerPiece: DRUM_VOICES,
-    onVoiceTrigger(piece, idx, t) {
+    onVoiceTrigger(piece, idx, t, vel = 1) {
       const v = drumVoices[piece]?.[idx];
       if (!v) return;
       const safeT = nextVoiceTime(v, t);
-      if (piece === "kick") v.synth.triggerAttackRelease("C1", "8n", safeT);
-      else if (piece === "lowTom") v.synth.triggerAttackRelease("G2", "8n", safeT);
-      else if (piece === "midTom") v.synth.triggerAttackRelease("C3", "8n", safeT);
-      else if (piece === "rim") v.synth.triggerAttackRelease("E4", "32n", safeT);
-      else if (piece === "snare") v.synth.triggerAttackRelease("16n", safeT);
-      else if (piece === "clap") v.synth.triggerAttackRelease("16n", safeT);
-      else if (piece === "openHat") v.synth.triggerAttackRelease("4n", safeT);
-      else if (piece === "crash") v.synth.triggerAttackRelease("2n", safeT);
-      else v.synth.triggerAttackRelease("32n", safeT);
+      if (piece === "kick") v.synth.triggerAttackRelease("C1", "8n", safeT, vel);
+      else if (piece === "lowTom") v.synth.triggerAttackRelease("G2", "8n", safeT, vel);
+      else if (piece === "midTom") v.synth.triggerAttackRelease("C3", "8n", safeT, vel);
+      else if (piece === "rim") v.synth.triggerAttackRelease("E4", "32n", safeT, vel);
+      else if (piece === "snare") v.synth.triggerAttackRelease("16n", safeT, vel);
+      else if (piece === "clap") v.synth.triggerAttackRelease("16n", safeT, vel);
+      else if (piece === "openHat") v.synth.triggerAttackRelease("4n", safeT, vel);
+      else if (piece === "crash") v.synth.triggerAttackRelease("2n", safeT, vel);
+      else v.synth.triggerAttackRelease("32n", safeT, vel);
     },
     onVoiceStop(piece, idx, t) {
       const v = drumVoices[piece]?.[idx];
@@ -1234,14 +1244,15 @@ export function triggerPlayDown(stageId, pad) {
   const rack = ensurePlayRack();
   if (!rack || !pad) return;
   const t = liveTriggerTime(Tone.immediate());
+  const velocity = Math.max(0.01, Math.min(1, pad.velocity ?? 0.8));
   if (stageId === "drums" && pad.kit) {
-    rack.drumPool.triggerMany(pad.kit, t);
+    rack.drumPool.triggerMany(pad.kit, t, velocity);
     return;
   }
   if (!pad.notes?.length) return;
-  if (stageId === "bass") rack.bass.triggerAttack(pad.notes, t);
-  else if (stageId === "guitar") rack.guitar.triggerAttack(pad.notes, t);
-  else rack.keys.triggerAttack(pad.notes, t);
+  if (stageId === "bass") rack.bass.triggerAttack(pad.notes, t, velocity);
+  else if (stageId === "guitar") rack.guitar.triggerAttack(pad.notes, t, velocity);
+  else rack.keys.triggerAttack(pad.notes, t, velocity);
 }
 
 export function triggerPlayUp(stageId, pad) {

@@ -45,7 +45,7 @@ test("paddleboard mounts at River Walk dock, travels up the west creek to Greenb
   const rides = createRideController();
   const rwDock = WATER_DOCKS[0];
 
-  assert.equal(rides.promptAt(rwDock.bank[0], rwDock.bank[1]), "Ride Paddleboard");
+  assert.equal(rides.promptAt(rwDock.bank[0], rwDock.bank[1]), "ride paddleboard");
   const mounted = rides.toggle(rwDock.bank[0], rwDock.bank[1], 0);
   assert.equal(mounted.action, "mount");
   assert.equal(mounted.kind, "paddleboard");
@@ -66,7 +66,7 @@ test("paddleboard mounts at River Walk dock, travels up the west creek to Greenb
   assert.equal(paddleDismountPoint(-150, -60), null);
 
   const gbDock = WATER_DOCKS.find((d) => d.id === "gb-dock");
-  assert.equal(rides.promptAt(...gbDock.water), "Dismount Paddleboard");
+  assert.equal(rides.promptAt(...gbDock.water), "dismount paddleboard");
   const dismounted = rides.toggle(gbDock.water[0], gbDock.water[1], 0);
   assert.equal(dismounted.action, "dismount");
   assert.deepEqual(dismounted.pos, gbDock.bank);

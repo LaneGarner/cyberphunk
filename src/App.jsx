@@ -14,7 +14,7 @@ import { FrameBudget } from "./world/FrameBudget.jsx";
 import { cappedPixelRatio, isCoarsePointer } from "./world/frameBudget.js";
 import { beginFlight, resetIntro } from "./world/intro.js";
 import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
-import { fadeRealmAudio, loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
+import { fadeRealmAudio, loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, dropNeedle, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
 import { MAP_LANDMARKS, landmarkBySlug } from "./mapData.js";
@@ -214,9 +214,17 @@ export default function App() {
     return () => setInputEnabled(false);
   }, [unlocked]);
 
+  // Pausing silences at once; playing in the city waits for the needle to touch the vinyl.
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   useEffect(() => {
-    setEnginePaused(paused);
-  }, [paused]);
+    if (paused) setEnginePaused(true);
+    else if (realm !== "city" || shot) setEnginePaused(false);
+  }, [paused, realm, shot]);
+
+  const onNeedleContact = useCallback(() => {
+    if (!pausedRef.current) dropNeedle();
+  }, []);
 
   // Mark non-city realms' scene step ready immediately on mount.
   useEffect(() => {
@@ -299,7 +307,6 @@ export default function App() {
     if (recordEngagedRef.current) return;
     recordEngagedRef.current = true;
     setPaused(false);
-    setEnginePaused(false);
   }, []);
 
   const transitionOverlay = useRef(null);
@@ -464,6 +471,7 @@ export default function App() {
             shot={shot}
             onTogglePlayback={togglePlayback}
             onEngageRecord={engageRecord}
+            onNeedleContact={onNeedleContact}
             onEnterRealm={enterRealm}
             onPlaceChange={onPlaceChange}
             onRidePrompt={setRidePrompt}
@@ -619,7 +627,7 @@ export default function App() {
                 {!playState && playPrompt
                   ? (typeof playPrompt === "string" ? `${playPrompt} (e)` : `${playPrompt.text} (${playPrompt.key})`)
                   : ridePrompt
-                    ? `${ridePrompt} (f)`
+                    ? `${ridePrompt} (e)`
                     : ballState?.held
                       ? "hold to shoot (e)"
                       : ""}
@@ -665,7 +673,7 @@ export default function App() {
                     whiteSpace: "nowrap",
                   }}
                 >
-                  {ridePrompt} (f)
+                  {ridePrompt} (e)
                 </button>
               )}
               {ballState?.held && (
@@ -697,7 +705,7 @@ export default function App() {
             </div>
           )}
           {realm === "city" && playState && (
-            <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onRelease={(g, i) => window.__cyberphunkTriggerPadUp?.(g, i)} onOctave={(d) => window.__cyberphunkShiftOctave?.(d)} onExit={() => window.__cyberphunkExitPlay?.()} />
+            <PlayPads playState={playState} onTrigger={(i) => window.__cyberphunkTriggerPad?.(i)} onRelease={(i) => window.__cyberphunkTriggerPadUp?.(i)} onOctave={(d) => window.__cyberphunkShiftOctave?.(d)} onVelocity={(d) => window.__cyberphunkShiftVelocity?.(d)} onToggleChords={() => window.__cyberphunkToggleChords?.()} onExit={() => window.__cyberphunkExitPlay?.()} />
           )}
           {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
         </>

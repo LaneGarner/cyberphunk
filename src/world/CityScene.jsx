@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors, VINYL_RADIUS, VINYL_TOP } from "./city.js";
+import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, stepTonearm, SPACE_SITES, spaceLocal, spaceInteriors, VINYL_RADIUS, VINYL_TOP } from "./city.js";
 import { carryOnPlatform, carryTarget, platformDt } from "./movingPlatform.js";
 import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
@@ -27,8 +27,7 @@ import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
 import { createSpaceInteractions } from "./spaceInteractions.js";
 import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack } from "../audio/engine.js";
-import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, registerContextAction } from "./input.js";
-import { commandFor } from "./keys.js";
+import { setPlayKeyIntercept, resetInput, registerEscape, registerContextAction } from "./input.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { buildStarGlobe } from "./starGlobe.js";
 import { detectHiddenRoom } from "./hiddenRooms.js";
@@ -360,7 +359,7 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, onOpenCredits, hintAnchorRef, onReady, rigRef }) {
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onNeedleContact, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, onOpenCredits, hintAnchorRef, onReady, rigRef }) {
   const world = useMemo(() => getCityWorld(), []);
   const starGlobe = useMemo(() => buildStarGlobe(), []);
   useEffect(() => () => starGlobe.dispose(), [starGlobe]);
@@ -500,8 +499,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     time: 0,
   });
 
-  const handlers = useRef({ onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange });
-  handlers.current = { onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange };
+  const handlers = useRef({ onTogglePlayback, onEngageRecord, onNeedleContact, onEnterRealm, onPlaceChange });
+  handlers.current = { onTogglePlayback, onEngageRecord, onNeedleContact, onEnterRealm, onPlaceChange };
 
   const onTap = useMemo(() => {
     const hits = [];
@@ -668,19 +667,24 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   }, [rig, playMode]);
   useEffect(() => {
     window.__cyberphunkToggleRide = toggleRide;
-    const onKey = (e) => {
-      if (!input.enabled || e.repeat || playMode.isActive()) return;
-      if (commandFor(e) === "ride") {
-        e.preventDefault();
-        toggleRide();
-      }
+    const canToggleRide = () => {
+      if (playMode.isActive()) return false;
+      const p = rig.state.pos;
+      if (trainRidingRef.current) return true;
+      if (stepTrainBoarding({ riding: false, wantToggle: true, pos: p, train: trainStateAt(trainClockRef.current) }).changed) return true;
+      return Boolean(cityRides.promptAt(p.x, p.z));
     };
-    window.addEventListener("keydown", onKey);
+    const unreg = registerContextAction({
+      id: "ride",
+      priority: CONTEXT_PRIORITY.ride,
+      available: canToggleRide,
+      run: () => toggleRide(),
+    });
     return () => {
       delete window.__cyberphunkToggleRide;
-      window.removeEventListener("keydown", onKey);
+      unreg();
     };
-  }, [toggleRide, playMode]);
+  }, [toggleRide, playMode, rig]);
   useEffect(() => {
     const startShoot = () => bball.startCharge();
     const releaseShoot = () => {
@@ -713,7 +717,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       const st = findNearbyStage(p.x, p.z, stages);
       if (st) return st;
       const spaceInst = spaceInteractions.instrumentFor(anim.current.place);
-      if (spaceInst) return { id: spaceInst.id, name: spaceInst.name };
+      if (spaceInst) return { id: spaceInst.id, name: spaceInst.name, songKey: spaces.find((s) => s.slug === anim.current.place)?.key ?? null };
       return null;
     };
     const enterInstrument = () => {
@@ -786,7 +790,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         }
         onHoldingRecord?.(spaceInteractions.carriedRecord ? spaceInteractions.carriedRecord.title : null);
         const nextText = spaceInteractions.promptFor(pl, { inListeningRoom });
-        const nextP = nextText ? { text: nextText, key: spaceInteractions.instrumentFor(pl) ? "p" : "e" } : null;
+        const nextP = nextText ? { text: nextText, key: "e" } : null;
         lastPlayPromptRef.current = nextP ? `${nextP.text}:${nextP.key}` : null;
         onPlayPrompt?.(nextP);
         return true;
@@ -800,9 +804,11 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
     window.__cyberphunkEnterPlay = enterNearby;
     window.__cyberphunkExitPlay = exitPlay;
-    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPadDown(group, idx);
-    window.__cyberphunkTriggerPadUp = (group, idx) => playMode.triggerPadUp(group, idx);
+    window.__cyberphunkTriggerPad = (idx) => playMode.triggerPadDown(idx);
+    window.__cyberphunkTriggerPadUp = (idx) => playMode.triggerPadUp(idx);
     window.__cyberphunkShiftOctave = (delta) => playMode.shiftOctave(delta);
+    window.__cyberphunkShiftVelocity = (delta) => playMode.shiftVelocity(delta);
+    window.__cyberphunkToggleChords = () => playMode.toggleMode();
     const onPlayKeyUp = (e) => {
       if (playMode.isActive() || playMode.heldCount() > 0) playMode.handleKeyUp(e.code);
     };
@@ -817,18 +823,16 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       if (res.exited) resetInput();
       return res.handled;
     });
-    const unregPlayCmd = registerCommand("play", () => {
-      if (playMode.isActive()) return true;
-      return enterInstrument();
-    });
     const unregInteract = registerContextAction({
       id: "play",
       priority: CONTEXT_PRIORITY.play,
       available: () => {
+        if (playMode.isActive()) return false;
+        if (findInstrumentTarget()) return true;
         const pl = isNearTacoTruck() ? "taco-truck" : anim.current.place;
-        return !playMode.isActive() && !spaceInteractions.instrumentFor(pl) && Boolean(spaceInteractions.promptFor(pl, { inListeningRoom: isInListeningRoom() }));
+        return Boolean(spaceInteractions.promptFor(pl, { inListeningRoom: isInListeningRoom() }));
       },
-      run: () => runInteract(),
+      run: () => enterNearby(),
     });
     const unregEsc = registerEscape({
       id: "play",
@@ -838,12 +842,13 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     });
     return () => {
       setPlayKeyIntercept(null);
-      unregPlayCmd();
       unregInteract();
       unregEsc();
       delete window.__cyberphunkEnterPlay;
       delete window.__cyberphunkExitPlay;
       delete window.__cyberphunkShiftOctave;
+      delete window.__cyberphunkShiftVelocity;
+      delete window.__cyberphunkToggleChords;
       window.removeEventListener("keyup", onPlayKeyUp);
       window.removeEventListener("blur", onPlayBlur);
       document.removeEventListener("visibilitychange", onPlayVis);
@@ -1106,14 +1111,9 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     // Shots and the pre-launch view never trigger walk-on interactions.
     const frozen = Boolean(rig.state.shot) || !input.enabled;
 
-    // Tonearm: lift then swing out on pause; swing in then lower on play.
-    const liftedEnough = a.lift < TONEARM.restingLift * 0.6;
-    const overRecord = Math.abs(a.yaw - TONEARM.playingYaw) < 0.02;
-    const yawTarget = paused ? (liftedEnough ? TONEARM.restingYaw : a.yaw) : TONEARM.playingYaw;
-    const liftTarget = paused ? TONEARM.restingLift : overRecord ? TONEARM.playingLift : TONEARM.restingLift;
-    const rate = reducedMotion ? 20 : 1;
-    a.lift = approach(a.lift, liftTarget, 3 * rate, dt);
-    a.yaw = approach(a.yaw, yawTarget, 1.8 * rate, dt);
+    // Music starts only on the frame the needle touches the vinyl.
+    const { contact } = stepTonearm(a, { paused, reducedMotion, dt });
+    if (contact) handlers.current.onNeedleContact?.();
     world.tonearmYaw.rotation.y = a.yaw;
     world.tonearmLift.rotation.x = a.lift;
     world.switchLever.rotation.x = approach(world.switchLever.rotation.x, paused ? -0.55 : 0.55, 10, dt);
@@ -1352,7 +1352,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const nearStage = findNearbyStage(p.x, p.z, stages);
     const nearSpaceInst = spaceInteractions.instrumentFor(a.place);
     if (playMode.isActive()) {
-      const target = nearStage ?? (nearSpaceInst ? { id: nearSpaceInst.id, name: nearSpaceInst.name } : null);
+      const target = nearStage ?? (nearSpaceInst ? { id: nearSpaceInst.id, name: nearSpaceInst.name, songKey: spaces.find((s) => s.slug === a.place)?.key ?? null } : null);
       const cur = playMode.activeStage();
       if (target && cur && (target.id !== cur.id || target.name !== cur.name)) {
         playMode.enter(target);
@@ -1361,9 +1361,9 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const promptObj = playMode.isActive()
       ? null
       : nearStage
-        ? { text: `play ${nearStage.name.toLowerCase()}`, key: "p" }
+        ? { text: `play ${nearStage.name.toLowerCase()}`, key: "e" }
         : nearSpaceInst
-          ? { text: nearSpaceInst.prompt.toLowerCase(), key: "p" }
+          ? { text: nearSpaceInst.prompt.toLowerCase(), key: "e" }
           : (() => {
               const inLR = a.place === "record-shop" && (() => {
                 const sp = spaces.find((s) => s.slug === "record-shop");

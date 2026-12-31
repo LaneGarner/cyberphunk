@@ -6,7 +6,7 @@ import { PADDLE_ROUTE, reservedSite } from "./cityLayout.js";
 export const RIDE_SPECS = {
   paddleboard: {
     id: "paddleboard",
-    label: "Paddleboard",
+    label: "paddleboard",
     waterOnly: true,
     speeds: [7.5, 11.5, 14.5],
     hopEnabled: false,
@@ -15,7 +15,7 @@ export const RIDE_SPECS = {
   },
   scooter: {
     id: "scooter",
-    label: "Scooter",
+    label: "scooter",
     waterOnly: false,
     speeds: [10, 16, 22],
     hopEnabled: false,
@@ -26,7 +26,7 @@ export const RIDE_SPECS = {
   },
   ebike: {
     id: "ebike",
-    label: "E-Bike",
+    label: "e-bike",
     waterOnly: false,
     speeds: [14, 26, 42],
     hopEnabled: false,
@@ -149,16 +149,16 @@ export function createRideController(initialVehicles = createDefaultVehicles()) 
       if (active) {
         const spec = RIDE_SPECS[active.kind];
         if (spec.waterOnly) {
-          return paddleDismountPoint(x, z) ? `Dismount ${spec.label}` : null;
+          return paddleDismountPoint(x, z) ? `dismount ${spec.label}` : null;
         }
-        return `Dismount ${spec.label}`;
+        return `dismount ${spec.label}`;
       }
       const near = this.nearbyVehicle(x, z);
-      return near ? `Ride ${RIDE_SPECS[near.kind].label}` : null;
+      return near ? `ride ${RIDE_SPECS[near.kind].label}` : null;
     },
 
     /**
-     * Press F or tap the ride button: mounts a nearby vehicle or dismounts the active one.
+     * Press E or tap the ride button: mounts a nearby vehicle or dismounts the active one.
      * Returns { action: "mount" | "dismount", kind, pos: [x, z], yaw } or null.
      */
     toggle(x, z, playerYaw = 0) {
