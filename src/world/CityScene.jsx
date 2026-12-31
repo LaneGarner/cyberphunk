@@ -9,13 +9,13 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, stepTonearm, SPACE_SITES, spaceLocal, spaceInteriors, spaceCeilings, VINYL_RADIUS, VINYL_TOP, tonearmCapsule } from "./city.js";
 import { carryOnPlatform, carryTarget, platformDt, platformVelocity, pushOutOfCapsule } from "./movingPlatform.js";
 import { aboveCeiling } from "./collision.js";
-import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
+import { createOccluderFader, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
 import { cappedPixelRatio, isCoarsePointer, shadowExtentForDistance } from "./frameBudget.js";
 import { stepTrainBoarding, trainStateAt, createSmartTrainScheduler, TRAIN_RIDER_Y } from "./loopTrain.js";
 import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
-import { applySkyLights, setSrgb } from "./timeOfDay.js";
+import { applySkyLights, cloudCoverage, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
 import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
@@ -40,7 +40,7 @@ import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
 import { prefersFollowCamera, prefersFirstPerson } from "./view.js";
 import { intro } from "./intro.js";
-import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageBand, playerConfig } from "../config.js";
+import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageBand, playerConfig, cameraConfig } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
 import { placeAt, createPlaceTracker, isInside, capPlacesAtCeilings, streetExitFor } from "../places.js";
 import { smoothstep } from "../mix.js";
@@ -220,6 +220,64 @@ function createEnvKit(gl) {
       panels.forEach((p) => p.mesh.material.dispose());
     },
   };
+}
+
+const orbitDir = (yaw, pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+
+const fadeScratch = { m: new THREE.Matrix4(), zero: new THREE.Matrix4().makeScale(0, 0, 0), c: new THREE.Color() };
+
+// Shows a fader item at its opacity. Plain meshes swap to a transparent clone of their
+// material while faded; one instance of an instanced mesh is hidden and drawn by a
+// temporary fading copy, so its neighbours stay solid.
+function applyOccluderFade(item) {
+  const m = item.mesh;
+  if (item.instance == null) {
+    if (item.opacity < 1) {
+      if (!m.userData._origMat) {
+        m.userData._origMat = m.material;
+        m.userData._fadeMat = Array.isArray(m.material) ? m.material.map((mm) => mm.clone()) : m.material.clone();
+      }
+      m.material = m.userData._fadeMat;
+      for (const mm of Array.isArray(m.material) ? m.material : [m.material]) {
+        mm.transparent = true;
+        mm.depthWrite = false;
+        mm.opacity = item.opacity * (mm.userData._baseOpacity ?? (mm.userData._baseOpacity = mm.opacity));
+      }
+    } else if (m.userData._origMat) {
+      m.material = m.userData._origMat;
+    }
+    return;
+  }
+  if (item.opacity < 1) {
+    if (!item.proxy) {
+      const src = Array.isArray(m.material) ? m.material[0] : m.material;
+      const mat = src.clone();
+      if (m.instanceColor && mat.color) mat.color.multiply(fadeScratch.c.fromBufferAttribute(m.instanceColor, item.instance));
+      mat.transparent = true;
+      mat.depthWrite = false;
+      item.baseOpacity = src.opacity;
+      m.getMatrixAt(item.instance, fadeScratch.m);
+      item.savedMatrix = fadeScratch.m.clone();
+      const proxy = new THREE.Mesh(m.geometry, mat);
+      proxy.matrixAutoUpdate = false;
+      proxy.matrix.multiplyMatrices(m.matrix, item.savedMatrix);
+      proxy.raycast = () => null;
+      proxy.castShadow = m.castShadow;
+      proxy.receiveShadow = m.receiveShadow;
+      m.parent?.add(proxy);
+      proxy.updateMatrixWorld(true);
+      m.setMatrixAt(item.instance, fadeScratch.zero);
+      m.instanceMatrix.needsUpdate = true;
+      item.proxy = proxy;
+    }
+    item.proxy.material.opacity = item.opacity * item.baseOpacity;
+  } else if (item.proxy) {
+    m.setMatrixAt(item.instance, item.savedMatrix);
+    m.instanceMatrix.needsUpdate = true;
+    item.proxy.removeFromParent();
+    item.proxy.material.dispose();
+    item.proxy = null;
+  }
 }
 
 // Warm environment so glass towers and clearcoat finishes pick up sky reflections. With a
@@ -467,8 +525,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const [initialSky] = useState(currentSky);
   const [envSky, setEnvSky] = useState(initialSky);
   const envSig = useRef(envSignature(initialSky));
+  const skyStateRef = useRef(initialSky);
   const applySky = useCallback(
     (sky) => {
+      skyStateRef.current = sky;
       world.setTimeOfDay(sky);
       applySkyLights(
         {
@@ -573,36 +633,41 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     return false;
   }, []);
 
-  // Index thin occluders (poles, signs, trees, railings, string lights) once per built world
-  // so they fade partly transparent when between camera and figure instead of pushing the camera.
-  const thinOccluders = useMemo(() => {
-    const items = [];
+  // Everything that can block the view of the figure (trees, lamps, signs, awnings, props),
+  // indexed once per built world. Ground, floors, roofs and room shells are left out.
+  const occluderFader = useMemo(() => {
+    const entries = [];
     const tmpBox = new THREE.Box3();
-    const THIN_NAME = /(lamp|pole|tree|trunk|canopy|sign|rail|string|light|fence|post|charger|banner)/i;
+    const instM = new THREE.Matrix4();
+    const worldM = new THREE.Matrix4();
+    const roofObjs = new Set();
+    for (const r of world.roofs) for (const o of r.objects) roofObjs.add(o);
+    const excludedUnder = (obj) => {
+      for (let cur = obj; cur && cur !== world.root; cur = cur.parent) {
+        if (cur === world.skyRig || roofObjs.has(cur) || cur.userData?.noFade) return true;
+        if (typeof cur.name === "string" && cur.name.endsWith("-shell-walls")) return true;
+      }
+      return false;
+    };
+    const toBox = (b) => ({ minX: b.min.x, maxX: b.max.x, minY: b.min.y, height: b.max.y, minZ: b.min.z, maxZ: b.max.z });
     world.root.updateMatrixWorld(true);
     world.root.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
-      let tagged = THIN_NAME.test(obj.name || "");
-      let cur = obj.parent;
-      while (!tagged && cur && cur !== world.root) {
-        if (THIN_NAME.test(cur.name || "")) tagged = true;
-        cur = cur.parent;
+      const excluded = excludedUnder(obj);
+      if (obj.isInstancedMesh) {
+        if (excluded || obj.count > 4000) return;
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        for (let i = 0; i < obj.count; i++) {
+          obj.getMatrixAt(i, instM);
+          tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(worldM.multiplyMatrices(obj.matrixWorld, instM));
+          if (!tmpBox.isEmpty()) entries.push({ mesh: obj, instance: i, name: obj.name, box: toBox(tmpBox) });
+        }
+        return;
       }
       tmpBox.setFromObject(obj);
-      if (tmpBox.isEmpty()) return;
-      const sx = tmpBox.max.x - tmpBox.min.x;
-      const sy = tmpBox.max.y - tmpBox.min.y;
-      const sz = tmpBox.max.z - tmpBox.min.z;
-      const isThinGeom = (sx < 1.3 && sz < 1.3 && sy >= 0.8 && sy <= 14) || (Math.min(sx, sz) < 0.25 && sy <= 2.2);
-      if (!tagged && !isThinGeom) return;
-      if (sx > 12 || sz > 12) return;
-      items.push({
-        mesh: obj,
-        box: { minX: tmpBox.min.x, maxX: tmpBox.max.x, minY: tmpBox.min.y, height: tmpBox.max.y, minZ: tmpBox.min.z, maxZ: tmpBox.max.z },
-        opacity: 1,
-      });
+      if (!tmpBox.isEmpty()) entries.push({ mesh: obj, instance: null, name: obj.name, box: toBox(tmpBox), excluded });
     });
-    return items;
+    return createOccluderFader(entries);
   }, [world]);
 
   // Index indoor shell wall groups so tight rooms can cut away their near wall instead of clipping.
@@ -1117,6 +1182,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         if (sunRef.current) sunRef.current.intensity += lightningRef.current * 4.5;
       }
     }
+    if (world.clouds) {
+      world.clouds.setCoverage(cloudCoverage(wv.cloudCover));
+      world.clouds.update(dt, reducedMotion);
+    }
     if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
     const starU = world.stars.material.uniforms;
     if (starU.uReducedMotion) starU.uReducedMotion.value = reducedMotion ? 1 : 0;
@@ -1148,7 +1217,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         const z0 = Math.sin(az) * R;
         world.shootingStar.position.set(x0 - Math.sin(az) * u * 110, 175 - u * 48, z0 + Math.cos(az) * u * 110);
         world.shootingStar.rotation.y = -az;
-        world.shootingStar.material.opacity = Math.sin(u * Math.PI) * 0.85;
+        world.shootingStar.material.opacity = Math.sin(u * Math.PI) * 0.85 * (skyStateRef.current.stars ?? 1);
       } else {
         world.shootingStar.material.opacity = 0;
       }
@@ -1252,7 +1321,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       if (wallEntry) {
         const isTightIndoor = a.place === r.slug && rig.state.dist < 16 && shouldCutawayWall({
           head: headPos,
-          dir: [Math.sin(rig.state.yaw) * Math.cos(rig.state.pitch), Math.sin(rig.state.pitch), Math.cos(rig.state.yaw) * Math.cos(rig.state.pitch)],
+          dir: orbitDir(rig.state.yaw, Math.max(rig.state.pitch, cameraConfig.orbitFloorPitch)),
           want: Math.max(4.5, rig.state.dist),
           wallBox: wallEntry.box,
           margin: CAMERA_MARGIN,
@@ -1262,33 +1331,16 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
     }
 
-    // Thin occluder fade: poles, signs, trees, railings, string lights between camera and figure
-    // fade partly transparent instead of pushing the camera.
-    for (let i = 0; i < thinOccluders.length; i++) {
-      const item = thinOccluders[i];
-      const hit = !shot && segmentHitsBox(headPos, camPos, item.box, 0.5);
-      const targetOp = hit ? 0.22 : 1;
-      if (Math.abs(item.opacity - targetOp) > 0.01) {
-        item.opacity = reducedMotion ? targetOp : item.opacity + (targetOp - item.opacity) * Math.min(1, dt * 10);
-        const m = item.mesh;
-        if (item.opacity < 0.98) {
-          if (!m.userData._origMat) {
-            m.userData._origMat = m.material;
-            m.userData._fadeMat = Array.isArray(m.material) ? m.material.map((mm) => mm.clone()) : m.material.clone();
-          }
-          m.material = m.userData._fadeMat;
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mm of mats) {
-            mm.transparent = true;
-            mm.opacity = item.opacity;
-            mm.depthWrite = false;
-          }
-        } else if (m.userData._origMat) {
-          m.material = m.userData._origMat;
-          item.opacity = 1;
-        }
-      }
-    }
+    // Anything between the camera and the figure fades out, and back in once clear.
+    const fadedNow = occluderFader.update({
+      head: headPos,
+      chest: [p.x, p.y + 0.7 * playerConfig.scale, p.z],
+      cam: camPos,
+      dt,
+      reducedMotion,
+      skip: Boolean(shot) || rig.state.dist > 140 || rig.state.viewBlend > 0.5,
+    });
+    for (let i = 0; i < fadedNow.length; i++) applyOccluderFade(fadedNow[i]);
     const [sx, sz] = spaceLocal("elevated-train-platform", p.x, p.z);
     world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, sx, sz));
 
@@ -1463,7 +1515,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
     }
 
-    setDroneEnvironment({ weather: a.weather || "clear", hour: a.hour ?? 18, place: a.place });
+    setDroneEnvironment({ weather: weatherRef.current.kind || "clear", hour: skyStateRef.current.minutes / 60, place: a.place });
     listener.mode = "city";
     listener.x = p.x;
     listener.y = p.y;

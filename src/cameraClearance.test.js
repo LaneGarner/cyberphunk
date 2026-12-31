@@ -115,3 +115,77 @@ test("walking into a space glides to a comfortable distance that fits the room",
     assert.ok(d < Math.max(box.maxX - box.minX, box.maxZ - box.minZ), `${space.slug} ${d} is wider than the room`);
   }
 });
+
+test("Round 5 Phase 4: the low follow camera and the look-up never sink into the ground or buildings", async () => {
+  const { cameraAboveGround, GROUND_CLEARANCE } = await import("./world/cameraClearance.js");
+  const { splitFollowPitch } = await import("./world/view.js");
+  assert.equal(cameraAboveGround(0.1, 0.5, 0), 0.5 + GROUND_CLEARANCE, "lifted over a rise behind");
+  assert.equal(cameraAboveGround(4, 0, 0), 4, "untouched when clear");
+  assert.equal(cameraAboveGround(1.6, 20, 0), 3 + GROUND_CLEARANCE, "a wall top is not ground");
+  const { followPitch, orbitFloorPitch, minHeightAbovePlayer } = cameraConfig;
+  let checked = 0;
+  for (let x = -150; x <= 150; x += 10) {
+    for (let z = -150; z <= 150; z += 10) {
+      if (Math.hypot(x, z) > cameraConfig.bounds) continue;
+      const g = groundHeightAt(x, z);
+      if (boxAt(x, g + 0.5, z, buildingAABBs, 0.6)) continue;
+      const head = [x, g + 1.2 * playerConfig.scale, z];
+      for (const pitch of [followPitch, orbitFloorPitch, minPitch]) {
+        const { orbit } = splitFollowPitch(pitch, orbitFloorPitch);
+        const yaw = x * 0.021 + z * 0.013;
+        const view = clearOrbit({ head, yaw, pitch: orbit, dist: minDistance, boxes: buildingAABBs, maxPitch });
+        const [cx, cy0, cz] = camPoint(head, yaw, view);
+        const cy = cameraAboveGround(Math.max(cy0, g + minHeightAbovePlayer), groundHeightAt(cx, cz, g + 1), g);
+        checked++;
+        assert.ok(cy >= Math.min(groundHeightAt(cx, cz, g + 1), g + 3) + GROUND_CLEARANCE - 1e-9, `(${x}, ${z}) under ground`);
+        assert.equal(boxAt(cx, cy0, cz, buildingAABBs), null, `(${x}, ${z}) inside a building`);
+      }
+    }
+  }
+  assert.ok(checked > 400, `checked ${checked}`);
+});
+
+test("Round 5 Phase 4: a prop or tree between camera and Dude fades out and back; ground and floors never fade", async () => {
+  const { createOccluderFader, isFadeableOccluder, OCCLUDER_FADE_TO } = await import("./world/cameraClearance.js");
+  const tree = { name: "park-tree", box: { minX: -0.6, maxX: 0.6, minY: 0, height: 6, minZ: 3.4, maxZ: 4.6 } };
+  const lamp = { name: "street-lamp", box: { minX: 5.8, maxX: 6.2, minY: 0, height: 5, minZ: 3.8, maxZ: 4.2 } };
+  const awning = { name: "", box: { minX: -2, maxX: 2, minY: 2.6, height: 3.3, minZ: 1.5, maxZ: 2.5 } };
+  const ground = { name: "ground", box: { minX: -50, maxX: 50, minY: -0.2, height: 0, minZ: -50, maxZ: 50 } };
+  const floor = { name: "", box: { minX: -8, maxX: 8, minY: 0, height: 0.15, minZ: -8, maxZ: 8 } };
+  const roomWall = { name: "", excluded: true, box: { minX: -4, maxX: 4, minY: 0, height: 4, minZ: 2, maxZ: 2.3 } };
+  assert.equal(isFadeableOccluder(tree), true);
+  assert.equal(isFadeableOccluder(awning), true);
+  for (const never of [ground, floor, roomWall]) assert.equal(isFadeableOccluder(never), false);
+
+  const fader = createOccluderFader([tree, lamp, awning, ground, floor, roomWall]);
+  assert.ok(!fader.items.includes(ground) && !fader.items.includes(floor) && !fader.items.includes(roomWall));
+  const head = [0, 1.74, 0];
+  const chest = [0, 1, 0];
+  const camBehindTree = [0, 2.4, 9];
+  let prev = 1;
+  for (let i = 0; i < 90; i++) {
+    fader.update({ head, chest, cam: camBehindTree, dt: 1 / 60 });
+    assert.ok(tree.opacity <= prev && prev - tree.opacity < 0.15, "smooth fade, no pop");
+    prev = tree.opacity;
+  }
+  assert.ok(tree.opacity < OCCLUDER_FADE_TO + 0.02, `tree faded to ${tree.opacity}`);
+  assert.equal(lamp.opacity, 1, "props off the sightline stay solid");
+
+  // Camera swings clear: the tree eases back to fully solid.
+  const camClear = [-9, 2.4, 0];
+  prev = tree.opacity;
+  for (let i = 0; i < 120; i++) {
+    const changed = fader.update({ head, chest, cam: camClear, dt: 1 / 60 });
+    assert.ok(tree.opacity >= prev && tree.opacity - prev < 0.15, "smooth return");
+    assert.ok(!changed.includes(ground) && !changed.includes(floor));
+    prev = tree.opacity;
+  }
+  assert.equal(tree.opacity, 1, "fully restored");
+
+  // Shots / far zoom skip the check and restore anything faded.
+  for (let i = 0; i < 60; i++) fader.update({ head, chest, cam: camBehindTree, dt: 1 / 60 });
+  for (let i = 0; i < 120; i++) fader.update({ head, chest, cam: camBehindTree, dt: 1 / 60, skip: true });
+  assert.equal(tree.opacity, 1);
+  fader.update({ head, chest, cam: camBehindTree, dt: 1 / 60, reducedMotion: true });
+  assert.equal(tree.opacity, OCCLUDER_FADE_TO, "instant under reduced motion");
+});

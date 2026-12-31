@@ -20,6 +20,7 @@ function buildSkyDome() {
     uSunColor: { value: new THREE.Color() },
     uSunDir: { value: new THREE.Vector3(-0.8, 0.06, -0.6).normalize() },
     uSunGlow: { value: 1 },
+    uSunDisc: { value: 1 },
   };
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -41,6 +42,7 @@ function buildSkyDome() {
       uniform vec3 uSunColor;
       uniform vec3 uSunDir;
       uniform float uSunGlow;
+      uniform float uSunDisc;
       varying vec3 vDir;
       ${EDGE_GLSL}
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -53,7 +55,7 @@ function buildSkyDome() {
         float s = max(dot(dir, sunDir), 0.0);
         float low = 1.0 - smoothstep(0.0, 0.45, h);
         col += uSunColor * uSunGlow * (pow(s, 22.0) * 0.5 + pow(s, 5.0) * 0.14 * low);
-        col += uSunColor * uSunGlow * smoothstep(0.9993, 0.9997, s) * step(0.0, sunDir.y);
+        col += uSunColor * (0.6 + uSunGlow) * smoothstep(0.9993, 0.9997, s) * uSunDisc;
         col = mix(uFog, col, smoothstep(-0.015, 0.09, h));
         float voidAmt = skyVoid(cameraPosition, dir);
         col += (hash(gl_FragCoord.xy * 0.5) - 0.5) * 0.012 * (1.0 - voidAmt);
@@ -242,19 +244,132 @@ export function buildVoidStars({ seed = 2022, radius = STAR_RADIUS * 0.98, uTime
   return points;
 }
 
+export const CLOUD_COUNT = 26;
+// Share of the cloud cards out on a clear day; weather cloud cover adds the rest.
+export const CLEAR_SKY_CLOUDS = 0.3;
+export const cloudCoverage = (cloudCover = 0) => Math.min(1, CLEAR_SKY_CLOUDS + (1 - CLEAR_SKY_CLOUDS) * Math.max(0, cloudCover));
+
+/**
+ * Soft drifting clouds: one instanced card per cloud on a ring inside the sky dome, each
+ * facing the camera (the rig is centred on it). Every card has its own cover threshold,
+ * so clouds fade in and out one by one as coverage changes, never popping.
+ */
+export function buildSkyClouds({ count = CLOUD_COUNT, radius = SKY_RADIUS * 0.8, seed = 4140 } = {}) {
+  const r = rng(seed);
+  const geo = new THREE.PlaneGeometry(1, 1);
+  const seeds = new Float32Array(count);
+  const thresholds = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    seeds[i] = r() * 100;
+    thresholds[i] = (i + r() * 0.8) / count;
+  }
+  geo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seeds, 1));
+  geo.setAttribute("aThreshold", new THREE.InstancedBufferAttribute(thresholds, 1));
+  const uniforms = {
+    uCover: { value: CLEAR_SKY_CLOUDS },
+    uLit: { value: new THREE.Color() },
+    uShade: { value: new THREE.Color() },
+  };
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    uniforms,
+    vertexShader: `
+      attribute float aSeed;
+      attribute float aThreshold;
+      uniform float uCover;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vAmt;
+      void main() {
+        vUv = uv;
+        vSeed = aSeed;
+        vAmt = smoothstep(aThreshold - 0.12, aThreshold + 0.02, uCover);
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uLit;
+      uniform vec3 uShade;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vAmt;
+      float puff(vec2 p, vec2 c, vec2 r) { vec2 d = (p - c) / r; return 1.0 - smoothstep(0.35, 1.0, dot(d, d)); }
+      void main() {
+        if (vAmt < 0.003) discard;
+        vec2 p = vUv - 0.5;
+        float d = 0.0;
+        for (int i = 0; i < 5; i++) {
+          float f = float(i);
+          vec2 c = vec2((f - 2.0) * 0.16 + 0.04 * sin(vSeed + f * 2.1), 0.03 * cos(vSeed * 1.7 + f));
+          vec2 rad = vec2(0.2 + 0.05 * sin(vSeed * 0.7 + f), 0.16 + 0.07 * cos(vSeed * 1.3 + f * 1.9));
+          d = max(d, puff(p, c, rad));
+        }
+        float a = d * vAmt * 0.82 * smoothstep(0.5, 0.36, abs(p.x)) * smoothstep(0.5, 0.3, abs(p.y));
+        if (a < 0.003) discard;
+        vec3 col = mix(uShade, uLit, smoothstep(-0.25, 0.25, p.y));
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+  const mesh = new THREE.InstancedMesh(geo, material, count);
+  mesh.name = "sky-clouds";
+  mesh.renderOrder = -1;
+  mesh.frustumCulled = false;
+  mesh.raycast = () => null;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const look = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    const az = ((i * 2.39996) % (Math.PI * 2)) + r() * 0.3;
+    const el = 0.12 + r() * 0.42;
+    const dist = radius * (0.85 + r() * 0.15);
+    pos.set(Math.cos(az) * Math.cos(el) * dist, Math.sin(el) * dist, Math.sin(az) * Math.cos(el) * dist);
+    look.position.copy(pos);
+    look.up.set(0, 1, 0);
+    look.lookAt(0, 0, 0);
+    q.copy(look.quaternion);
+    const w = dist * (0.22 + r() * 0.18);
+    scl.set(w, w * (0.32 + r() * 0.12), 1);
+    m.compose(pos, q, scl);
+    mesh.setMatrixAt(i, m);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  let target = CLEAR_SKY_CLOUDS;
+  return {
+    mesh,
+    uniforms,
+    /** Coverage the clouds ease toward (0..1); see cloudCoverage. */
+    setCoverage(v) { target = Math.min(1, Math.max(0, v)); },
+    get coverage() { return uniforms.uCover.value; },
+    /** Eases coverage and drifts the ring slowly around the city. */
+    update(dt, reducedMotion = false) {
+      const c = uniforms.uCover.value;
+      uniforms.uCover.value = reducedMotion ? target : c + (target - c) * (1 - Math.exp(-0.6 * dt));
+      if (!reducedMotion) mesh.rotation.y += dt * 0.0035;
+    },
+  };
+}
+
 /** Sky dome + stars in one group that CityScene keeps centred on the camera. */
 export function buildCitySky() {
   const dome = buildSkyDome();
   const stars = buildSkyStars();
   const voidStars = buildVoidStars({ uTime: stars.material.uniforms.uTime });
+  const clouds = buildSkyClouds();
   const group = new THREE.Group();
   group.name = "sky-rig";
-  group.add(dome, voidStars, stars);
+  group.add(dome, voidStars, stars, clouds.mesh);
   const u = dome.material.uniforms;
   return {
     group,
     stars,
     voidStars,
+    clouds,
+    dome,
     apply(sky) {
       setSrgb(u.uZenith.value, sky.zenith);
       setSrgb(u.uMid.value, sky.mid);
@@ -263,6 +378,9 @@ export function buildCitySky() {
       setSrgb(u.uSunColor.value, sky.sun);
       u.uSunDir.value.set(sky.sunDir[0], sky.sunDir[1], sky.sunDir[2]);
       u.uSunGlow.value = sky.sunGlow;
+      u.uSunDisc.value = sky.sunDisc ?? 1;
+      if (sky.cloudLit) setSrgb(clouds.uniforms.uLit.value, sky.cloudLit);
+      if (sky.cloudShade) setSrgb(clouds.uniforms.uShade.value, sky.cloudShade);
       stars.material.uniforms.uOpacity.value = sky.stars;
       stars.visible = sky.stars > 0.005;
     },

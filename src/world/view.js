@@ -122,6 +122,29 @@ export function effectiveMaxPitch(dist, maxPitch) {
   return maxPitch + (farMax - maxPitch) * t;
 }
 
+// Past this distance the upward look eases out, so zoomed-out, star-globe and map views
+// keep the old floor (the follow pitch) and never tip away from the island.
+export const LOOK_UP_NEAR = 40;
+export const LOOK_UP_FAR = 90;
+
+/** Lowest pitch allowed at a zoom distance: the full look-up close in, the follow floor far out. */
+export function effectiveMinPitch(dist, minPitch, followPitch) {
+  if (minPitch >= followPitch || dist <= LOOK_UP_NEAR) return minPitch;
+  if (dist >= LOOK_UP_FAR) return followPitch;
+  const t = Math.min(1, (dist - LOOK_UP_NEAR) / (LOOK_UP_FAR - LOOK_UP_NEAR));
+  return minPitch + (followPitch - minPitch) * t;
+}
+
+/**
+ * Splits a camera pitch into the orbit pitch the camera sits at and an upward tilt of the
+ * view. Above `floor` it is a plain orbit; below it the camera stays at the floor (low,
+ * just above eye level) and the extra turns into looking up.
+ */
+export function splitFollowPitch(pitch, floor) {
+  if (pitch >= floor) return { orbit: pitch, tilt: 0 };
+  return { orbit: floor, tilt: floor - pitch };
+}
+
 /** Dynamic near/far planes to avoid z-fighting and clipping when zoomed thousands of units out. */
 export function cameraClipPlanes(dist, baseFar = 14000) {
   const near = dist > 250 ? Math.min(2.5, dist * 0.0025) : 0.1;

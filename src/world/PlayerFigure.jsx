@@ -1,7 +1,6 @@
 import React, { forwardRef, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { FIGURE_EYE_HEIGHT } from "./view.js";
 
 const noRaycast = () => null;
 
@@ -10,6 +9,26 @@ export const VISOR_ARC = (Math.PI * 3) / 4;
 
 const BODY_RADIUS = 0.35;
 const SEAM_Y = 0.56;
+
+const DOME_CENTER_Y = SEAM_Y + 0.18;
+const HEADPHONE_WHITE = "#eeede9";
+// Cups sit on the dome a touch above its widest line, tilted to follow its curve.
+const CUP_TILT = 0.36;
+const CUP_OFFSET = BODY_RADIUS + 0.045;
+const CUSHION_OFFSET = BODY_RADIUS + 0.006;
+
+// Slim headband: one smooth elliptical arc hugging the dome, its ends tucked into the cups.
+const HEADBAND_GEOMETRY = (() => {
+  const pts = [];
+  const a = 0.36;
+  const b = 0.166;
+  const cy = 0.95;
+  for (let i = 0; i <= 24; i++) {
+    const th = -0.15 + (i / 24) * (Math.PI + 0.3);
+    pts.push(new THREE.Vector3(a * Math.cos(th), cy + b * Math.sin(th), 0));
+  }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.014, 10, false);
+})();
 
 const NOZZLE_OFFSETS = [
   [-0.135, 0.11, -0.135],
@@ -20,8 +39,8 @@ const NOZZLE_OFFSETS = [
 
 // Dude (mockup M3): minimal floating pill capsule.
 // Smoked dark glass top dome with two soft round amber eyes glowing inside,
-// satin white lower body joined by one clean line, minimal matte-white over-ear
-// headphones (two plain cups + slim headband), faint cyan hover glow underneath,
+// satin white lower body joined by one clean line, matte-white over-ear headphones
+// (slim flat oval cups with soft cushions + a slim smooth headband), faint cyan hover glow underneath,
 // and 4 sleek flush Roadster-style cold-gas thruster nozzles at the base.
 export const PlayerFigure = forwardRef(function PlayerFigure({ scale = 1, position, castShadow = true }, ref) {
   const leftEyeRef = useRef(null);
@@ -148,16 +167,19 @@ export const PlayerFigure = forwardRef(function PlayerFigure({ scale = 1, positi
           />
         </mesh>
 
-        {/* Minimal matte-white over-ear headphones: slim plain headband + two plain cups */}
-        <mesh position={[0, FIGURE_EYE_HEIGHT + 0.04, 0]} castShadow={castShadow} raycast={noRaycast}>
-          <torusGeometry args={[BODY_RADIUS + 0.045, 0.026, 10, 36, Math.PI]} />
-          <meshStandardMaterial color="#eeede9" roughness={0.42} metalness={0.04} />
+        {/* Matte-white over-ear headphones: slim flat oval cups with a soft cushion against the dome, slim smooth headband */}
+        <mesh geometry={HEADBAND_GEOMETRY} castShadow={castShadow} raycast={noRaycast}>
+          <meshStandardMaterial color={HEADPHONE_WHITE} roughness={0.72} metalness={0} />
         </mesh>
         {[-1, 1].map((side) => (
-          <group key={side} position={[side * (BODY_RADIUS + 0.03), FIGURE_EYE_HEIGHT + 0.01, 0]} rotation={[0, 0, Math.PI / 2]}>
-            <mesh castShadow={castShadow} raycast={noRaycast}>
-              <capsuleGeometry args={[0.105, 0.045, 8, 20]} />
-              <meshStandardMaterial color="#eeede9" roughness={0.42} metalness={0.04} />
+          <group key={side} position={[0, DOME_CENTER_Y, 0]} rotation={[0, 0, side * CUP_TILT]}>
+            <mesh position={[side * CUP_OFFSET, 0, 0]} scale={[0.3, 1.14, 1]} castShadow={castShadow} raycast={noRaycast}>
+              <sphereGeometry args={[0.112, 28, 18]} />
+              <meshStandardMaterial color={HEADPHONE_WHITE} roughness={0.72} metalness={0} />
+            </mesh>
+            <mesh position={[side * CUSHION_OFFSET, 0, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1, 1.14, 1]} raycast={noRaycast}>
+              <torusGeometry args={[0.086, 0.019, 12, 32]} />
+              <meshStandardMaterial color={HEADPHONE_WHITE} roughness={0.85} metalness={0} />
             </mesh>
           </group>
         ))}

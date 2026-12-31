@@ -580,6 +580,7 @@ function buildPizzeria() {
   const bakedCrustMat = new THREE.MeshStandardMaterial({ color: "#d89242", roughness: 0.62 });
   const pieStackInst = new THREE.InstancedMesh(pieGeo, bakedCrustMat, MAX_STACK_PIES);
   pieStackInst.count = 0;
+  pieStackInst.userData.noFade = true;
   pieStackInst.frustumCulled = false;
   grp.add(pieStackInst);
   const _pieMat = new THREE.Matrix4();

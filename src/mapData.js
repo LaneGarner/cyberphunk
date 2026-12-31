@@ -47,7 +47,8 @@ const SPACE_LABELS = {
   greenbelt: { name: "Greenbelt", side: "above" },
 };
 
-const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
+// Map jumps keep their own raised view of the record, apart from the low follow angle.
+const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: 0.4 };
 
 // Per-stage clear landing offsets (local to stage center) on the record-facing side,
 // facing the instruments with matching camera yaw.

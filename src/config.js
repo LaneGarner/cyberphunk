@@ -30,10 +30,15 @@ export const cameraConfig = {
   placeDistance: 22,
   placePitch: 0.5,
   initialYaw: 0.1,
-  initialPitch: 0.4,
+  // Default follow angle: low behind the figure, near eye level (the old look-up limit).
+  initialPitch: 0.16,
+  followPitch: 0.16,
   minDistance: 7.5,
   maxDistance: 4000,
-  minPitch: 0.16,
+  // Dragging below orbitFloorPitch keeps the camera low and tilts the view up instead,
+  // down to minPitch, so the sky and rooftops come into view.
+  minPitch: -0.9,
+  orbitFloorPitch: 0.04,
   maxPitch: 1.15,
   minHeightAbovePlayer: 1.5,
   // Radial walk bound for realms without their own. The city passes its own clamp instead

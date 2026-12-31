@@ -1,9 +1,11 @@
 // Live local weather & persisted Time/Weather user settings (Phase 15c).
+import { parseTimeParam, sunTimes } from "../skyClock.js";
 export const CLEAR_WEATHER = { kind: "clear", intensity: 0, cloudCover: 0, wind: 0 };
 export const WEATHER_REFRESH_MS = 15 * 60 * 1000;
 export const TIME_STORAGE_KEY = "cyberphunk.timeSetting";
 export const WEATHER_STORAGE_KEY = "cyberphunk.weatherSetting";
 
+// Clock hours for each Time choice (null = the visitor's own clock).
 export const TIME_PRESETS = {
   local: null,
   dawn: 6.2,
@@ -46,9 +48,35 @@ const emitEnv = () => { for (const fn of envListeners) fn(); };
 export function getEnvSettings() { return envSnap; }
 export function subscribeEnvSettings(fn) { envListeners.add(fn); return () => envListeners.delete(fn); }
 
+// A ?time= link pins the sky only until the visitor picks a time themselves.
+let manualTimeChosen = false;
+export const timeChosenManually = () => manualTimeChosen;
+
+function dropTimeParam() {
+  try {
+    const loc = globalThis.location;
+    const hist = globalThis.history;
+    if (!loc || !hist?.replaceState) return false;
+    const q = new URLSearchParams(loc.search);
+    if (!q.has("time")) return false;
+    q.delete("time");
+    const rest = q.toString();
+    hist.replaceState(hist.state, "", `${loc.pathname}${rest ? `?${rest}` : ""}${loc.hash}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function setTimeSetting(next) {
   const v = Object.prototype.hasOwnProperty.call(TIME_PRESETS, next) ? next : "local";
-  if (envSnap.timeSetting === v) return;
+  const wasManual = manualTimeChosen;
+  manualTimeChosen = true;
+  const droppedUrl = dropTimeParam();
+  if (envSnap.timeSetting === v) {
+    if (!wasManual || droppedUrl) emitEnv();
+    return;
+  }
   envSnap = { ...envSnap, timeSetting: v };
   try { globalThis.localStorage?.setItem(TIME_STORAGE_KEY, v); } catch {}
   emitEnv();
@@ -62,10 +90,32 @@ export function setWeatherSetting(next) {
   emitEnv();
 }
 
-export function effectiveTimeOverride(search = "", setting = envSnap.timeSetting) {
-  const q = new URLSearchParams(search);
-  if (q.get("time")) return null; // URL ?time= handled by parseTimeParam first
-  return TIME_PRESETS[setting] ?? null;
+// Dawn, golden hour and dusk follow the day's sunrise / sunset (the sky keyframes), so
+// each choice shows its own sky in any month; day and night are fixed clock times.
+const SUN_ANCHORED = {
+  dawn: (sun) => sun.sunrise - 25,
+  golden: (sun) => sun.sunset - 55,
+  dusk: (sun) => sun.sunset + 30,
+};
+
+/** Minutes after midnight a Time choice pins the sky to, or null for the live clock. */
+export function presetMinutes(setting, date = new Date()) {
+  const h = TIME_PRESETS[setting];
+  if (h == null) return null;
+  const anchored = SUN_ANCHORED[setting];
+  return anchored ? anchored(sunTimes(date)) : h * 60;
+}
+
+/**
+ * The sky's pinned time in minutes, or null for the live clock. A valid ?time=HH:MM wins
+ * until the visitor picks a time in the controls menu; after that their choice always wins.
+ */
+export function effectiveTimeOverride(search = "", setting = envSnap.timeSetting, manual = manualTimeChosen, date = new Date()) {
+  if (!manual) {
+    const fromUrl = parseTimeParam(search);
+    if (fromUrl !== null) return fromUrl;
+  }
+  return presetMinutes(setting, date);
 }
 
 export function parseWeatherOverride(search = "") {
@@ -83,7 +133,7 @@ export function weatherVisuals(w = CLEAR_WEATHER) {
   const fogMul = kind === "fog" ? 3.2 : kind === "heavy-rain" || kind === "thunder" ? 1.85 : isRain || isSnow ? 1.45 : 1 + cloudCover * 0.25;
   const starDim = Math.max(0.12, 1 - cloudCover * 0.82);
   const wetSheen = isRain ? Math.min(1, 0.45 + intensity * 0.55) : 0;
-  return { kind, rainRate: isRain ? Math.max(0.25, intensity) : 0, snowRate: isSnow ? Math.max(0.35, intensity) : 0, fogMul, starDim, wetSheen, thunder: kind === "thunder", wind: Math.max(0, Number(w?.wind) || 0) };
+  return { kind, cloudCover, rainRate: isRain ? Math.max(0.25, intensity) : 0, snowRate: isSnow ? Math.max(0.35, intensity) : 0, fogMul, starDim, wetSheen, thunder: kind === "thunder", wind: Math.max(0, Number(w?.wind) || 0) };
 }
 
 export async function fetchLiveWeather({ search = "", setting = envSnap.weatherSetting, fetcher = globalThis.fetch } = {}) {

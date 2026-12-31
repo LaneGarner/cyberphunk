@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { input, pollKeys, consumeJump, disarmHop, queueTouchJump, setTouchJumpHold, setTouchFastDrop, steerX } from "./input.js";
 import { hitsFigureTap } from "./tapJump.js";
-import { boxAt, springArmTarget, stepSpringArm, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
+import { boxAt, springArmTarget, stepSpringArm, cameraAboveGround, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
 import {
   keySpeedFraction,
   moveWithSubsteps,
@@ -49,6 +49,8 @@ import {
   zoomHold,
   zoomStep,
   effectiveMaxPitch,
+  effectiveMinPitch,
+  splitFollowPitch,
   cameraClipPlanes,
 } from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
@@ -156,6 +158,7 @@ export function usePlayerRig({
   const ignoreCameraBoxRef = useRef(ignoreCameraBox);
   ignoreCameraBoxRef.current = ignoreCameraBox;
   const draggingRef = useRef(false);
+  const lowestPitch = (d) => (allowUnderground ? minPitch : effectiveMinPitch(d, minPitch, cameraConfig.followPitch));
 
   const state = useMemo(() => {
     const y = groundAt(start[0], start[1]);
@@ -276,7 +279,7 @@ export function usePlayerRig({
         state.tLook = clampLook(state.tLook - (e.clientY - drag.ly) * 0.0045);
       } else if (drag.moved) {
         state.tYaw -= (e.clientX - drag.lx) * 0.0065;
-        state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, minPitch, effectiveMaxPitch(state.tDist, maxPitch));
+        state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, lowestPitch(state.tDist), effectiveMaxPitch(state.tDist, maxPitch));
       }
       drag.lx = e.clientX;
       drag.ly = e.clientY;
@@ -759,6 +762,8 @@ export function usePlayerRig({
     }
 
     const damp = reducedMotion ? 1 : Math.min(1, dt * 8);
+    // Zooming out eases a look-up back to the follow floor.
+    state.tPitch = Math.max(state.tPitch, lowestPitch(state.tDist));
     state.dist += (state.tDist - state.dist) * damp;
     state.yaw += (state.tYaw - state.yaw) * damp;
     state.pitch += (state.tPitch - state.pitch) * damp;
@@ -770,7 +775,8 @@ export function usePlayerRig({
     // Launch intro: the same orbit, flown in from high overhead and landing exactly on this view.
     const flight = intro.phase !== "done" ? flightCamera(introProgress(), state, intro.reduced) : null;
     const yaw = flight ? flight.yaw : state.yaw;
-    const pitch = flight ? flight.pitch : state.pitch;
+    const aim = splitFollowPitch(flight ? flight.pitch : state.pitch, allowUnderground ? -Infinity : cameraConfig.orbitFloorPitch);
+    const pitch = aim.orbit;
     const dist = flight ? flight.dist : state.dist;
 
     const portrait = size.width / size.height < 0.9;
@@ -805,8 +811,8 @@ export function usePlayerRig({
       state.armTarget = arm.dist;
       camDist = stepSpringArm(state.armDist ?? want, arm.dist, dt, { reducedMotion });
       const cx = p.x + dirX * camDist;
-      const cy = allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer);
       const cz = p.z + dirZ * camDist;
+      const cy = allowUnderground ? headY + dirY * camDist : cameraAboveGround(Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer), groundAt(cx, cz), p.y);
       const insideBox = boxAt(cx, cy, cz, cameraColliders);
       if (insideBox && !(ignoreCameraBoxRef.current && ignoreCameraBoxRef.current(insideBox))) {
         camDist = Math.min(camDist, arm.dist);
@@ -818,13 +824,16 @@ export function usePlayerRig({
     camera.near = clips.near;
     camera.far = clips.far;
     camera.fov = portrait ? 54 : 44;
+    const camX = p.x + dirX * camDist;
+    const camZ = p.z + dirZ * camDist;
     camera.position.set(
-      p.x + dirX * camDist,
-      allowUnderground || farOut ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer),
-      p.z + dirZ * camDist
+      camX,
+      allowUnderground || farOut ? headY + dirY * camDist : cameraAboveGround(Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer), groundAt(camX, camZ), p.y),
+      camZ
     );
     // Zoomed out, look a little ahead and up so the skyline frames the plaza.
     camera.lookAt(p.x - Math.sin(state.yaw) * wide * 12, headY + wide * 4, p.z - Math.cos(state.yaw) * wide * 12);
+    if (aim.tilt > 0) camera.rotateX(aim.tilt);
     if (flight && !intro.reduced) {
       // Start gazing out at the horizon (the stars), then tip down onto the figure.
       scratch.gazeDir.set(-Math.sin(flight.startYaw), FLIGHT_START.gazeLift, -Math.cos(flight.startYaw)).normalize();

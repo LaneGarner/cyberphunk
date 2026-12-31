@@ -272,6 +272,8 @@ export function buildLoopTrain(glow = []) {
     CAR_COUNT,
   );
   glow.push((g) => { carWin.material.emissiveIntensity = 0.4 + g * 1.1; });
+  carBody.userData.noFade = true;
+  carWin.userData.noFade = true;
   group.add(carBody, carWin);
 
   carBody.material.transparent = true;

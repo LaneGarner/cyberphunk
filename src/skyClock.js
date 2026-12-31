@@ -181,6 +181,14 @@ export function skyAt(minutes, sun, noonEl) {
 
   const dir = sunDirection(minutes, sun, noonEl);
   out.sunDir = dir;
+  // 0 with the sun down, 1 once it clears the rooftops. Stars only show without it.
+  out.daylight = smoothstep(-0.04, 0.14, dir[1]);
+  out.stars *= 1 - smoothstep(0, 0.12, dir[1]);
+  out.sunDisc = smoothstep(-0.03, 0.03, dir[1]);
+  // Cloud cards: sunlit tops warm toward the sun colour by day, dim blue-grey at night.
+  const lit = 0.18 + 0.82 * out.daylight;
+  out.cloudLit = [0, 1, 2].map((i) => (out.sun[i] * 0.55 + out.horizon[i] * 0.45) * lit);
+  out.cloudShade = [0, 1, 2].map((i) => out.mid[i] * (0.45 + 0.4 * out.daylight) + out.zenith[i] * 0.15);
   // Shadow-casting light: the sun while it is up, easing to a high moon after dark,
   // never grazing the ground.
   const up = normalize([dir[0], Math.max(dir[1], 0.12), dir[2]]);

@@ -968,6 +968,7 @@ export function buildCityWorld() {
     hiddenRooms,
     skyRig: sky.group,
     stars: sky.stars,
+    clouds: sky.clouds,
     /** Applies a skyClock state to the sky dome, stars and every night light. */
     stageGlows: stageRig.stageGlows,
     setStageGlow: stageRig.setStageGlow,
