@@ -9,6 +9,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
 import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
+import { createQualityScaler } from "./qualityScaler.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
@@ -227,7 +228,7 @@ export function SunsetEnv({ intensity = 1, sky = null }) {
   return null;
 }
 
-export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
+export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, enabledRef = null }) {
   const { gl, scene, camera, size } = useThree();
   const passes = useMemo(() => {
     const composer = new EffectComposer(gl);
@@ -255,7 +256,12 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
   }, [passes, size]);
   // Before Launch only the intro star field is drawn (IntroSky); the city stays hidden.
   useFrame(() => {
-    if (intro.phase !== "pre") passes.composer.render();
+    if (intro.phase === "pre") return;
+    if (enabledRef && !enabledRef.current) {
+      gl.render(scene, camera);
+      return;
+    }
+    passes.composer.render();
   }, 1);
   return null;
 }
@@ -268,6 +274,8 @@ function approach(current, target, rate, dt) {
 
 export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
+  const qualityScaler = useMemo(() => createQualityScaler(), []);
+  const bloomEnabledRef = useRef(true);
   useEffect(() => {
     onReady?.();
   }, [world, onReady]);
@@ -640,8 +648,27 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     level.current = rig.state;
   }, [shot, rig.api, rig.state]);
 
-  useFrame(({ camera }, rawDelta) => {
+  useFrame(({ camera, gl }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    // Phase 14: Automatic live-FPS mobile/desktop quality scaling
+    if (intro.phase === "done") {
+      const qRes = qualityScaler.step(rawDelta);
+      if (qRes.changed) {
+        const sp = qRes.spec;
+        gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, sp.dprMax));
+        if (gl.shadowMap.enabled !== sp.shadows) {
+          gl.shadowMap.enabled = sp.shadows;
+          gl.shadowMap.needsUpdate = true;
+        }
+        bloomEnabledRef.current = sp.bloom;
+        if (world.waterUniforms) {
+          for (const wu of world.waterUniforms) {
+            if (wu.uQuality) wu.uQuality.value = sp.waterQuality;
+          }
+        }
+      }
+      window.__cyberphunkQuality = { tier: qualityScaler.tier, name: qualityScaler.spec.name, fps: Math.round(qualityScaler.fps) };
+    }
     const a = anim.current;
     a.time += dt;
 
@@ -959,7 +986,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
         <ringGeometry args={[0.45, 0.65, 32]} />
         <meshBasicMaterial color={palette.cream} transparent opacity={0.75} />
       </mesh>
-      <BloomPost />
+      <BloomPost enabledRef={bloomEnabledRef} />
     </>
   );
 }
