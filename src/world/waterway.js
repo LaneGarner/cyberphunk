@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { GREENBELT, CREEK, RIVER_WALK, STREETS, streetRect, WALK, reservedSite } from "./cityLayout.js";
+import { createSharedWaterUniforms, createWaterMaterial } from "./waterShader.js";
+export const sharedWaterUniforms = createSharedWaterUniforms();
 
 // Connected waterway: Greenbelt (top -z edge, upstream) -> west-edge Creek -> River Walk (west +z, downstream).
 // Both "river-walk" and "greenbelt" are full outdoor spaces with their own deep links, map entries, and songs.
@@ -46,16 +48,14 @@ const gbTreeCols = [];
 for (let x = GB.woods.minX + 14; x <= GB.woods.maxX - 14; x += 20) { if (Math.abs(x) >= 9) gbTreeCols.push(cyl(x, GB.woods.minZ + 2.4, 0.42, 4.5)); }
 const gbLedgeCols = [];
 for (let x = GB.woods.minX + 12; x <= GB.woods.maxX - 12; x += 22) { if (Math.abs(x) >= 10) gbLedgeCols.push({ ...aabb(x - 4.5, x + 4.5, GB.woods.maxZ - 1.6, GB.woods.maxZ + 0.2, 0.7), waterway: true }); }
+// Phase 4: water surfaces are enterable for swimming, so only solid bank poles, trees and stone ledges collide.
 export const RIVER_WALK_COLLIDERS = [
   ...rwPoleCols,
-  aabb(RW.water.minX, RW.water.maxX, RW.water.minZ, RW.water.maxZ, 1.4, true),
-  ...splitIntervals(CREEK.minZ, CREEK.maxZ, creekBridgeCuts).map(([z0, z1]) => aabb(CREEK.minX, CREEK.maxX, z0, z1, 1.4, true)),
 ];
 
 export const GREENBELT_COLLIDERS = [
   ...gbTreeCols,
   ...gbLedgeCols,
-  ...splitIntervals(GB.water.minX, GB.water.maxX, gbBridgeCuts).map(([x0, x1]) => aabb(x0, x1, GB.water.minZ, GB.water.maxZ, 1.4, true)),
 ];
 
 /** Footbridge deck height over the Greenbelt creek. */
@@ -74,13 +74,8 @@ export function buildRiverWalk() {
   const wood = std({ color: "#785338", roughness: 0.78 });
   const darkWood = std({ color: "#4e3524", roughness: 0.82 });
   const bankGrass = std({ color: "#3d5e3b", roughness: 0.92 });
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: "#1a566e",
-    emissive: "#1a4a64",
-    emissiveIntensity: 0.32,
-    roughness: 0.14,
-    metalness: 0.58,
-  });
+  const waterMat = createWaterMaterial("river", sharedWaterUniforms);
+  const creekMat = createWaterMaterial("creek", sharedWaterUniforms);
   const bulbGlow = new THREE.MeshStandardMaterial({
     color: "#ffe4ad",
     emissive: "#ffd07a",
@@ -104,7 +99,7 @@ export function buildRiverWalk() {
   // Reflective river surface + connecting west-edge creek
   const riverMesh = addBox(waterMat, RW.water.minX, RW.water.maxX, -0.06, 0.03, RW.water.minZ, RW.water.maxZ);
   riverMesh.name = "river-walk-water";
-  const creekMesh = addBox(waterMat, CREEK.minX, CREEK.maxX, -0.06, 0.03, CREEK.minZ, CREEK.maxZ);
+  const creekMesh = addBox(creekMat, CREEK.minX, CREEK.maxX, -0.06, 0.03, CREEK.minZ, CREEK.maxZ);
   creekMesh.name = "creek-water";
 
   // Two wooden paddleboard docks jutting slightly into the river
@@ -151,13 +146,7 @@ export function buildGreenbelt() {
   const bark = std({ color: "#4d3a2c", roughness: 0.9 });
   const cypress = std({ color: "#2a5c38", roughness: 0.84 });
   const bridgeWood = std({ color: "#7d5839", roughness: 0.8 });
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: "#22787d",
-    emissive: "#16595e",
-    emissiveIntensity: 0.28,
-    roughness: 0.16,
-    metalness: 0.42,
-  });
+  const waterMat = createWaterMaterial("greenbelt", sharedWaterUniforms);
 
   const addBox = (mat, x0, x1, y0, y1, z0, z1) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat);

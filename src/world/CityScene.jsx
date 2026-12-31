@@ -15,7 +15,7 @@ import { envSignature } from "../skyClock.js";
 import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
 import { createElevatorController } from "./rooftopPool.js";
 import { cityRides } from "./rides.js";
-import { buildPaddleboardMesh } from "./waterway.js";
+import { buildPaddleboardMesh, sharedWaterUniforms } from "./waterway.js";
 import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
@@ -820,6 +820,13 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     // and the water holds still (a calm, thinned spray frozen in place).
     world.sway.uSway.value = reducedMotion ? 0 : 1;
     world.fountainWater.uCalm.value = reducedMotion ? 1 : 0;
+    sharedWaterUniforms.uTime.value = a.time;
+    sharedWaterUniforms.uReducedMotion.value = reducedMotion ? 1 : 0;
+    if (rig.state.inWater || cityRides.activeSpec?.waterOnly) {
+      sharedWaterUniforms.uRipplePos.value.set(p.x, p.z, 1);
+    } else {
+      sharedWaterUniforms.uRipplePos.value.z = Math.max(0, sharedWaterUniforms.uRipplePos.value.z - dt * 1.8);
+    }
     if (!reducedMotion) {
       world.sway.uTime.value = a.time;
       world.fountainWater.uTime.value = a.time;

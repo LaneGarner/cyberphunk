@@ -46,6 +46,7 @@ import { cameraConfig, playerConfig } from "../config.js";
 import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
 import { clampToPaddleWater } from "./rides.js";
 import { supportHeightAt } from "./collision.js";
+import { waterAt, swimPose } from "./swim.js";
 
 const clamp = THREE.MathUtils.clamp;
 
@@ -443,6 +444,7 @@ export function usePlayerRig({
       const rideSpec = rides?.activeSpec ?? null;
       const jumpCount = consumeJump();
       if (jumpCount > 0 && !rideSpec) {
+        if (state.inWater) p.y = Math.max(p.y, state.inWater.surfaceY + 0.15);
         for (let ji = 0; ji < jumpCount; ji++) triggerJump(jump, state.vx, state.vz, { vy: JUMP_VY });
       }
 
@@ -475,9 +477,10 @@ export function usePlayerRig({
       let sz = 0;
       let step = 0;
       if (len > 0) {
+        const waterScale = state.inWater ? (state.inWater.mode === "swim" ? (k.has("run") ? 0.84 : 0.58) : 0.78) : 1;
         const activeSpeed = rideSpec
           ? (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0])
-          : speedFrac * runSpeed;
+          : speedFrac * runSpeed * waterScale;
         step = activeSpeed * dt;
         if (fromTarget) step = Math.min(step, len);
         sx = (dx / len) * step;
@@ -532,14 +535,27 @@ export function usePlayerRig({
     } else {
       const baseG = groundAt(p.x, p.z);
       const floorY = supportHeightAt(p.x, p.z, p.y, baseG, colliders, colRadius);
-      const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY });
-      landed = res.landed;
-      if (jump.air) {
-        p.y = res.y;
-        state.groundY = floorY;
+      const wVol = waterAt(p.x, p.y, p.z);
+      state.inWater = wVol;
+      if (wVol && !jump.air) {
+        const sp = swimPose(wVol, performance.now() / 1000, { running: input.keys.has("run"), reducedMotion });
+        state.groundY = sp.y;
+        p.y += (sp.y - p.y) * Math.min(1, dt * 10);
       } else {
-        state.groundY = floorY;
-        p.y += (state.groundY - p.y) * Math.min(1, dt * 18);
+        const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY });
+        landed = res.landed;
+        if (jump.air) {
+          p.y = res.y;
+          state.groundY = floorY;
+          if (wVol && jump.vy < 0 && p.y <= wVol.surfaceY) {
+            jump.air = false;
+            jump.vy = 0;
+            jump.boosts = 0;
+          }
+        } else {
+          state.groundY = floorY;
+          p.y += (state.groundY - p.y) * Math.min(1, dt * 18);
+        }
       }
       hop.air = jump.air;
       hop.vy = jump.vy;
