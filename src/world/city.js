@@ -664,6 +664,64 @@ export function buildCityWorld() {
     ft.add(ftLight);
     root.add(ft);
   }
+  // Phase 12: Connected city frontage, shared pedestrian plazas, and overhead arcade passages
+  {
+    const conn = new THREE.Group();
+    conn.name = "connected-city-frontage";
+    const plazaMat = new THREE.MeshStandardMaterial({ color: "#b69e8a", roughness: 0.78 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: "#6d554a", roughness: 0.65 });
+    const iron = new THREE.MeshStandardMaterial({ color: "#2b2428", metalness: 0.65, roughness: 0.38 });
+    const arcadeGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd08e").multiplyScalar(1.35), toneMapped: false });
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.receiveShadow = true;
+      conn.add(m);
+      return m;
+    };
+    // Shared continuous pedestrian plaza aprons linking neighboring spaces (flush walkable y = 0.024)
+    const plazas = [
+      // East Music & Coffee Promenade (Coffee Shop <-> Music Store <-> Rain-Soaked Plaza)
+      { x: 76, z: 22, w: 36, d: 28 },
+      // West Arts & Vinyl Passage (Record Shop <-> Pizzeria <-> Music Hall)
+      { x: -84, z: -56, w: 28, d: 44 },
+      // Northeast Nightlife & Studio Link (Underground Club <-> Recording Studio <-> Union Station)
+      { x: 96, z: -64, w: 46, d: 28 },
+      // South Park & Market Commons (East Park <-> Food Truck <-> Farmer's Market <-> Gym)
+      { x: 46, z: 98, w: 48, d: 22 },
+    ];
+    for (const p of plazas) {
+      add(new THREE.BoxGeometry(p.w, 0.03, p.d), plazaMat, p.x, 0.018, p.z);
+      add(new THREE.BoxGeometry(p.w + 0.5, 0.025, 0.28), trimMat, p.x, 0.02, p.z - p.d / 2);
+      add(new THREE.BoxGeometry(p.w + 0.5, 0.025, 0.28), trimMat, p.x, 0.02, p.z + p.d / 2);
+    }
+    // Overhead illuminated passage arches & string-light beams linking neighboring blocks (y >= 4.4, walk-clear)
+    const passages = [
+      { x: 70, z: 19, len: 10, rotY: 0 },
+      { x: 94, z: 24, len: 14, rotY: 0 },
+      { x: -78, z: -52, len: 14, rotY: Math.PI / 2 },
+      { x: -102, z: -78, len: 16, rotY: 0 },
+      { x: 97, z: -78, len: 16, rotY: 0 },
+      { x: 48, z: 94, len: 14, rotY: 0 },
+    ];
+    for (const ps of passages) {
+      const g = new THREE.Group();
+      g.position.set(ps.x, 4.6, ps.z);
+      g.rotation.y = ps.rotY;
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(ps.len, 0.14, 0.16), iron);
+      g.add(beam);
+      const count = Math.max(4, Math.floor(ps.len / 2.2));
+      for (let i = 0; i < count; i++) {
+        const lx = -ps.len / 2 + ((i + 0.5) / count) * ps.len;
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), arcadeGlow);
+        bulb.position.set(lx, -0.14, 0);
+        g.add(bulb);
+      }
+      conn.add(g);
+    }
+    root.add(conn);
+  }
   // Night-light callbacks (glow 0 = midday .. 1 = night), driven by the sky clock.
   const glow = [];
   const sky = buildCitySky();
