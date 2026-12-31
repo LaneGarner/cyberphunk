@@ -110,3 +110,21 @@ test("map helpers", () => {
   );
   assert.equal(kept.length, 1);
 });
+
+import { resolveMapLabels } from "./mapData.js";
+test("Phase 15b: resolveMapLabels prevents visible overlaps and reveals more labels when zoomed in", () => {
+  const z1 = resolveMapLabels(mapTargets, { zoom: 1 });
+  const z2 = resolveMapLabels(mapTargets, { zoom: 2.4 });
+  assert.equal(Object.keys(z1).length, mapTargets.length, "every target stays in map layout");
+  const boxes = Object.values(z1).filter((l) => !l.hidden && l.box).map((l) => l.box);
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j];
+      const overlap = a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+      assert.equal(overlap, false, "visible map labels must not overlap");
+    }
+  }
+  const vis1 = Object.values(z1).filter((l) => !l.hidden).length;
+  const vis2 = Object.values(z2).filter((l) => !l.hidden).length;
+  assert.ok(vis2 >= vis1, "zooming in should reveal at least as many labels");
+});

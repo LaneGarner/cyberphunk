@@ -719,3 +719,10 @@ body,
 html[data-dev-site="1"] {
   --dev-bottom-inset: 64px;
 }
+
+/* Phase 15b: map zoom container & collision-hidden labels (buttons remain keyboard/SR reachable) */
+.map-board { overflow: hidden; }
+.map-board__zoom { position: relative; width: 100%; height: 100%; transform-origin: center center; transition: transform 140ms ease; }
+.map-place--label-hidden .map-place-label { opacity: 0; pointer-events: none; }
+.map-place--label-hidden:focus-visible .map-place-label, .map-place--label-hidden:hover .map-place-label { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .map-board__zoom { transition: none; } }
