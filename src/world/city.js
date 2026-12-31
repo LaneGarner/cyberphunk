@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
 import { siteBox, siteToLocal } from "../sites.js";
-import { asphaltTexture, concreteTexture, vinylTexture, woodTexture, glassFacadeTextures, rng } from "./textures.js";
+import { asphaltTexture, concreteTexture, vinylTexture, woodTexture, rng } from "./textures.js";
 import {
   getInstrumentMaterials,
   resetInstrumentMaterials,
@@ -18,7 +18,10 @@ import {
   ROAD_HALF,
   WALK,
   CITY_EDGE,
-  GROUND_RADIUS,
+  GROUND_HALF,
+  EDGE_GLSL,
+  WATERWAYS,
+  clampToWalkLimit,
   STREETS,
   BLOCKS,
   PARKS,
@@ -34,10 +37,9 @@ import {
   blockBuildings,
   districtGround,
   districtColliders,
-  PERIMETER_BLOCKS,
-  distantCameraBoxes,
 } from "./cityLayout.js";
-import { buildDistrict, buildDistantSkyline, buildLamps, buildStreetProps } from "./districts.js";
+import { buildDistrict, buildLamps, buildStreetProps } from "./districts.js";
+import { buildCityBuildings, planCity, resetBuildingKit } from "./buildings.js";
 import { buildCitySky } from "./timeOfDay.js";
 
 export const VINYL_RADIUS = 15;
@@ -98,44 +100,34 @@ export function groundHeightAt(x, z, fromY = Infinity) {
 // ---------- Buildings on the blocks and street furniture (pure numbers, computed once) ----------
 const grow = (b, m) => ({ minX: b.minX - m, maxX: b.maxX + m, minZ: b.minZ - m, maxZ: b.maxZ + m });
 
-/** Decorative low buildings and skyscrapers on the blocks, an alley's width clear of every space building. */
-export const cityBuildings = blockBuildings(allExtents);
+/**
+ * Decorative low buildings and skyscrapers on the blocks, an alley's width clear of every
+ * space building, each with its architecture plan (buildings.js) and planned roof height.
+ */
+export const cityBuildings = planCity(blockBuildings(allExtents), allExtents);
 
-// Street furniture stays off doorways, building fronts and the stages; trees and benches
-// also stay out of the central square so the stages and record stay open.
+// Street furniture stays off doorways, building fronts, the stages and the waterway
+// corridors (their street crossings are bridges); trees and benches also stay out of the
+// central square so the stages and record stay open.
 const doorways = builtSpaces.map((s) => grow({ minX: s.entrance[0], maxX: s.entrance[0], minZ: s.entrance[1], maxZ: s.entrance[1] }, 4));
-const furnitureAvoid = [...doorways, ...allExtents.map((b) => grow(b, 1)), ...STAGES.map((st) => grow(st.box, 2))];
+const furnitureAvoid = [...doorways, ...allExtents.map((b) => grow(b, 1)), ...STAGES.map((st) => grow(st.box, 2)), ...WATERWAYS.map((w) => grow(w, 1))];
 /** Street trees [x, z, scale], benches [x, z, rotY] and lamps along the sidewalks. */
 export const streetProps = streetFurniture(furnitureAvoid, [CENTRAL_SQUARE]);
 export const streetPropColliders = furnitureColliders(streetProps);
 
-// The closed ring of perimeter blocks just outside the ring road: the walkable city ends
-// at their walls, never at an invisible line in open space.
-function layoutPerimeterTowers() {
-  return PERIMETER_BLOCKS.map((p) => ({
-    x: p.x,
-    z: p.z,
-    w: p.w,
-    d: p.d,
-    h: p.h,
-    rotY: 0,
-    style: p.style,
-    setback: null,
-    topY: p.h,
-    extras: { penthouse: p.penthouse, antenna: 0, crown: p.crown, crownColor: p.crownColor, gap: false },
-    perimeter: p.face,
-    box: { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, height: p.h },
-  }));
-}
-
-const perimeterTowers = layoutPerimeterTowers();
-const towers = [...cityBuildings, ...perimeterTowers];
-
 /** Every solid building footprint in the city, for player slide collision + camera clamping. */
-export const buildingAABBs = [...towers.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
+export const buildingAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
 
-/** Camera clamping also stops in front of the distant skyline beyond the perimeter. */
-export const cameraAABBs = [...buildingAABBs, ...distantCameraBoxes];
+/** Camera clamping uses the same boxes (past the edge there is only the void). */
+export const cameraAABBs = buildingAABBs;
+
+/**
+ * The invisible walk limit, for the rig's bounds clamp: the figure's body stays inside
+ * the line where the edge fade reaches full black.
+ */
+export function cityWalkBounds(p, radius = 0) {
+  return clampToWalkLimit(p, radius);
+}
 
 export { CITY_EDGE };
 
@@ -215,16 +207,31 @@ export function buildStarField({ count = 2600, radius = 560, minY = 0.25, seed =
   return points;
 }
 
+// Darkens a lit material to full black past the city edge, after fog, so neither the
+// ground nor the haze shows any edge before the void (see cityLayout.js edgeFade).
+function withEdgeFade(mat) {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vEdgeXZ;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvEdgeXZ = (modelMatrix * vec4(transformed, 1.0)).xz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nvarying vec2 vEdgeXZ;\n${EDGE_GLSL}`)
+      .replace("#include <fog_fragment>", "#include <fog_fragment>\ngl_FragColor.rgb *= 1.0 - edgeFade(vEdgeXZ);");
+  };
+  mat.customProgramCacheKey = () => "city-edge-fade";
+  return mat;
+}
+
 // ---------- Wet streets, sidewalks, crosswalks, amber streetlamps ----------
 function buildStreets(glow) {
   const grp = new THREE.Group();
-  // One round ground disc, far larger than anything the camera can reach: its rim is
-  // deep inside full fog, so no edge ever shows against the sky.
+  // The ground runs a little past the walk limit and fades smoothly to full black on a
+  // rounded line before it ends, so its edge is never visible against the void.
   const asphalt = asphaltTexture();
   const tile = 920 / 26;
-  asphalt.repeat.set((GROUND_RADIUS * 2) / tile, (GROUND_RADIUS * 2) / tile);
-  const groundMat = new THREE.MeshStandardMaterial({ map: asphalt, color: "#8a7a80", roughness: 0.42, metalness: 0.25 });
-  const ground = addMesh(grp, new THREE.CircleGeometry(GROUND_RADIUS, 96), groundMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
+  asphalt.repeat.set((GROUND_HALF * 2) / tile, (GROUND_HALF * 2) / tile);
+  const groundMat = withEdgeFade(new THREE.MeshStandardMaterial({ map: asphalt, color: "#8a7a80", roughness: 0.42, metalness: 0.25 }));
+  const ground = addMesh(grp, new THREE.PlaneGeometry(GROUND_HALF * 2, GROUND_HALF * 2), groundMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
   ground.name = "city-ground";
 
   const roadMat = new THREE.MeshStandardMaterial({ color: "#2a2228", roughness: 0.16, metalness: 0.55 });
@@ -437,123 +444,6 @@ function buildVinylPlaza() {
   return { group: grp, disc, cue, particles, yawPivot, liftPivot, lever, padLight, interactive };
 }
 
-// ---------- Glass skyline (instanced) ----------
-function buildGlassSkyline(glow) {
-  const grp = new THREE.Group();
-  const styles = [
-    glassFacadeTextures({ seed: 1, glassTint: "#3a3442", mullionColor: "#16121a", accentColor: palette.sunsetAmber, cols: 8, rows: 16, litChance: 0.44 }),
-    glassFacadeTextures({ seed: 2, glassTint: "#4a3a36", mullionColor: "#1a1414", accentColor: palette.dustyRose, cols: 6, rows: 14, litChance: 0.38 }),
-    glassFacadeTextures({ seed: 3, glassTint: "#2e4446", mullionColor: "#111818", accentColor: palette.seafoam, cols: 10, rows: 18, litChance: 0.42 }),
-    // Low buildings: warm brick-toned walls with a few large windows.
-    glassFacadeTextures({ seed: 4, glassTint: "#5a3a32", mullionColor: "#2a1a16", accentColor: palette.apricot, cols: 4, rows: 3, litChance: 0.5 }),
-  ];
-  const roofMat = new THREE.MeshStandardMaterial({ color: "#1c171c", roughness: 0.65, metalness: 0.45 });
-  const glassMaterials = styles.map((tex) => {
-    const facade = new THREE.MeshPhysicalMaterial({
-      map: tex.map,
-      roughnessMap: tex.roughnessMap,
-      emissiveMap: tex.emissiveMap,
-      emissive: new THREE.Color("#ffffff"),
-      emissiveIntensity: 1.1,
-      roughness: 0.3,
-      metalness: 0.55,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-    });
-    // Lit windows: faint by day, glowing after dark.
-    glow.push((g) => {
-      facade.emissiveIntensity = 0.3 + 1.3 * g;
-    });
-    return [facade, facade, roofMat, roofMat, facade, facade];
-  });
-
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
-  const dummy = new THREE.Object3D();
-  const instanced = (geo, mat, items, place) => {
-    if (!items.length) return;
-    const inst = new THREE.InstancedMesh(geo, mat, items.length);
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    items.forEach((it, i) => {
-      place(it);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-    });
-    inst.instanceMatrix.needsUpdate = true;
-    grp.add(inst);
-  };
-
-  for (let s = 0; s < styles.length; s++) {
-    const mine = towers.filter((t) => t.style === s);
-    instanced(unitBox, glassMaterials[s], mine, (t) => {
-      dummy.position.set(t.x, t.h / 2, t.z);
-      dummy.rotation.set(0, t.rotY, 0);
-      dummy.scale.set(t.w, t.h, t.d);
-    });
-    instanced(unitBox, glassMaterials[s], mine.filter((t) => t.setback), (t) => {
-      dummy.position.set(t.x, t.h + t.setback.h / 2, t.z);
-      dummy.rotation.set(0, t.rotY, 0);
-      dummy.scale.set(t.w * t.setback.w, t.setback.h, t.d * t.setback.d);
-    });
-  }
-  instanced(unitBox, new THREE.MeshStandardMaterial({ color: "#211b20", roughness: 0.55, metalness: 0.5 }), towers.filter((t) => t.extras.penthouse), (t) => {
-    dummy.position.set(t.x, t.topY + 0.9, t.z);
-    dummy.rotation.set(0, t.rotY, 0);
-    dummy.scale.set(t.w * 0.36, 1.8, t.d * 0.36);
-  });
-  const tall = towers.filter((t) => t.topY > 30 && t.extras.antenna);
-  instanced(new THREE.CylinderGeometry(0.04, 0.14, 1, 6), new THREE.MeshStandardMaterial({ color: "#cfc6bc", metalness: 0.9, roughness: 0.25 }), tall, (t) => {
-    dummy.position.set(t.x, t.topY + t.extras.antenna / 2 + 1.2, t.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, t.extras.antenna, 1);
-  });
-  const glowing = (hex, scale) => {
-    const base = new THREE.Color(hex).multiplyScalar(scale);
-    const mat = new THREE.MeshBasicMaterial({ color: base.clone(), toneMapped: false });
-    glow.push((g) => mat.color.copy(base).multiplyScalar(0.55 + 0.7 * g));
-    return mat;
-  };
-  instanced(new THREE.SphereGeometry(0.22, 8, 8), glowing("#d9614a", 1.4), tall, (t) => {
-    dummy.position.set(t.x, t.topY + t.extras.antenna + 1.3, t.z);
-    dummy.scale.set(1, 1, 1);
-  });
-
-  // Soft, sparse warm crown lights on a few towers (one shared material per colour)
-  const crownColors = [palette.sunsetAmber, palette.apricot, palette.terracotta, palette.seafoam];
-  const crownMats = crownColors.map((c) => glowing(c, 1.2));
-  for (const t of towers.filter((tw) => tw.extras.crown)) {
-    const g = new THREE.Group();
-    g.position.set(t.x, t.topY + 0.1, t.z);
-    g.rotation.y = t.rotY;
-    const w = t.setback ? t.w * t.setback.w : t.w;
-    const d = t.setback ? t.d * t.setback.d : t.d;
-    // Perimeter crowns face into the city.
-    const faceZ = t.perimeter === "south" ? -d / 2 : t.perimeter === "north" ? d / 2 : null;
-    const faceX = t.perimeter === "east" ? -w / 2 : t.perimeter === "west" ? w / 2 : null;
-    const mat = crownMats[Math.floor(t.extras.crownColor * crownColors.length)];
-    if (faceX !== null) addMesh(g, new THREE.BoxGeometry(0.1, 0.1, d + 0.1), mat, [faceX, 0, 0], [0, 0, 0], false);
-    else addMesh(g, new THREE.BoxGeometry(w + 0.1, 0.1, 0.1), mat, [0, 0, faceZ ?? d / 2], [0, 0, 0], false);
-    grp.add(g);
-  }
-
-  // Warm storefront bands along the street face of the perimeter blocks.
-  const fronts = towers.filter((t) => t.perimeter && (t.perimeter === "east" || t.perimeter === "west" ? Math.abs(t.z) : Math.abs(t.x)) < CITY_EDGE);
-  instanced(new THREE.BoxGeometry(1, 1, 1), glowing("#ffc98e", 0.9), fronts, (t) => {
-    dummy.rotation.set(0, 0, 0);
-    const sx = t.perimeter === "east" ? -1 : t.perimeter === "west" ? 1 : 0;
-    const sz = t.perimeter === "south" ? -1 : t.perimeter === "north" ? 1 : 0;
-    dummy.position.set(t.x + (sx * t.w) / 2 + sx * 0.06, 3.3, t.z + (sz * t.d) / 2 + sz * 0.06);
-    dummy.scale.set(sx ? 0.12 : t.w * 0.82, 0.32, sz ? 0.12 : t.d * 0.82);
-  });
-  // Lit shopfront band wrapping the ground floor of every low building on the blocks.
-  instanced(new THREE.BoxGeometry(1, 1, 1), glowing("#ffc98e", 0.75), cityBuildings.filter((t) => t.low), (t) => {
-    dummy.rotation.set(0, 0, 0);
-    dummy.position.set(t.x, 3.0, t.z);
-    dummy.scale.set(t.w + 0.12, 0.26, t.d + 0.12);
-  });
-  return grp;
-}
-
 // ---------- Four instrument stages (5174 stage build, warm palette) ----------
 function buildStage(w, d, color) {
   const M = getInstrumentMaterials();
@@ -655,10 +545,9 @@ export function buildCityWorld() {
   root.add(buildStreets(glow));
   const plaza = buildVinylPlaza();
   root.add(plaza.group);
-  root.add(buildGlassSkyline(glow));
+  root.add(buildCityBuildings(cityBuildings, glow));
   root.add(buildStages());
   root.add(buildDistrict(glow));
-  root.add(buildDistantSkyline(glow));
   const spaces = buildSpaces();
   const placed = placeSpaces(spaces);
   root.add(placed.group);
@@ -717,4 +606,5 @@ export function disposeObject(root) {
     if (obj.isInstancedMesh) obj.dispose();
   });
   resetInstrumentMaterials();
+  resetBuildingKit();
 }

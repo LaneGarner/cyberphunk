@@ -3,9 +3,10 @@
 // default camera, which looks from +z toward -z.
 
 import { cameraConfig, playerConfig, spaces, stages } from "./config.js";
-import { BLOCKS, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
+import { BLOCKS, PADDLE_ROUTE, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
 
-// The map covers every block of the walkable city (the perimeter blocks fall outside it).
+// The map covers every block of the walkable city out to the ring road's outer sidewalk
+// (past it the ground fades to black).
 export const MAP_RADIUS = 165;
 export const RECORD_RADIUS = 15;
 export const ROAD_RING = (RECORD_RING[0] + RECORD_RING[1]) / 2;
@@ -17,6 +18,8 @@ export const MAP_BLOCKS = BLOCKS.map(({ id, minX, maxX, minZ, maxZ }) => ({ id, 
 export const MAP_PARKS = PARKS.map(({ id, minX, maxX, minZ, maxZ }) => ({ id, minX, maxX, minZ, maxZ }));
 /** Open reserved lots (plazas, waterway, backstage) shown as quiet ground on the detailed map. */
 export const MAP_RESERVED = RESERVED_SITES.filter((s) => s.kind !== "park" && !s.within).map((s) => ({ id: s.id, kind: s.kind, ...s.rect }));
+/** The water of the paddleboard route (Greenbelt creek -> west-edge creek -> River Walk), drawn as water. */
+export const MAP_WATER = PADDLE_ROUTE.map(({ minX, maxX, minZ, maxZ }) => ({ minX, maxX, minZ, maxZ }));
 
 // Plain names for the detailed map, with the side each label sits on so neighbours don't collide.
 const SPACE_LABELS = {

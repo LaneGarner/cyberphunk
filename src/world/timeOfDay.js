@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { rng } from "./textures.js";
-import { SKY_RADIUS, STAR_RADIUS } from "./cityLayout.js";
+import { SKY_RADIUS, STAR_RADIUS, EDGE_GLSL } from "./cityLayout.js";
+import { originalStarData } from "./intro.js";
 
 /** Sets a THREE.Color from an sRGB triple (0..1). */
 export function setSrgb(color, rgb) {
@@ -8,8 +9,8 @@ export function setSrgb(color, rgb) {
 }
 
 // Sky dome around the camera. Directions are measured from the camera (the dome moves
-// with it), so the horizon always sits at eye level and meets the fog colour exactly:
-// below the horizon the dome is pure fog, the same colour the distant ground fades to.
+// with it), so the horizon always sits at eye level. Rays that leave the city column low
+// (past the faded edge) see the black void; steep rays see the time-of-day sky overhead.
 function buildSkyDome() {
   const uniforms = {
     uZenith: { value: new THREE.Color() },
@@ -41,6 +42,7 @@ function buildSkyDome() {
       uniform vec3 uSunDir;
       uniform float uSunGlow;
       varying vec3 vDir;
+      ${EDGE_GLSL}
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       void main() {
         vec3 dir = normalize(vDir);
@@ -53,7 +55,9 @@ function buildSkyDome() {
         col += uSunColor * uSunGlow * (pow(s, 22.0) * 0.5 + pow(s, 5.0) * 0.14 * low);
         col += uSunColor * uSunGlow * smoothstep(0.9993, 0.9997, s) * step(0.0, sunDir.y);
         col = mix(uFog, col, smoothstep(-0.015, 0.09, h));
-        col += (hash(gl_FragCoord.xy * 0.5) - 0.5) * 0.012;
+        float voidAmt = skyVoid(cameraPosition, dir);
+        col += (hash(gl_FragCoord.xy * 0.5) - 0.5) * 0.012 * (1.0 - voidAmt);
+        col = mix(col, vec3(0.0), voidAmt);
         gl_FragColor = vec4(max(col, 0.0), 1.0);
       }
     `,
@@ -108,9 +112,11 @@ export function buildSkyStars({ count = 5000, radius = STAR_RADIUS, seed = 2022 
       uniform float uTime;
       varying vec3 vColor;
       varying float vFade;
+      ${EDGE_GLSL}
       void main() {
         vColor = starColor;
-        vFade = smoothstep(0.0, 0.07, normalize(position).y);
+        // Night stars belong to the sky overhead; the void below it has its own 2022 stars.
+        vFade = smoothstep(0.0, 0.07, normalize(position).y) * (1.0 - skyVoid(cameraPosition, normalize(position)));
         gl_PointSize = size * (3.0 + sin(uTime + 100.0));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
@@ -135,17 +141,77 @@ export function buildSkyStars({ count = 5000, radius = STAR_RADIUS, seed = 2022 
   return points;
 }
 
+/**
+ * The original 2022 star field (originalStarData, the drei 1.5.7 <Stars /> distribution
+ * and look: square grey points, 30 / depth size falloff, slow size pulse) in every
+ * direction around the camera, shown only where the sky looks into the black void past
+ * the city edge, at any time of day. `uTime` is shared with the night stars.
+ */
+export function buildVoidStars({ seed = 2022, radius = STAR_RADIUS * 0.98, uTime = { value: 0 } } = {}) {
+  const { positions, colors, sizes } = originalStarData({}, rng(seed));
+  const count = sizes.length;
+  const pos = new Float32Array(count * 3);
+  const size = new Float32Array(count);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    v.fromArray(positions, i * 3);
+    // Pixel size as the original drew it from its 100..150 shell, now on the far dome.
+    size[i] = sizes[i] * (30 / v.length());
+    v.normalize().multiplyScalar(radius).toArray(pos, i * 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("size", new THREE.BufferAttribute(size, 1));
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexColors: true,
+    fog: false,
+    uniforms: { uTime, uPixelRatio: { value: typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1) } },
+    vertexShader: `
+      attribute float size;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      varying vec3 vColor;
+      ${EDGE_GLSL}
+      void main() {
+        vColor = color * skyVoid(cameraPosition, normalize(position));
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = size * (3.0 + sin(mvPosition.x * 0.1 + 2.0 * uTime + 100.0)) * uPixelRatio;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      void main() {
+        if (max(vColor.r, max(vColor.g, vColor.b)) < 0.004) discard;
+        gl_FragColor = vec4(vColor, 1.0);
+      }
+    `,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.name = "void-stars";
+  points.renderOrder = -1;
+  points.frustumCulled = false;
+  points.raycast = () => null;
+  return points;
+}
+
 /** Sky dome + stars in one group that CityScene keeps centred on the camera. */
 export function buildCitySky() {
   const dome = buildSkyDome();
   const stars = buildSkyStars();
+  const voidStars = buildVoidStars({ uTime: stars.material.uniforms.uTime });
   const group = new THREE.Group();
   group.name = "sky-rig";
-  group.add(dome, stars);
+  group.add(dome, voidStars, stars);
   const u = dome.material.uniforms;
   return {
     group,
     stars,
+    voidStars,
     apply(sky) {
       setSrgb(u.uZenith.value, sky.zenith);
       setSrgb(u.uMid.value, sky.mid);

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { spaces, stages, playerConfig, vinylPortal, turntable } from "./config.js";
 import { placeAt } from "./places.js";
 import { buildingAABBs, groundHeightAt } from "./world/city.js";
-import { BLOCKS, PARKS, RESERVED_SITES, STREETS, CITY_EDGE, streetRect } from "./world/cityLayout.js";
+import { BLOCKS, PADDLE_ROUTE, PARKS, RESERVED_SITES, STREETS, CITY_EDGE, streetRect } from "./world/cityLayout.js";
 import * as mapData from "./mapData.js";
-import { mapTargets, currentTargetId, mapPercent, facingDegrees, towerFootprints, MAP_RADIUS, MAP_STREETS, MAP_BLOCKS, MAP_PARKS, MAP_RESERVED } from "./mapData.js";
+import { mapTargets, currentTargetId, mapPercent, facingDegrees, towerFootprints, MAP_RADIUS, MAP_STREETS, MAP_BLOCKS, MAP_PARKS, MAP_RESERVED, MAP_WATER } from "./mapData.js";
 
 const rectOnly = ({ minX, maxX, minZ, maxZ }) => ({ minX, maxX, minZ, maxZ });
 
@@ -15,6 +15,10 @@ test("the map draws streets, blocks and parks straight from the city layout", ()
   assert.deepEqual(MAP_BLOCKS.map((b) => b.id), BLOCKS.map((b) => b.id));
   assert.deepEqual(MAP_PARKS.map(rectOnly), PARKS.map(rectOnly));
   for (const r of MAP_RESERVED) assert.deepEqual(rectOnly(r), rectOnly(RESERVED_SITES.find((s) => s.id === r.id).rect));
+  // The waterways show on the map: their corridors as reserved ground, their water as water.
+  for (const id of ["greenbelt", "creek", "river-walk"]) assert.ok(MAP_RESERVED.some((r) => r.id === id), `${id} missing from the map`);
+  assert.deepEqual(MAP_WATER, PADDLE_ROUTE.map(rectOnly));
+  for (const w of MAP_WATER) assert.ok(Math.hypot(Math.max(w.minX, 0, -w.maxX), Math.max(w.minZ, 0, -w.maxZ)) < MAP_RADIUS, "water off the map");
   // The old harbor water rectangle and hand-drawn road arms are gone.
   assert.equal(mapData.WATER_START_Z, undefined);
   assert.equal(mapData.ROAD_ARMS, undefined);

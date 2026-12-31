@@ -14,12 +14,11 @@ import {
   MARKET_STALLS,
   MARKET_POLES,
   POLE_HEIGHT,
-  DISTANT_BLOCKS,
 } from "./cityLayout.js";
-import { setSrgb } from "./timeOfDay.js";
 
 // Meshes for the two south parks (one with a railed pool), the market square, the street
-// lamps, trees and benches, and the distant skyline. Repeated props are instanced; every
+// lamps, trees and benches. (Past the city edge there is no skyline any more: the ground
+// fades to black and the void holds only the 2022 stars.) Repeated props are instanced; every
 // geometry, material and texture lives on a mesh under the returned groups so
 // disposeObject() frees them. `glow` collects callbacks that brighten night lights from
 // the sky clock (0 day .. 1 night).
@@ -290,99 +289,4 @@ export function buildDistrict(glow) {
   grp.add(buildPark());
   grp.add(buildMarket(glow));
   return grp;
-}
-
-// ---------- Distant skyline: one instanced draw, unlit, procedural windows, fogged ----------
-export function buildDistantSkyline(glow) {
-  const uniforms = THREE.UniformsUtils.merge([
-    THREE.UniformsLib.fog,
-    { uBase: { value: new THREE.Color("#2a2228") }, uTop: { value: new THREE.Color("#3a3036") }, uLit: { value: new THREE.Color(palette.apricot) }, uGlow: { value: 0.65 } },
-  ]);
-  const mat = new THREE.ShaderMaterial({
-    fog: true,
-    uniforms,
-    vertexShader: `
-      #include <common>
-      #include <fog_pars_vertex>
-      varying vec3 vW;
-      varying vec3 vN;
-      varying float vSeed;
-      void main() {
-        vec4 local = vec4(position, 1.0);
-        vec3 n = normal;
-        vSeed = 0.0;
-        #ifdef USE_INSTANCING
-          local = instanceMatrix * local;
-          n = mat3(instanceMatrix) * normal;
-          vSeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
-        #endif
-        vN = normalize(n);
-        vec4 world = modelMatrix * local;
-        vW = world.xyz;
-        vec4 mvPosition = viewMatrix * world;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-      }
-    `,
-    fragmentShader: `
-      #include <common>
-      #include <fog_pars_fragment>
-      uniform vec3 uBase;
-      uniform vec3 uTop;
-      uniform vec3 uLit;
-      uniform float uGlow;
-      varying vec3 vW;
-      varying vec3 vN;
-      varying float vSeed;
-      float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-      void main() {
-        vec3 n = normalize(vN);
-        float top = step(0.5, n.y);
-        float along = abs(n.x) > 0.5 ? vW.z : vW.x;
-        vec2 g = vec2(along / 2.6, vW.y / 3.3);
-        vec2 cell = floor(g);
-        vec2 f = fract(g);
-        float win = step(0.2, f.x) * step(f.x, 0.8) * step(0.3, f.y) * step(f.y, 0.82) * step(1.0, cell.y);
-        float lit = step(0.6, hash21(cell + vSeed * 91.0 + n.xz * 7.0));
-        float aa = clamp(1.0 - 1.5 * max(fwidth(g.x), fwidth(g.y)), 0.0, 1.0);
-        float lights = mix(0.14, win * lit, aa) * (1.0 - top);
-        float shade = top > 0.5 ? 1.0 : (abs(n.x) > 0.5 ? 0.8 : 0.64);
-        vec3 col = top > 0.5 ? uTop : uBase * shade;
-        col += uLit * lights * uGlow * (0.7 + 0.6 * vSeed);
-        gl_FragColor = vec4(col, 1.0);
-        #include <fog_fragment>
-      }
-    `,
-  });
-  const facade = new THREE.Color("#3a3036");
-  const hemi = new THREE.Color();
-  glow.push((g, sky) => {
-    uniforms.uGlow.value = 0.12 + 1.25 * g;
-    if (!sky) return;
-    const light = 0.3 + sky.hemiIntensity * 0.55 + sky.sunIntensity * 0.08;
-    setSrgb(hemi, sky.hemiSky);
-    uniforms.uBase.value.copy(facade).multiply(hemi).multiplyScalar(light);
-    uniforms.uTop.value.copy(uniforms.uBase.value).multiplyScalar(1.2);
-  });
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  geo.translate(0, 0.5, 0);
-  const inst = new THREE.InstancedMesh(geo, mat, DISTANT_BLOCKS.length);
-  inst.name = "distant-skyline";
-  inst.castShadow = false;
-  inst.receiveShadow = false;
-  DISTANT_BLOCKS.forEach((b, i) => {
-    dummy.position.set(b.x, 0, b.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(b.w, b.h, b.d);
-    dummy.updateMatrix();
-    inst.setMatrixAt(i, dummy.matrix);
-  });
-  inst.instanceMatrix.needsUpdate = true;
-  inst.computeBoundingSphere();
-  inst.raycast = () => null;
-  return inst;
 }

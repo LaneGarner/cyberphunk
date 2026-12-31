@@ -1,8 +1,9 @@
 // Pure layout numbers for the continuous city: a real grid of city blocks separated by
 // streets (asphalt, sidewalks, curbs, crosswalks, street trees, benches, lamps), the
 // central square with the four stages and the record that the avenues lead into, the
-// parks and the sites reserved for later spaces, the closed ring of perimeter blocks that
-// ends the walkable city, and the low-detail skyline beyond it.
+// parks, the waterways and the sites reserved for later spaces, and the city edge: the
+// ground fades smoothly to black past the ring road, the walk limit sits exactly where
+// it reaches full black, and beyond is the black void with the 2022 stars.
 //
 // Everything is scaled from the pill figure's visible width (FIGURE_WIDTH, ~1.2): roads
 // are ~6.7 figures wide, sidewalks 2.5, alleys inside blocks 4, and every gap between two
@@ -22,12 +23,8 @@ export const MIN_ALLEY = 3 * FIGURE_WIDTH;
 export const SHARED_WALL = 0.5;
 
 export const RING_ROAD = 152;
-/** Inner face of the perimeter blocks: the walkable city ends at real walls here. */
+/** Outer face of the ring road's outer sidewalk: the last fully lit ground. */
 export const CITY_EDGE = RING_ROAD + STREET_HALF;
-export const PERIMETER_DEPTH = 15;
-export const PERIMETER_OUTER = CITY_EDGE + PERIMETER_DEPTH;
-/** Base ground disc radius; its rim sits deep in full fog from every camera position. */
-export const GROUND_RADIUS = 1400;
 export const SKY_RADIUS = 1350;
 export const STAR_RADIUS = 1300;
 export const FOG_DENSITY = 0.0042;
@@ -116,9 +113,28 @@ export const BASKETBALL_COURT = { minX: 10, maxX: 38, minZ: 58, maxZ: 72 };
 export const VEGETABLE_GARDEN = { minX: -39, maxX: -28, minZ: 57, maxZ: 70.5 };
 export const MARKET = rect(blockById("block-3-5"));
 
+// ---------- Waterways: Greenbelt (upstream, top edge) -> creek (west edge) -> River Walk ----------
+const RW = blockById("river-walk");
+const WEST_FACE = BANDS[0][0];
+const NORTH_FACE = BANDS[0][0];
+const EAST_FACE = BANDS[BANDS.length - 1][1];
+/** Greenbelt: a wooded strip with its own creek along the whole top (-z) edge, behind the backstage. */
+export const GREENBELT = { minX: WEST_FACE, maxX: EAST_FACE, minZ: NORTH_FACE, maxZ: NORTH_FACE + 20 };
+/** River Walk: the river and its promenade on the west side toward +z, right beside the west park. */
+export const RIVER_WALK = rect(RW);
+/** Narrow creek up the west edge linking the River Walk water to the Greenbelt creek (paddleboard route). */
+// Its ends run into the Greenbelt water and the River Walk water so the route is continuous.
+export const CREEK = { minX: WEST_FACE, maxX: WEST_FACE + 6, minZ: NORTH_FACE + 6, maxZ: RW.minZ + 10 };
+// Streets a waterway corridor passes under (road bridges): grid streets it crosses.
+const bridgesOver = (r) =>
+  STREETS.filter((s) => !s.id.startsWith("ring") && overlaps(r, streetRect(s, WALK))).map((s) => s.id);
+/** Waterway corridors in upstream-to-downstream order. */
+export const WATERWAYS = [GREENBELT, CREEK, RIVER_WALK];
+
 /**
  * Sites kept free of decorative towers and props so later phases drop straight in.
- * `rect` is world space; `within` names the park a sub-site sits in.
+ * `rect` is world space; `within` names the park a sub-site sits in. Waterway corridors
+ * may pass under street bridges (`bridges` lists the streets they cross).
  */
 export const RESERVED_SITES = [
   { id: "park-west", kind: "park", rect: rect(PARK_WEST), holds: ["vegetable-garden"] },
@@ -131,21 +147,46 @@ export const RESERVED_SITES = [
   { id: "gym", kind: "block", rect: rect(blockById("block-4-4")), note: "clean street block beside the east park" },
   { id: "rooftop-pool", kind: "tower", rect: { minX: 105, maxX: 125, minZ: 55, maxZ: 75 }, note: "tall building, ground-floor elevator lobby" },
   {
+    id: "greenbelt",
+    kind: "waterway",
+    rect: GREENBELT,
+    bridges: bridgesOver(GREENBELT),
+    parts: {
+      woods: { ...GREENBELT, maxZ: GREENBELT.minZ + 6 },
+      water: { ...GREENBELT, minZ: GREENBELT.minZ + 6, maxZ: GREENBELT.minZ + 13 },
+      trail: { ...GREENBELT, minZ: GREENBELT.minZ + 13 },
+    },
+    note: "upstream: wooded creek along the whole top edge, behind the backstage",
+  },
+  {
+    id: "creek",
+    kind: "waterway",
+    rect: CREEK,
+    bridges: bridgesOver(CREEK),
+    parts: { water: CREEK },
+    links: ["greenbelt", "river-walk"],
+    note: "narrow paddleboard creek up the west edge from the River Walk to the Greenbelt",
+  },
+  {
     id: "river-walk",
     kind: "waterway",
-    rect: rect(blockById("river-walk")),
+    rect: RIVER_WALK,
+    bridges: [],
     parts: {
-      greenbelt: { minX: -145, maxX: -7, minZ: 105, maxZ: 119 },
-      walk: { minX: -145, maxX: -7, minZ: 119, maxZ: 125 },
-      water: { minX: -145, maxX: -7, minZ: 125, maxZ: 139 },
+      walk: { ...RIVER_WALK, maxZ: RW.minZ + 8 },
+      water: { ...RIVER_WALK, minZ: RW.minZ + 8, maxZ: RW.minZ + 28 },
+      bank: { ...RIVER_WALK, minZ: RW.minZ + 28 },
     },
-    note: "River Walk + Greenbelt, one connected strip south of the west park",
+    note: "downstream: river and promenade on the west side toward +z, beside the west park",
   },
-  { id: "library", kind: "block", rect: rect(blockById("north-commons")) },
+  { id: "library", kind: "block", rect: { ...rect(blockById("north-commons")), minZ: GREENBELT.maxZ } },
   { id: "juice-bar", kind: "storefront", rect: { minX: -67, maxX: -55, minZ: 55, maxZ: 67 }, note: "corner facing the west park" },
 ];
 
 export const reservedSite = (id) => RESERVED_SITES.find((s) => s.id === id) ?? null;
+
+/** Paddleboard route through the water parts, upstream to downstream. */
+export const PADDLE_ROUTE = ["greenbelt", "creek", "river-walk"].map((id) => reservedSite(id).parts.water);
 
 /** Blocks that get no generated buildings at all (whole-block reserved sites and parks). */
 const OPEN_BLOCKS = new Set(["backstage", "north-commons", "river-walk", "block-2-4", "block-3-4", "block-3-5", "block-4-4"]);
@@ -415,7 +456,12 @@ function lotsIn(area, r) {
  * alley-wide margin. Each building { x, z, w, d, h, rotY, style, low, setback, topY, extras, box }.
  */
 export function blockBuildings(spaceBoxes = []) {
-  const keep = [...spaceBoxes, ...RESERVED_SITES.filter((s) => s.kind === "tower" || s.kind === "storefront").map((s) => s.rect)].map((b) => grow(b, ALLEY));
+  // Towers keep an alley clear of space buildings and reserved lots; the waterway banks
+  // only need the narrowest walkable gap.
+  const keep = [
+    ...[...spaceBoxes, ...RESERVED_SITES.filter((s) => s.kind === "tower" || s.kind === "storefront").map((s) => s.rect)].map((b) => grow(b, ALLEY)),
+    ...WATERWAYS.map((w) => grow(w, MIN_ALLEY)),
+  ];
   const out = [];
   BLOCKS.forEach((block, bi) => {
     if (OPEN_BLOCKS.has(block.id)) return;
@@ -425,11 +471,13 @@ export function blockBuildings(spaceBoxes = []) {
       for (const lot of lotsIn(area, r)) {
         const w = lot.maxX - lot.minX;
         const d = lot.maxZ - lot.minZ;
-        const tall = w * d >= 110 && Math.min(w, d) >= 8 && r() < 0.4;
+        const tall = w * d >= 110 && Math.min(w, d) >= 8 && r() < 0.5;
         const h = tall ? 28 + r() * 42 : 6 + r() * 9;
         const setback = tall && h > 34 && r() < 0.5 ? { w: 0.7 + r() * 0.14, d: 0.7 + r() * 0.14, h: 5 + r() * 9 } : null;
         const topY = setback ? h + setback.h : h;
         const extras = { penthouse: tall && r() < 0.65, antenna: tall && r() < 0.35 ? 6 + r() * 9 : 0, crown: tall && r() < 0.15, crownColor: r(), gap: false };
+        // Sides on the block edge face a street; the rest face an alley or a neighbour.
+        const streetSides = ["minX", "maxX", "minZ", "maxZ"].filter((k) => Math.abs(lot[k] - block[k]) < 0.5);
         out.push({
           x: (lot.minX + lot.maxX) / 2,
           z: (lot.minZ + lot.maxZ) / 2,
@@ -442,6 +490,9 @@ export function blockBuildings(spaceBoxes = []) {
           setback,
           topY,
           extras,
+          seed: 4200 + bi * 31 + out.length * 7,
+          block: block.id,
+          streetSides,
           box: { ...lot, height: topY },
         });
       }
@@ -450,79 +501,127 @@ export function blockBuildings(spaceBoxes = []) {
   return out;
 }
 
-// ---------- Perimeter: a closed ring of blocks just outside the ring road ----------
-function sideSegments(r, from, to) {
-  const segs = [];
-  let a = from;
-  while (a < to - 0.01) {
-    let w = 7 + r() * 6;
-    if (to - (a + w) < 5) w = to - a;
-    segs.push([a, a + w]);
-    a += w;
-  }
-  return segs;
+// ---------- City edge: a smooth fade to black, the walk limit on the black line, then the void ----------
+// Measured with a rounded-square distance so neither the ground nor anything on it ever
+// shows a square corner. The fade starts at the ring road's outer sidewalk and reaches
+// full black exactly on the walk limit; past it there is only black and the 2022 stars.
+
+/** Signed distance where the fade starts (the ring road's outer sidewalk face). */
+export const EDGE_FADE_START = CITY_EDGE;
+/** Half-size of the line where the fade reaches full black; the walk limit sits exactly on it. */
+export const WALK_LIMIT = CITY_EDGE + 27;
+export const EDGE_FADE_WIDTH = WALK_LIMIT - EDGE_FADE_START;
+/** Corner radius of the black line (the fade-start line keeps the city's square corners lit). */
+export const EDGE_CORNER = 26;
+/** The ground plane: a square a little past the black line (all black out there). */
+export const GROUND_HALF = WALK_LIMIT + 6;
+/** Sky rays that have risen less than VOID_LOW by the black line see the void; above VOID_HIGH the sky. */
+export const VOID_LOW = 10;
+export const VOID_HIGH = 140;
+
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+/** Signed distance to the black line: negative inside the city, 0 on the walk limit. */
+export function edgeDistance(x, z) {
+  const c = WALK_LIMIT - EDGE_CORNER;
+  const qx = Math.abs(x) - c;
+  const qz = Math.abs(z) - c;
+  return Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - EDGE_CORNER;
 }
 
-/** Perimeter blocks { x, z, w, d, h, style, landmark, face } (axis aligned). */
-export const PERIMETER_BLOCKS = (() => {
-  const r = rng(505);
-  const out = [];
-  const mid = CITY_EDGE + PERIMETER_DEPTH / 2;
-  // Avenues that run into the ring road end on a taller landmark block.
-  const vistas = { south: [0], east: [0], west: [0], north: [] };
-  const sides = [
-    { name: "north", along: "x", sign: -1, from: -PERIMETER_OUTER, to: PERIMETER_OUTER },
-    { name: "south", along: "x", sign: 1, from: -PERIMETER_OUTER, to: PERIMETER_OUTER },
-    { name: "west", along: "z", sign: -1, from: -CITY_EDGE, to: CITY_EDGE },
-    { name: "east", along: "z", sign: 1, from: -CITY_EDGE, to: CITY_EDGE },
-  ];
-  for (const side of sides) {
-    for (const [a, b] of sideSegments(r, side.from, side.to)) {
-      const c = (a + b) / 2;
-      const len = b - a;
-      const landmark = vistas[side.name].some((v) => v > a && v < b);
-      const h = landmark ? 44 + r() * 8 : 12 + r() * 22 + (r() > 0.85 ? 12 : 0);
-      const style = Math.floor(r() * 3);
-      const block = side.along === "x" ? { x: c, z: side.sign * mid, w: len, d: PERIMETER_DEPTH } : { x: side.sign * mid, z: c, w: PERIMETER_DEPTH, d: len };
-      out.push({ ...block, h, style, landmark, face: side.name, crown: landmark || r() < 0.18, crownColor: r(), penthouse: r() < 0.4 });
-    }
+/** 0 = fully lit city, 1 = full black (smoothstep, matches the ground shader). */
+export function edgeFade(x, z) {
+  const t = clamp01((edgeDistance(x, z) + EDGE_FADE_WIDTH) / EDGE_FADE_WIDTH);
+  return t * t * (3 - 2 * t);
+}
+
+/** Pushes p ({x, z}) back inside so its edge distance is at most -margin. Returns true if moved. */
+export function clampToWalkLimit(p, margin = 0) {
+  const d = edgeDistance(p.x, p.z);
+  if (d <= -margin) return false;
+  const c = WALK_LIMIT - EDGE_CORNER;
+  const qx = Math.abs(p.x) - c;
+  const qz = Math.abs(p.z) - c;
+  let nx = 0;
+  let nz = 0;
+  if (qx > 0 && qz > 0) {
+    const len = Math.hypot(qx, qz);
+    nx = (Math.sign(p.x) * qx) / len;
+    nz = (Math.sign(p.z) * qz) / len;
+  } else if (qx > qz) nx = Math.sign(p.x) || 1;
+  else nz = Math.sign(p.z) || 1;
+  p.x -= nx * (d + margin);
+  p.z -= nz * (d + margin);
+  return true;
+}
+
+/** Distance along a unit 2D direction from an inside point to the black line. */
+export function edgeExitDistance(ox, oz, dx, dz) {
+  const B = WALK_LIMIT;
+  const c = B - EDGE_CORNER;
+  let t = Infinity;
+  if (Math.abs(dx) > 1e-9) t = Math.min(t, ((dx > 0 ? B : -B) - ox) / dx);
+  if (Math.abs(dz) > 1e-9) t = Math.min(t, ((dz > 0 ? B : -B) - oz) / dz);
+  const hx = ox + dx * t;
+  const hz = oz + dz * t;
+  if (Math.abs(hx) > c && Math.abs(hz) > c) {
+    const px = ox - Math.sign(hx) * c;
+    const pz = oz - Math.sign(hz) * c;
+    const b = px * dx + pz * dz;
+    t = -b + Math.sqrt(Math.max(b * b - (px * px + pz * pz - EDGE_CORNER * EDGE_CORNER), 0));
   }
-  return out;
-})();
+  return t;
+}
 
-// ---------- Distant skyline: low-detail boxes fading into the fog ----------
-export const DISTANT_MAX = 470;
+/**
+ * How much of the black void a sky ray from (ox, oz) along (dx, dy, dz) sees (0..1): the
+ * ray's rise by the time it crosses the black line decides it, so rays toward the horizon
+ * past the edge see the void (from any camera height) and steep ones the time-of-day sky.
+ * Mirrors the sky dome and star shaders.
+ */
+export function skyVoidAmount(ox, oz, dx, dy, dz) {
+  const o = { x: ox, z: oz };
+  clampToWalkLimit(o, 1);
+  const len = Math.hypot(dx, dz);
+  const h = len < 1e-4 ? Infinity : (edgeExitDistance(o.x, o.z, dx / len, dz / len) * dy) / len;
+  const t = clamp01((h - VOID_LOW) / (VOID_HIGH - VOID_LOW));
+  return 1 - t * t * (3 - 2 * t);
+}
 
-/** Distant buildings { x, z, w, d, h } beyond the perimeter, never walkable. */
-export const DISTANT_BLOCKS = (() => {
-  const r = rng(909);
-  const out = [];
-  const step = 15;
-  const n = Math.ceil(DISTANT_MAX / step);
-  for (let gx = -n; gx <= n; gx++) {
-    for (let gz = -n; gz <= n; gz++) {
-      const x = gx * step + (r() - 0.5) * 5;
-      const z = gz * step + (r() - 0.5) * 5;
-      const w = 7 + r() * 7;
-      const d = 7 + r() * 7;
-      const rad = Math.hypot(x, z);
-      const spike = r() > 0.86;
-      const h = 10 + r() * 18 + Math.max(0, rad - 180) * 0.11 + (spike ? 25 + r() * 55 : 0);
-      const skip = r() < 0.28;
-      // Leave the avenue lines open so streets read as running on past the perimeter.
-      if (skip || rad > DISTANT_MAX || Math.abs(x) < 9 + w / 2 || Math.abs(z) < 9 + d / 2) continue;
-      if (Math.max(Math.abs(x) - w / 2, Math.abs(z) - d / 2) < PERIMETER_OUTER + 4) continue;
-      out.push({ x, z, w, d, h });
-    }
+/** GLSL twins of edgeDistance / edgeFade / skyVoidAmount for the ground, sky and void stars. */
+export const EDGE_GLSL = `
+  const float EDGE_LIMIT = ${WALK_LIMIT.toFixed(3)};
+  const float EDGE_CORNER_R = ${EDGE_CORNER.toFixed(3)};
+  const float EDGE_FADE_W = ${EDGE_FADE_WIDTH.toFixed(3)};
+  float edgeDistance(vec2 p) {
+    vec2 q = abs(p) - vec2(EDGE_LIMIT - EDGE_CORNER_R);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - EDGE_CORNER_R;
   }
-  return out;
-})();
-
-/** Distant boxes the orbit camera could reach; it is clamped in front of them. */
-export const distantCameraBoxes = DISTANT_BLOCKS.filter((b) => Math.hypot(b.x, b.z) < 400).map((b) => ({
-  minX: b.x - b.w / 2,
-  maxX: b.x + b.w / 2,
-  minZ: b.z - b.d / 2,
-  maxZ: b.z + b.d / 2,
-  height: b.h,
-}));
+  float edgeFade(vec2 p) { return smoothstep(-EDGE_FADE_W, 0.0, edgeDistance(p)); }
+  vec2 edgeClampInside(vec2 p) {
+    float d = edgeDistance(p) + 1.0;
+    if (d <= 0.0) return p;
+    vec2 q = abs(p) - vec2(EDGE_LIMIT - EDGE_CORNER_R);
+    vec2 n = (q.x > 0.0 && q.y > 0.0) ? normalize(q) * sign(p) : (q.x > q.y ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y)));
+    return p - n * d;
+  }
+  float edgeExit(vec2 o, vec2 d) {
+    float c = EDGE_LIMIT - EDGE_CORNER_R;
+    vec2 s = vec2(d.x >= 0.0 ? EDGE_LIMIT : -EDGE_LIMIT, d.y >= 0.0 ? EDGE_LIMIT : -EDGE_LIMIT);
+    vec2 tt = vec2(abs(d.x) > 1e-6 ? (s.x - o.x) / d.x : 1e9, abs(d.y) > 1e-6 ? (s.y - o.y) / d.y : 1e9);
+    float t = min(tt.x, tt.y);
+    vec2 h = o + d * t;
+    if (abs(h.x) > c && abs(h.y) > c) {
+      vec2 pc = o - sign(h) * c;
+      float b = dot(pc, d);
+      t = -b + sqrt(max(b * b - (dot(pc, pc) - EDGE_CORNER_R * EDGE_CORNER_R), 0.0));
+    }
+    return t;
+  }
+  float skyVoid(vec3 o, vec3 dir) {
+    vec2 oc = edgeClampInside(o.xz);
+    float len = length(dir.xz);
+    float h = len < 1e-4 ? 1e6 : edgeExit(oc, dir.xz / len) * dir.y / len;
+    return 1.0 - smoothstep(${VOID_LOW.toFixed(1)}, ${VOID_HIGH.toFixed(1)}, h);
+  }
+`;

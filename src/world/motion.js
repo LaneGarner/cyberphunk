@@ -89,10 +89,15 @@ export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radiu
     if (Math.abs(groundAt(p.x + dx, p.z) - ground.groundY) <= stepHeight) p.x += dx;
     if (Math.abs(groundAt(p.x, p.z + dz) - ground.groundY) <= stepHeight) p.z += dz;
     resolveCircle(p, radius, colliders, stepHeight);
-    const r = Math.hypot(p.x, p.z);
-    if (r > bounds) {
-      p.x *= bounds / r;
-      p.z *= bounds / r;
+    // `bounds` is a radius, or a function that clamps p (and the body radius) inside a shape.
+    if (typeof bounds === "function") {
+      bounds(p, radius);
+    } else {
+      const r = Math.hypot(p.x, p.z);
+      if (r > bounds) {
+        p.x *= bounds / r;
+        p.z *= bounds / r;
+      }
     }
     if (i < n - 1) {
       const g = groundAt(p.x, p.z);

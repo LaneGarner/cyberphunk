@@ -305,121 +305,505 @@ export function asphaltTexture() {
   return toTex(c, { repeat: [26, 26] });
 }
 
-/**
- * Generates realistic architectural glass curtain-wall skyscraper textures:
- * - map: tinted glass panels + dark metallic mullions + horizontal floor spandrels
- * - roughnessMap: smooth reflective glass (dark = low roughness) vs brushed mullions (bright)
- * - emissiveMap: lit interior dusk office/loft rooms with blinds & warm/cool lighting
- */
-export function glassFacadeTextures({
-  seed = 1,
-  glassTint = "#2c4666",
-  mullionColor = "#141820",
-  accentColor = "#ffaa66",
-  cols = 8,
-  rows = 16,
-  litChance = 0.42,
-} = {}) {
-  const W = 512;
-  const H = 1024;
-  const r = rng(seed * 97 + 13);
+// ---------- City facades: masonry, curtain wall, storefronts, ghost signs, marquees ----------
+// Every facade tile is FACADE_COLS bays x FACADE_ROWS floors (one 128 px cell each), so the
+// building code can fit whole bays to each wall and line floors up across setbacks.
+// Bump (R) and roughness (G) share one packed texture: three reads bumpMap.r and
+// roughnessMap.g, so one canvas serves both slots.
+export const FACADE_COLS = 4;
+export const FACADE_ROWS = 6;
+const CELL = 128;
 
-  const [cMap, gMap] = makeCanvas(W, H);
-  const [cRough, gRough] = makeCanvas(W, H);
-  const [cEmis, gEmis] = makeCanvas(W, H);
+const shade = (hex, k) => `#${new THREE.Color(hex).multiplyScalar(k).getHexString()}`;
+const pack = (height, rough) => `rgb(${Math.round(height)},${Math.round(rough)},0)`;
 
-  // Base mullion / structural frame
-  gMap.fillStyle = mullionColor;
+// Warm, real-world masonry: Kansas City red brick, New York tan brick and brownstone,
+// Austin limestone, art deco buff stone with piers, and painted stucco.
+const SKINS = {
+  brick: { wall: "#8a4230", mortar: "#5e4136", pattern: "brick", win: [0.5, 0.62, 0.2], frame: "#2a1c18", trim: "#b9a488", lintel: "arch", panes: [3, 3], glass: "#2c2428", lit: 0.42 },
+  tanBrick: { wall: "#a9876a", mortar: "#7c6654", pattern: "brick", win: [0.42, 0.6, 0.2], frame: "#3a2e28", trim: "#ddcdb2", lintel: "flat", panes: [1, 2], glass: "#2a2a30", lit: 0.46 },
+  brownstone: { wall: "#60402f", pattern: "stone", win: [0.38, 0.64, 0.18], frame: "#1f1612", trim: "#7a5440", lintel: "hood", panes: [1, 2], glass: "#262024", lit: 0.5 },
+  limestone: { wall: "#cdb999", pattern: "ashlar", win: [0.56, 0.56, 0.22], frame: "#3c3430", trim: "#e2d4bb", lintel: "none", panes: [2, 1], glass: "#2e3436", lit: 0.4 },
+  deco: { wall: "#c4a882", pattern: "piers", win: [0.36, 0.66, 0.18], frame: "#2e2824", trim: "#e0cba8", lintel: "none", panes: [1, 3], glass: "#2a2c30", lit: 0.44, spandrel: "#8a6a50" },
+  stucco: { wall: "#c98d6a", pattern: "stucco", win: [0.46, 0.52, 0.24], frame: "#4a3028", trim: "#efd9b8", lintel: "flat", panes: [2, 2], glass: "#2c2624", lit: 0.5 },
+};
+export const FACADE_SKINS = Object.keys(SKINS);
+
+function drawWall(gMap, gPack, S, W, H, r) {
+  gMap.fillStyle = S.mortar ?? S.wall;
   gMap.fillRect(0, 0, W, H);
-  gRough.fillStyle = "#a8a8a8"; // mullions are semi-matte
-  gRough.fillRect(0, 0, W, H);
-  gEmis.fillStyle = "#000000";
+  gPack.fillStyle = pack(150, 215);
+  gPack.fillRect(0, 0, W, H);
+  if (S.pattern === "brick") {
+    gPack.fillStyle = pack(80, 250);
+    gPack.fillRect(0, 0, W, H);
+    const ch = 4;
+    const bw = 11;
+    for (let y = 0; y < H; y += ch) {
+      const off = (y / ch) % 2 ? bw / 2 : 0;
+      for (let x = -bw; x < W + bw; x += bw) {
+        gMap.fillStyle = shade(S.wall, 0.8 + r() * 0.34);
+        gMap.fillRect(x + off, y, bw - 1, ch - 1);
+        gPack.fillStyle = pack(165 + r() * 30, 215 + r() * 30);
+        gPack.fillRect(x + off, y, bw - 1, ch - 1);
+      }
+    }
+  } else if (S.pattern === "ashlar" || S.pattern === "stone") {
+    const bh = S.pattern === "ashlar" ? 26 : 32;
+    const bw = S.pattern === "ashlar" ? 64 : 96;
+    gMap.fillStyle = shade(S.wall, 0.72);
+    gMap.fillRect(0, 0, W, H);
+    gPack.fillStyle = pack(100, 235);
+    gPack.fillRect(0, 0, W, H);
+    for (let y = 0; y < H; y += bh) {
+      const off = (y / bh) % 2 ? bw / 2 : 0;
+      for (let x = -bw; x < W + bw; x += bw) {
+        gMap.fillStyle = shade(S.wall, 0.92 + r() * 0.14);
+        gMap.fillRect(x + off + 1, y + 1, bw - 2, bh - 2);
+        gPack.fillStyle = pack(160 + r() * 20, 185 + r() * 30);
+        gPack.fillRect(x + off + 1, y + 1, bw - 2, bh - 2);
+      }
+    }
+  } else {
+    gMap.fillStyle = S.wall;
+    gMap.fillRect(0, 0, W, H);
+  }
+  // Grain, weathering blotches and fine speckle on every skin.
+  for (let i = 0; i < 2600; i++) {
+    const v = r();
+    gMap.fillStyle = v < 0.5 ? `rgba(0,0,0,${0.03 + r() * 0.05})` : `rgba(255,236,210,${0.03 + r() * 0.04})`;
+    const s = 1 + r() * (S.pattern === "stucco" ? 6 : 2);
+    gMap.fillRect(r() * W, r() * H, s, s);
+  }
+  if (S.pattern === "piers") {
+    // Art deco: continuous vertical piers between the window bays.
+    for (let x = 0; x <= W; x += CELL) {
+      gMap.fillStyle = shade(S.wall, 1.12);
+      gMap.fillRect(x - 16, 0, 32, H);
+      gMap.fillStyle = "rgba(0,0,0,0.18)";
+      gMap.fillRect(x + 14, 0, 3, H);
+      gPack.fillStyle = pack(210, 175);
+      gPack.fillRect(x - 16, 0, 32, H);
+    }
+  }
+}
+
+function drawWindow(g, S, col, row, r, litChance) {
+  const { gMap, gPack, gEmis } = g;
+  const [fw, fh, fy] = S.win;
+  const ww = fw * CELL;
+  const wh = fh * CELL;
+  const cx = col * CELL + CELL / 2;
+  const floorBottom = (row + 1) * CELL;
+  const x = cx - ww / 2;
+  const y = floorBottom - fy * CELL - wh;
+  if (S.spandrel) {
+    // Deco spandrel below each window with an abstract chevron relief.
+    const sy = y + wh + 4;
+    const sh = CELL - wh - 8;
+    gMap.fillStyle = S.spandrel;
+    gMap.fillRect(x, sy, ww, sh);
+    gPack.fillStyle = pack(120, 190);
+    gPack.fillRect(x, sy, ww, sh);
+    gMap.strokeStyle = shade(S.spandrel, 1.35);
+    gPack.strokeStyle = pack(175, 170);
+    for (const c of [gMap, gPack]) {
+      c.lineWidth = 2;
+      c.beginPath();
+      for (let i = 0; i <= 6; i++) c.lineTo(x + (ww * i) / 6, sy + (i % 2 ? sh * 0.25 : sh * 0.75));
+      c.stroke();
+    }
+  }
+  // Reveal: the wall returns into the opening (recessed window).
+  gMap.fillStyle = shade(S.wall, 0.42);
+  gMap.fillRect(x - 4, y - 4, ww + 8, wh + 8);
+  gPack.fillStyle = pack(55, 220);
+  gPack.fillRect(x - 4, y - 4, ww + 8, wh + 8);
+  if (S.lintel === "arch") {
+    gMap.fillStyle = shade(S.wall, 0.42);
+    gMap.beginPath();
+    gMap.ellipse(cx, y, ww / 2 + 4, 12, 0, Math.PI, 0);
+    gMap.fill();
+  }
+  // Glass: dark with a soft warm sky reflection.
+  const refl = gMap.createLinearGradient(x, y, x + ww * 0.6, y + wh);
+  refl.addColorStop(0, shade(S.glass, 2.2));
+  refl.addColorStop(0.5, S.glass);
+  refl.addColorStop(1, shade(S.glass, 0.7));
+  gMap.fillStyle = refl;
+  gMap.fillRect(x, y, ww, wh);
+  if (S.lintel === "arch") {
+    gMap.beginPath();
+    gMap.ellipse(cx, y, ww / 2, 9, 0, Math.PI, 0);
+    gMap.fill();
+  }
+  gMap.fillStyle = "rgba(0,0,0,0.35)";
+  gMap.fillRect(x, y, ww, 4);
+  gMap.fillRect(x, y, 3, wh);
+  gPack.fillStyle = pack(35, 30);
+  gPack.fillRect(x, y, ww, wh);
+  const lit = r() < litChance;
+  if (!lit && r() < 0.35) {
+    gMap.fillStyle = `rgba(230,210,180,${0.12 + r() * 0.12})`;
+    gMap.fillRect(r() < 0.5 ? x : x + ww * 0.62, y, ww * 0.38, wh);
+  }
+  if (lit) {
+    const warm = ["#f6cf98", "#f0b376", "#f4e3c8", "#e8a060", "#ffd9a8"];
+    const room = gEmis.createLinearGradient(x, y, x, y + wh);
+    const c = warm[Math.floor(r() * warm.length)];
+    room.addColorStop(0, c);
+    room.addColorStop(0.55, c);
+    room.addColorStop(1, "#24160e");
+    gEmis.save();
+    gEmis.globalAlpha = 0.4 + r() * 0.6;
+    gEmis.fillStyle = room;
+    gEmis.fillRect(x + 2, y + 2, ww - 4, wh - 4);
+    gEmis.fillStyle = "#000";
+    if (r() < 0.4) gEmis.fillRect(x, y, ww, wh * (0.15 + r() * 0.4));
+    if (r() < 0.35) gEmis.fillRect(x + ww * (0.15 + r() * 0.5), y + wh * 0.5, ww * 0.18, wh * 0.5);
+    gEmis.restore();
+    gMap.fillStyle = "rgba(255,214,160,0.16)";
+    gMap.fillRect(x, y, ww, wh);
+  }
+  // Mullions / sash bars.
+  const [pc, pr] = S.panes;
+  gMap.fillStyle = S.frame;
+  gPack.fillStyle = pack(90, 140);
+  gEmis.fillStyle = "#000";
+  for (const c of [gMap, gPack, gEmis]) {
+    c.fillRect(x, y, ww, 3);
+    c.fillRect(x, y + wh - 3, ww, 3);
+    c.fillRect(x, y, 3, wh);
+    c.fillRect(x + ww - 3, y, 3, wh);
+    for (let i = 1; i < pc; i++) c.fillRect(x + (ww * i) / pc - 1.5, y, 3, wh);
+    for (let j = 1; j < pr; j++) c.fillRect(x, y + (wh * j) / pr - 1.5, ww, 3);
+  }
+  // Stone sill (and its drip shadow), then the lintel or hood.
+  gMap.fillStyle = S.trim;
+  gMap.fillRect(x - 7, y + wh + 3, ww + 14, 7);
+  gMap.fillStyle = "rgba(0,0,0,0.25)";
+  gMap.fillRect(x - 7, y + wh + 10, ww + 14, 3);
+  gMap.fillStyle = "rgba(0,0,0,0.06)";
+  gMap.fillRect(x + 4, y + wh + 13, ww - 8, 26);
+  gPack.fillStyle = pack(225, 195);
+  gPack.fillRect(x - 7, y + wh + 3, ww + 14, 7);
+  if (S.lintel === "flat") {
+    gMap.fillStyle = S.trim;
+    gMap.fillRect(x - 5, y - 13, ww + 10, 9);
+    gPack.fillRect(x - 5, y - 13, ww + 10, 9);
+  } else if (S.lintel === "hood") {
+    gMap.fillStyle = S.trim;
+    gMap.fillRect(x - 9, y - 18, ww + 18, 13);
+    gMap.fillStyle = shade(S.trim, 1.3);
+    gMap.fillRect(x - 11, y - 20, ww + 22, 4);
+    gPack.fillStyle = pack(235, 195);
+    gPack.fillRect(x - 11, y - 20, ww + 22, 17);
+  } else if (S.lintel === "arch") {
+    gMap.strokeStyle = shade(S.wall, 0.72);
+    gMap.lineWidth = 7;
+    gMap.beginPath();
+    gMap.ellipse(cx, y, ww / 2 + 8, 16, 0, Math.PI, 0);
+    gMap.stroke();
+    gPack.strokeStyle = pack(190, 225);
+    gPack.lineWidth = 7;
+    gPack.beginPath();
+    gPack.ellipse(cx, y, ww / 2 + 8, 16, 0, Math.PI, 0);
+    gPack.stroke();
+  }
+}
+
+/**
+ * Masonry facade tile for `skin`: map, packed bump/roughness, lit-window emissive, plus a
+ * window-less wall (wallMap / wallPack) for party walls and interiors.
+ */
+export function facadeTextures(skin = "brick", seed = 1) {
+  const S = SKINS[skin];
+  const W = FACADE_COLS * CELL;
+  const H = FACADE_ROWS * CELL;
+  const r = rng(seed * 131 + 7);
+  const [cMap, gMap] = makeCanvas(W, H);
+  const [cPack, gPack] = makeCanvas(W, H);
+  // Window light and the plain walls read fine at half resolution (a quarter of the memory).
+  const [cEmis, gEmis] = makeCanvas(W / 2, H / 2);
+  gEmis.scale(0.5, 0.5);
+  drawWall(gMap, gPack, S, W, H, r);
+  const [cWall, gWall] = makeCanvas(W / 2, H / 2);
+  gWall.drawImage(cMap, 0, 0, W / 2, H / 2);
+  const [cWallPack, gWallPack] = makeCanvas(W / 2, H / 2);
+  gWallPack.drawImage(cPack, 0, 0, W / 2, H / 2);
+  gEmis.fillStyle = "#000";
   gEmis.fillRect(0, 0, W, H);
+  const g = { gMap, gPack, gEmis };
+  for (let row = 0; row < FACADE_ROWS; row++) {
+    // A few floors are mostly dark (empty offices, people out).
+    const litChance = S.lit * (r() < 0.15 ? 0.2 : 1);
+    for (let col = 0; col < FACADE_COLS; col++) drawWindow(g, S, col, row, r, litChance);
+  }
+  const packed = toTex(cPack, { srgb: false });
+  const wallPack = toTex(cWallPack, { srgb: false });
+  return { map: toTex(cMap), bumpMap: packed, roughnessMap: packed, emissiveMap: toTex(cEmis), wallMap: toTex(cWall), wallPack };
+}
 
-  const cellW = W / cols;
-  const cellH = H / rows;
-  const mullX = Math.max(3, cellW * 0.1);
-  const spandrelH = Math.max(6, cellH * 0.24); // structural floor slab band
-
-  const warmColors = ["#f6cf98", "#f0b376", "#f4e3c8", "#e8944a"];
-  const coolColors = ["#9cc9c2", "#d9b9a6", "#c48a86", accentColor];
-
-  for (let row = 0; row < rows; row++) {
-    // Some entire floors are dark mechanical/unoccupied, others lively
-    const floorActivity = r() < 0.14 ? 0.05 : litChance * (0.6 + r() * 0.8);
-    const y0 = row * cellH;
-
-    // Subtle horizontal metallic spandrel sheen
-    gMap.fillStyle = "#1c222d";
-    gMap.fillRect(0, y0, W, spandrelH * 0.65);
-
-    for (let col = 0; col < cols; col++) {
-      const x0 = col * cellW;
-      const px = x0 + mullX * 0.5;
-      const py = y0 + spandrelH;
-      const pw = cellW - mullX;
-      const ph = cellH - spandrelH - 2;
-
-      // Glass pane base albedo with subtle per-pane reflection shift
-      const shift = (r() - 0.5) * 16;
-      gMap.fillStyle = glassTint;
-      gMap.fillRect(px, py, pw, ph);
-      gMap.fillStyle = shift > 0 ? `rgba(255,215,190,${Math.abs(shift) / 140})` : `rgba(10,18,35,${Math.abs(shift) / 100})`;
-      gMap.fillRect(px, py, pw, ph);
-
-      // Subtle diagonal sky reflection gradient per pane
-      const refl = gMap.createLinearGradient(px, py, px + pw, py + ph);
-      refl.addColorStop(0, "rgba(255, 200, 175, 0.14)");
-      refl.addColorStop(0.5, "rgba(232, 148, 74, 0.08)");
-      refl.addColorStop(1, "rgba(30, 16, 22, 0.18)");
-      gMap.fillStyle = refl;
-      gMap.fillRect(px, py, pw, ph);
-
-      // Glass is very glossy (low roughness = dark in roughnessMap)
-      gRough.fillStyle = "#141414";
-      gRough.fillRect(px, py, pw, ph);
-
-      // Lit interior office / apartment room behind the glass
-      if (r() < floorActivity) {
-        const isWarm = r() < 0.72;
-        const paletteList = isWarm ? warmColors : coolColors;
-        const roomCol = paletteList[Math.floor(r() * paletteList.length)];
-        const brightness = 0.35 + r() * 0.65;
-
-        // Vertical gradient inside room (brighter ceiling fixtures, dimmer floor)
-        const roomGrd = gEmis.createLinearGradient(px, py, px, py + ph);
-        roomGrd.addColorStop(0.0, roomCol);
-        roomGrd.addColorStop(0.45, roomCol);
-        roomGrd.addColorStop(1.0, "#1a1218");
-
+/** Glass curtain wall tile (Austin towers): mullions, spandrels, office lights after dark. */
+export function curtainWallTextures({ seed = 1, tint = "#3a4446", mullion = "#1c1a1c", spandrel = "#2a2628", litChance = 0.45 } = {}) {
+  const W = FACADE_COLS * CELL;
+  const H = FACADE_ROWS * CELL;
+  const r = rng(seed * 97 + 13);
+  const [cMap, gMap] = makeCanvas(W, H);
+  const [cPack, gPack] = makeCanvas(W, H);
+  const [cEmis, gEmis] = makeCanvas(W / 2, H / 2);
+  gEmis.scale(0.5, 0.5);
+  // One sky reflection sweeping across the whole wall, so panes read as one sheet of glass.
+  const sky = gMap.createLinearGradient(0, 0, W * 0.7, H);
+  sky.addColorStop(0, shade(tint, 1.9));
+  sky.addColorStop(0.45, tint);
+  sky.addColorStop(0.7, shade(tint, 1.25));
+  sky.addColorStop(1, shade(tint, 0.65));
+  gMap.fillStyle = sky;
+  gMap.fillRect(0, 0, W, H);
+  gPack.fillStyle = pack(128, 22);
+  gPack.fillRect(0, 0, W, H);
+  gEmis.fillStyle = "#000";
+  gEmis.fillRect(0, 0, W, H);
+  const band = 26;
+  const warm = ["#f6dcb0", "#f0c08a", "#fbe9cf", "#e9b37e", "#cfe0da"];
+  for (let row = 0; row < FACADE_ROWS; row++) {
+    const y0 = row * CELL;
+    const activity = r() < 0.18 ? 0.06 : litChance * (0.6 + r() * 0.8);
+    for (let col = 0; col < FACADE_COLS; col++) {
+      const x0 = col * CELL;
+      gMap.fillStyle = `rgba(${r() < 0.5 ? "255,230,200" : "0,0,0"},${r() * 0.07})`;
+      gMap.fillRect(x0, y0 + band, CELL, CELL - band);
+      if (r() < activity) {
+        const c = warm[Math.floor(r() * warm.length)];
         gEmis.save();
-        gEmis.globalAlpha = brightness;
-        gEmis.fillStyle = roomGrd;
-        gEmis.fillRect(px + 1, py + 1, pw - 2, ph - 2);
-
-        // Occasional window blinds partially drawn from top
-        if (r() < 0.35) {
-          gEmis.fillStyle = "#08060a";
-          gEmis.globalAlpha = 0.68;
-          gEmis.fillRect(px + 1, py + 1, pw - 2, ph * (0.2 + r() * 0.35));
-        }
-
-        // Occasional interior vertical partition / desk silhouette
-        if (r() < 0.4) {
-          gEmis.fillStyle = "#0c0810";
-          gEmis.globalAlpha = 0.5;
-          gEmis.fillRect(px + pw * (0.2 + r() * 0.5), py + ph * 0.45, pw * 0.2, ph * 0.55);
+        gEmis.globalAlpha = 0.35 + r() * 0.6;
+        const room = gEmis.createLinearGradient(0, y0 + band, 0, y0 + CELL);
+        room.addColorStop(0, "#fff4de");
+        room.addColorStop(0.08, c);
+        room.addColorStop(1, shade(c, 0.35));
+        gEmis.fillStyle = room;
+        gEmis.fillRect(x0 + 3, y0 + band, CELL - 6, CELL - band);
+        if (r() < 0.3) {
+          gEmis.fillStyle = "#000";
+          gEmis.fillRect(x0 + 3, y0 + band, CELL - 6, (CELL - band) * (0.2 + r() * 0.3));
         }
         gEmis.restore();
       }
     }
+    // Spandrel panel over the slab edge.
+    gMap.fillStyle = spandrel;
+    gMap.fillRect(0, y0, W, band);
+    gMap.fillStyle = "rgba(255,240,220,0.08)";
+    gMap.fillRect(0, y0 + 2, W, 3);
+    gPack.fillStyle = pack(150, 110);
+    gPack.fillRect(0, y0, W, band);
+    gEmis.fillStyle = "#000";
+    gEmis.fillRect(0, y0, W, band);
   }
+  // Vertical mullions (two per bay) and the transom bar.
+  for (let x = 0; x < W; x += CELL / 2) {
+    const wide = x % CELL === 0;
+    gMap.fillStyle = mullion;
+    gMap.fillRect(x - (wide ? 4 : 2), 0, wide ? 8 : 4, H);
+    gPack.fillStyle = pack(wide ? 200 : 170, 120);
+    gPack.fillRect(x - (wide ? 4 : 2), 0, wide ? 8 : 4, H);
+    gEmis.fillStyle = "#000";
+    gEmis.fillRect(x - (wide ? 4 : 2), 0, wide ? 8 : 4, H);
+  }
+  const packed = toTex(cPack, { srgb: false });
+  return { map: toTex(cMap), bumpMap: packed, roughnessMap: packed, emissiveMap: toTex(cEmis) };
+}
 
-  return {
-    map: toTex(cMap, { repeat: [1, 1], srgb: true }),
-    roughnessMap: toTex(cRough, { repeat: [1, 1], srgb: false }),
-    emissiveMap: toTex(cEmis, { repeat: [1, 1], srgb: true }),
+/** Street-level shopfront tile, FACADE_COLS bays x one storey: pilasters, blank sign band, glass, a door. */
+export function storefrontTextures({ seed = 5 } = {}) {
+  const W = FACADE_COLS * CELL;
+  const H = 256;
+  const r = rng(seed * 53 + 3);
+  const [cMap, gMap] = makeCanvas(W, H);
+  const [cPack, gPack] = makeCanvas(W, H);
+  const [cEmis, gEmis] = makeCanvas(W, H);
+  gEmis.fillStyle = "#000";
+  gEmis.fillRect(0, 0, W, H);
+  const fill = (x, y, w, h, color, height, rough) => {
+    gMap.fillStyle = color;
+    gMap.fillRect(x, y, w, h);
+    gPack.fillStyle = pack(height, rough);
+    gPack.fillRect(x, y, w, h);
   };
+  for (let col = 0; col < FACADE_COLS; col++) {
+    const x0 = col * CELL;
+    fill(x0, 0, CELL, H, "#4a3a34", 150, 170);
+    // Blank painted sign band (no lettering) with a thin moulding.
+    fill(x0, 6, CELL, 36, "#5a3e34", 165, 160);
+    fill(x0, 40, CELL, 4, "#a89078", 210, 170);
+    fill(x0, 2, CELL, 4, "#a89078", 210, 170);
+    // Pilasters.
+    fill(x0, 44, 11, H - 44, "#8c7a68", 205, 200);
+    fill(x0 + CELL - 11, 44, 11, H - 44, "#8c7a68", 205, 200);
+    const door = col === 1;
+    // Transom lights and the main glass.
+    for (let i = 0; i < 4; i++) fill(x0 + 15 + i * 25, 50, 22, 24, "#2a2224", 60, 30);
+    const gx = x0 + 15;
+    const gw = CELL - 30;
+    const gy = 80;
+    const gh = 148;
+    const glassGrad = gMap.createLinearGradient(gx, gy, gx + gw, gy + gh);
+    glassGrad.addColorStop(0, "#5a4a46");
+    glassGrad.addColorStop(0.5, "#2a2022");
+    glassGrad.addColorStop(1, "#3a2c2a");
+    gMap.fillStyle = glassGrad;
+    gMap.fillRect(gx, gy, gw, gh + (door ? 22 : 0));
+    gPack.fillStyle = pack(70, 25);
+    gPack.fillRect(gx, gy, gw, gh + (door ? 22 : 0));
+    // Warm interior: brighter near the ceiling, shelves and pendants as silhouettes.
+    const glow = gEmis.createLinearGradient(0, gy, 0, gy + gh);
+    glow.addColorStop(0, "#ffd9a0");
+    glow.addColorStop(0.6, "#e8a060");
+    glow.addColorStop(1, "#5a3220");
+    gEmis.save();
+    gEmis.globalAlpha = 0.55 + r() * 0.45;
+    gEmis.fillStyle = glow;
+    gEmis.fillRect(gx, gy, gw, gh + (door ? 22 : 0));
+    gEmis.fillStyle = "#000";
+    for (let s = 0; s < 3; s++) gEmis.fillRect(gx + r() * gw * 0.6, gy + 60 + s * 26, gw * (0.2 + r() * 0.3), 5);
+    gEmis.globalAlpha = 1;
+    gEmis.fillStyle = "#fff0d0";
+    for (let p = 0; p < 3; p++) gEmis.fillRect(gx + 10 + p * 30, gy + 14, 4, 4);
+    for (let i = 0; i < 4; i++) gEmis.fillRect(x0 + 15 + i * 25, 50, 22, 24);
+    gEmis.restore();
+    gEmis.fillStyle = "rgba(0,0,0,0.6)";
+    for (let i = 0; i < 4; i++) gEmis.fillRect(x0 + 15 + i * 25, 50, 22, 3);
+    // Frames, mullion, kickplate (or the door).
+    gMap.fillStyle = "#1e1614";
+    gPack.fillStyle = pack(100, 120);
+    for (const c of [gMap, gPack]) {
+      c.fillRect(gx, gy, gw, 4);
+      c.fillRect(gx + gw / 2 - 2, gy, 4, gh + (door ? 22 : 0));
+      if (door) {
+        c.fillRect(gx + gw / 2 - 26, gy, 4, gh + 22);
+        c.fillRect(gx + gw / 2 + 22, gy, 4, gh + 22);
+        c.fillRect(gx + gw / 2 - 22, gy + 100, 44, 4);
+      }
+    }
+    if (!door) fill(gx, gy + gh, gw, 18, "#2a1e1a", 140, 160);
+    fill(x0, H - 10, CELL, 10, "#7a6a5c", 190, 220);
+  }
+  const packed = toTex(cPack, { srgb: false });
+  return { map: toTex(cMap), bumpMap: packed, roughnessMap: packed, emissiveMap: toTex(cEmis) };
+}
+
+/**
+ * Faded painted wall-sign atlas (2 x 2 cells) for old brick: colour bands, rings, stripes
+ * and sunbursts worn into the mortar. Purely abstract: no letters, logos or brands.
+ */
+export function ghostSignTexture({ seed = 71 } = {}) {
+  const S = 512;
+  const C = S / 2;
+  const [c, g] = makeCanvas(S, S);
+  const r = rng(seed);
+  const inks = ["#e8dcc0", "#b4553e", "#4c6a78", "#d8a24a", "#7a5a46", "#3e4a3a"];
+  for (let k = 0; k < 4; k++) {
+    const x0 = (k % 2) * C;
+    const y0 = Math.floor(k / 2) * C;
+    g.save();
+    g.translate(x0, y0);
+    g.fillStyle = inks[1 + (k % 4)];
+    g.fillRect(12, 12, C - 24, C - 24);
+    g.fillStyle = inks[0];
+    g.fillRect(22, 22, C - 44, C - 44);
+    if (k === 0) {
+      for (let i = 0; i < 3; i++) {
+        g.fillStyle = inks[1 + i];
+        g.fillRect(22, 40 + i * 42, C - 44, 26);
+      }
+      g.strokeStyle = inks[2];
+      g.lineWidth = 8;
+      for (const rad of [28, 44]) {
+        g.beginPath();
+        g.arc(C / 2, C - 62, rad, 0, Math.PI * 2);
+        g.stroke();
+      }
+    } else if (k === 1) {
+      g.fillStyle = inks[3];
+      for (let i = -4; i < 10; i++) {
+        g.beginPath();
+        g.moveTo(22 + i * 26, C - 22);
+        g.lineTo(36 + i * 26, C - 22);
+        g.lineTo(36 + i * 26 + 120, 22);
+        g.lineTo(22 + i * 26 + 120, 22);
+        g.fill();
+      }
+      g.fillStyle = inks[0];
+      g.fillRect(50, 80, C - 100, 70);
+      g.fillStyle = inks[1];
+      g.beginPath();
+      g.moveTo(70, 115);
+      g.lineTo(C - 90, 92);
+      g.lineTo(C - 70, 115);
+      g.lineTo(C - 90, 138);
+      g.fill();
+    } else if (k === 2) {
+      g.fillStyle = inks[3];
+      for (let i = 0; i < 12; i++) {
+        const a0 = Math.PI + (i * Math.PI) / 12;
+        g.beginPath();
+        g.moveTo(C / 2, C - 40);
+        g.arc(C / 2, C - 40, C * 0.42, a0, a0 + Math.PI / 24);
+        g.fill();
+      }
+      g.fillStyle = inks[1];
+      g.fillRect(22, C - 40, C - 44, 18);
+    } else {
+      for (let i = 0; i < 6; i++) {
+        for (let j = 0; j < 6; j++) {
+          if ((i + j) % 2) continue;
+          g.fillStyle = inks[2 + ((i * j) % 3)];
+          g.fillRect(30 + i * 33, 30 + j * 33, 30, 30);
+        }
+      }
+    }
+    // Wear: mortar lines and flaking paint show through.
+    g.globalCompositeOperation = "destination-out";
+    g.fillStyle = "rgba(0,0,0,0.5)";
+    for (let y = 0; y < C; y += 4) g.fillRect(0, y, C, 1);
+    for (let i = 0; i < 1600; i++) {
+      g.fillStyle = `rgba(0,0,0,${0.3 + r() * 0.7})`;
+      g.fillRect(r() * C, r() * C, 2 + r() * 10, 1 + r() * 5);
+    }
+    g.restore();
+  }
+  return toTex(c, { clamp: true });
+}
+
+/** Marquee face for the live-music rooms: bulbs round a blank warm field (no lettering). */
+export function marqueeTexture() {
+  const W = 256;
+  const H = 64;
+  const [c, g] = makeCanvas(W, H);
+  g.fillStyle = "#2a1a14";
+  g.fillRect(0, 0, W, H);
+  const field = g.createLinearGradient(0, 14, 0, H - 14);
+  field.addColorStop(0, "#f4c27a");
+  field.addColorStop(1, "#c8743e");
+  g.fillStyle = field;
+  g.fillRect(16, 16, W - 32, H - 32);
+  g.fillStyle = "#fff1c8";
+  for (let x = 8; x < W; x += 12) {
+    for (const y of [8, H - 8]) {
+      g.beginPath();
+      g.arc(x, y, 3, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  for (let y = 20; y < H - 12; y += 12) {
+    for (const x of [8, W - 8]) {
+      g.beginPath();
+      g.arc(x, y, 3, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  return toTex(c, { clamp: true });
 }
 
 // Pebbled amp tolex with fine leather-like grain.

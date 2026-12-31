@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
+import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBounds, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
@@ -352,6 +352,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     groundAt,
     colliders: buildingAABBs,
     cameraColliders: cameraAABBs,
+    bounds: cityWalkBounds,
     reducedMotion,
     onTap,
   });

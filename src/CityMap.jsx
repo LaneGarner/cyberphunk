@@ -9,6 +9,7 @@ import {
   MAP_RADIUS,
   MAP_RESERVED,
   MAP_STREETS,
+  MAP_WATER,
   RECORD_RADIUS,
   ROAD_RING,
   ROAD_RING_WIDTH,
@@ -62,6 +63,11 @@ const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
         <g fill={palette.originTeal} opacity={detail ? 0.45 : 0.5}>
           {MAP_PARKS.map((b) => (
             <rect key={b.id} {...rectOf(b)} />
+          ))}
+        </g>
+        <g fill={palette.seafoam} opacity={detail ? 0.5 : 0.45}>
+          {MAP_WATER.map((b, i) => (
+            <rect key={i} {...rectOf(b)} />
           ))}
         </g>
         <g fill={palette.duskPlum} opacity={detail ? 0.55 : 0.4}>

@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { brickTexture, concreteTexture } from "./textures.js";
+import { concreteTexture } from "./textures.js";
 import { ALLEY, SHOP, CLUB, STATION, PIER, PAWN } from "./spaces.js";
+import { BAY_W, FLOOR_H, Buckets, getBuildingKit } from "./buildings.js";
 
 // Closed buildings around every space, in each space's design coordinates. Spaces that
 // were already buildings (record shop, club, pawn shop) keep their own walls and roof;
@@ -165,10 +166,35 @@ export const shellColliders = Object.fromEntries(
 const ROOF_Y = { "noodle-alley": SPACE_CEILINGS["noodle-alley"] };
 const ROOF_BOX = { "noodle-alley": box(ALLEY.minX - 0.2, ALLEY.maxX + 0.2, 4.6, 32.4) };
 
-function facade(style) {
-  if (style === "concrete") return new THREE.MeshStandardMaterial({ map: concreteTexture({ repeat: [8, 2], seed: 401 }), color: "#9a867c", roughness: 0.85 });
-  if (style === "stone") return new THREE.MeshStandardMaterial({ map: concreteTexture({ repeat: [6, 3], seed: 402 }), color: "#7e6e68", roughness: 0.8 });
-  return new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#6e3e34", seed: 403, repeat: [8, 3] }), roughness: 0.86 });
+// Exterior skins matching the city's blocks: KC red brick, art deco stone for the station
+// hall, Austin limestone for the pier hall. Outward faces get the windowed facade, inward
+// faces the same masonry without windows, wall tops a stone coping.
+const SKIN = { brick: "brick", concrete: "deco", stone: "limestone" };
+const TINT = { brick: "#f0d8cc", concrete: "#ffffff", stone: "#f6ecdc" };
+const EPS = 0.01;
+
+const inSlab = (s, x, y, z) => x > s.minX + 1e-4 && x < s.maxX - 1e-4 && y > s.minY + 1e-4 && y < s.maxY - 1e-4 && z > s.minZ + 1e-4 && z < s.maxZ - 1e-4;
+
+// Faces that lie flat against another slab of the same shell (corner ends) are skipped so
+// two differently mapped faces never fight on one plane.
+function wallFaces(s, all, interior, K, skin) {
+  const facade = { mat: K.facade[skin], map: { kind: "fit", bay: BAY_W, floor: FLOOR_H, base: 0 } };
+  const plain = { mat: K.plain[skin], map: { kind: "world", su: BAY_W * 4, sv: FLOOR_H * 6 } };
+  const cy = (s.minY + s.maxY) / 2;
+  const sides = {
+    minX: { out: s.minX <= interior.minX + EPS, p: [s.minX, cy, (s.minZ + s.maxZ) / 2], n: [-1, 0, 0] },
+    maxX: { out: s.maxX >= interior.maxX - EPS, p: [s.maxX, cy, (s.minZ + s.maxZ) / 2], n: [1, 0, 0] },
+    minZ: { out: s.minZ <= interior.minZ + EPS, p: [(s.minX + s.maxX) / 2, cy, s.minZ], n: [0, 0, -1] },
+    maxZ: { out: s.maxZ >= interior.maxZ - EPS, p: [(s.minX + s.maxX) / 2, cy, s.maxZ], n: [0, 0, 1] },
+  };
+  const faces = {};
+  for (const [key, f] of Object.entries(sides)) {
+    const [x, y, z] = [f.p[0] - f.n[0] * 0.02, f.p[1], f.p[2] - f.n[2] * 0.02];
+    if (all.some((o) => o !== s && inSlab(o, x, y, z))) continue;
+    faces[key] = f.out && s.minY === 0 ? facade : plain;
+  }
+  if (s.minY > 0) faces.bottom = plain;
+  return faces;
 }
 
 function addBox(parent, mat, s, cast = true) {
@@ -187,9 +213,28 @@ export function buildShell(slug) {
   const spec = SHELL_SPECS[slug];
   const group = new THREE.Group();
   group.name = `${slug}-shell`;
-  const wallMat = facade(spec?.style ?? "brick");
+  const style = spec?.style ?? "brick";
+  const skin = SKIN[style];
+  const K = getBuildingKit();
+  const B = new Buckets(K);
   const roofMat = new THREE.MeshStandardMaterial({ color: "#2e2426", roughness: 0.82, metalness: 0.1 });
-  for (const s of slabs) addBox(group, s.roof ? roofMat : wallMat, s);
+  const interior = SPACE_INTERIORS[slug];
+  const walls = slabs.filter((s) => !s.roof);
+  const H = ROOF_Y[slug] ?? spec.height;
+  for (const s of slabs) {
+    if (s.roof) {
+      addBox(group, roofMat, s);
+      continue;
+    }
+    const faces = wallFaces(s, walls, interior, K, skin);
+    if (s.maxY !== H) faces.top = faces.top ?? { mat: K.plain[skin], map: { kind: "world" } };
+    B.box(s, faces, TINT[style]);
+  }
+  // Stone coping on every full-height wall (a low parapet once the roof hides), wide
+  // enough to cover the roof slab's lip.
+  const copings = walls.filter((s) => s.maxY === H).map((s) => ({ minX: s.minX - 0.18, maxX: s.maxX + 0.18, minZ: s.minZ - 0.18, maxZ: s.maxZ + 0.18, minY: H, maxY: H + 0.45 }));
+  for (const c of copings) B.solid(c, K.trim, "#e6d8c0", { kind: "world", su: 3, sv: 3 }, true);
+  group.add(B.group(`${slug}-shell-walls`));
 
   const roof = new THREE.Group();
   roof.name = `${slug}-shell-roof`;

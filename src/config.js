@@ -36,8 +36,8 @@ export const cameraConfig = {
   minPitch: 0.16,
   maxPitch: 1.15,
   minHeightAbovePlayer: 1.5,
-  // Safety net only: the city is closed by a ring of perimeter blocks (cityLayout.js
-  // CITY_EDGE), whose corners sit inside this radius, so walking always ends at a wall.
+  // Radial walk bound for realms without their own. The city passes its own clamp instead
+  // (cityLayout.js WALK_LIMIT: the rounded line where the edge fade reaches full black).
   bounds: 230,
   far: 1500,
   dragThresholdPx: 6,
