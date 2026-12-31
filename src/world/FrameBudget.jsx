@@ -15,6 +15,25 @@ export function FrameBudget() {
   const invalidate = useThree((s) => s.invalidate);
 
   useEffect(() => {
+    const canvas = get().gl?.domElement;
+    if (!canvas) return undefined;
+    const onLost = (e) => {
+      e.preventDefault();
+      window.__contextLost = true;
+    };
+    const onRestored = () => {
+      window.__contextLost = false;
+      invalidate();
+    };
+    canvas.addEventListener("webglcontextlost", onLost, false);
+    canvas.addEventListener("webglcontextrestored", onRestored, false);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", onRestored);
+    };
+  }, [get, invalidate]);
+
+  useEffect(() => {
     let lastActive = performance.now();
     let timer = 0;
     let mode = "full";

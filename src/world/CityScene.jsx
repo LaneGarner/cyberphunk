@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
+import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
 import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
@@ -245,7 +245,7 @@ export function SunsetEnv({ intensity = 1, sky = null }) {
   return null;
 }
 
-export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, enabledRef = null }) {
+export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, enabledRef = null, activeRef = null }) {
   const { gl, scene, camera, size } = useThree();
   const passes = useMemo(() => {
     const composer = new EffectComposer(gl);
@@ -297,6 +297,7 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, ena
   // Before Launch only the intro star field is drawn (IntroSky); the city stays hidden.
   useFrame(() => {
     if (intro.phase === "pre") return;
+    if (activeRef && !activeRef.current) return;
     if (enabledRef && !enabledRef.current) {
       gl.render(scene, camera);
       return;
@@ -348,10 +349,12 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
-  const world = useMemo(() => buildCityWorld(), []);
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
+  const world = useMemo(() => getCityWorld(), []);
   const qualityScaler = useMemo(() => createQualityScaler(), []);
-  const bloomEnabledRef = useRef(true);
+  const bloomEnabledRef = useRef(true)
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const weatherRef = useRef(weatherVisuals(CLEAR_WEATHER));
   const trainRidingRef = useRef(false);
   const trainClockRef = useRef(0);
@@ -429,7 +432,8 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   useEffect(() => {
     world.root.updateMatrixWorld(true);
     limitSmallShadowCasters(world.root);
-    return () => disposeObject(world.root);
+    // Do not dispose the city when leaving for the hidden world or origin room.
+    return undefined;
   }, [world]);
 
   // Time-of-day sky from the visitor's clock (?time=HH:MM pins it for testing). Lights,
@@ -791,12 +795,22 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     };
   }, [rig.api, rig.state, placeTracker, applyPlace]);
 
+  const wasActive = useRef(active);
   useEffect(() => {
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    if (!resumed || !spawn?.position) return;
+    exposedApi.teleport(spawn.position[0], spawn.position[1]);
+    if (spawn.dist) exposedApi.setView?.({ dist: spawn.dist, yaw: spawn.yaw, pitch: spawn.pitch });
+  }, [active, spawn, exposedApi]);
+
+  useEffect(() => {
+    if (!active) return undefined;
     if (rigRef) rigRef.current = exposedApi;
     return () => {
       if (rigRef && rigRef.current === exposedApi) rigRef.current = null;
     };
-  }, [exposedApi, rigRef]);
+  }, [exposedApi, rigRef, active]);
 
   level.current = rig.state;
 
@@ -809,6 +823,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   }, [shot, rig.api, rig.state]);
 
   useFrame((frameState, rawDelta) => {
+    if (!activeRef.current) return;
     const { camera, gl } = frameState;
     const dt = Math.min(rawDelta, 0.05);
     // Phase 14: Automatic live-FPS mobile/desktop quality scaling
@@ -1196,8 +1211,9 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     <>
       <fogExp2 ref={fogRef} attach="fog" args={[initialFog, FOG_DENSITY]} />
       <SunsetEnv sky={envSky} />
-      <hemisphereLight ref={hemiRef} args={["#f0b08e", "#2c1a22", 1.05]} />
+      <hemisphereLight visible={active} ref={hemiRef} args={["#f0b08e", "#2c1a22", 1.05]} />
       <directionalLight
+        visible={active}
         ref={sunRef}
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -1208,18 +1224,18 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
         shadow-camera-far={220}
         shadow-bias={-0.0004}
       />
-      <pointLight ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
-      <pointLight ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
-      <primitive object={world.root} />
-      <primitive object={precip.pts} />
-      <primitive object={rideMeshes.group} />
-      <primitive object={bballVis.group} />
-      <PlayerFigure ref={rig.figure} scale={1.45} />
+      <pointLight visible={active} ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
+      <pointLight visible={active} ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
+      <primitive object={world.root} visible={active} />
+      <primitive object={precip.pts} visible={active} />
+      <primitive object={rideMeshes.group} visible={active} />
+      <primitive object={bballVis.group} visible={active} />
+      <group visible={active}><PlayerFigure ref={rig.figure} scale={1.45} /></group>
       <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <ringGeometry args={[0.45, 0.65, 32]} />
         <meshBasicMaterial color={palette.cream} transparent opacity={0.75} />
       </mesh>
-      <BloomPost enabledRef={bloomEnabledRef} />
+      <BloomPost enabledRef={bloomEnabledRef} activeRef={activeRef} />
     </>
   );
 }

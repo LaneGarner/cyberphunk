@@ -40,9 +40,9 @@ test("audio unlock runs synchronously in the launch click handler before await",
   assert.match(app, /touchend/);
 });
 
-test("desktop joystick is on the bottom right beside the zoom buttons", () => {
+test("desktop joystick is on the bottom left", () => {
   const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
   const rule = css.slice(css.indexOf(".joystick {"), css.indexOf(".knob {"));
-  assert.match(rule, /right:\s*calc/);
-  assert.equal(/left:\s*max\(1\.25rem/.test(rule), false);
+  assert.match(rule, /left:\s*max\(1\.25rem/);
+  assert.equal(/right:\s*calc/.test(rule), false);
 });

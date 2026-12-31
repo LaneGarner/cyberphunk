@@ -872,3 +872,12 @@ export function disposeObject(root) {
   resetInstrumentMaterials();
   resetBuildingKit();
 }
+
+// Keep one city world alive across realm switches. Leaving the city used to dispose
+// the whole scene, and coming back rebuilt it and recompiled every shader, which
+// froze phones. The cached world is reused instead.
+let cachedCityWorld = null;
+export function getCityWorld() {
+  if (!cachedCityWorld) cachedCityWorld = buildCityWorld();
+  return cachedCityWorld;
+}

@@ -188,7 +188,8 @@ body,
 
 .joystick {
   position: fixed;
-  right: calc(max(1rem, env(safe-area-inset-right)) + 3.85rem);
+  left: max(1.25rem, env(safe-area-inset-left));
+  right: auto;
   bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--dev-bottom-inset, 0px));
   z-index: 5;
   display: flex;

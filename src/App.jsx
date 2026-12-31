@@ -153,6 +153,7 @@ export default function App() {
   const [playState, setPlayState] = useState(null);
   const [playPrompt, setPlayPrompt] = useState(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
+  const [cityKept] = useState(true);
   const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
   // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
   const [unlocked, setUnlocked] = useState(() => {
@@ -325,7 +326,7 @@ export default function App() {
         gl={{ antialias: true, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
       >
         <FrameBudget />
-        {realm === "city" && (
+        {(realm === "city" || cityKept) && (
           <CityScene
             reducedMotion={reducedMotion}
             paused={paused}
@@ -340,6 +341,7 @@ export default function App() {
             onPlayPrompt={setPlayPrompt}
             onReady={markSceneReady}
             rigRef={rigRef}
+            active={realm === "city"}
           />
         )}
         {realm === "hidden" && <HiddenWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
