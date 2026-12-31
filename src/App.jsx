@@ -6,9 +6,11 @@ import CityScene from "./world/CityScene.jsx";
 import HiddenWorld from "./world/HiddenWorld.jsx";
 import OriginWorld from "./world/OriginWorld.jsx";
 import { IntroSky } from "./world/IntroSky.jsx";
+import { FrameBudget } from "./world/FrameBudget.jsx";
+import { cappedPixelRatio, isCoarsePointer } from "./world/frameBudget.js";
 import { beginFlight, resetIntro } from "./world/intro.js";
 import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
-import { preloadAudio, startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
+import { preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
 import { CityMap } from "./CityMap.jsx";
@@ -207,7 +209,20 @@ export default function App() {
 
   const togglePlayback = useCallback(() => setPaused((p) => !p), []);
 
+
+  useEffect(() => {
+    const unlock = () => unlockAudioGesture();
+    window.addEventListener("touchend", unlock, { passive: true });
+    window.addEventListener("pointerup", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("touchend", unlock);
+      window.removeEventListener("pointerup", unlock);
+    };
+  }, []);
+
   const handleStart = async () => {
+    // iOS unlock must run synchronously in this gesture, before any await.
+    unlockAudioGesture();
     if (starting || started) return;
     setStarting(true);
     try {
@@ -305,10 +320,11 @@ export default function App() {
     <main className={unlocked ? "stage" : "stage stage--intro"}>
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={[1, cappedPixelRatio(typeof window !== "undefined" ? window.devicePixelRatio : 1, { coarse: isCoarsePointer() })]}
         camera={{ fov: 44, near: 0.1, far: cameraConfig.far, position: [8, 34, 90] }}
         gl={{ antialias: true, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
       >
+        <FrameBudget />
         {realm === "city" && (
           <CityScene
             reducedMotion={reducedMotion}
@@ -342,6 +358,7 @@ export default function App() {
                 type="button"
                 className="start-button start-button--ready launch-word launch-word--kerned"
                 aria-label="enter cyberphunk"
+                onPointerUp={() => unlockAudioGesture()}
                 onClick={handleStart}
                 disabled={starting}
                 aria-busy={starting}

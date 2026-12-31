@@ -215,7 +215,66 @@ const baseAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...di
 const poleAndTrunkCylinders = [
   ...lampSpots().map(([x, z]) => ({ shape: "cylinder", kind: "lamp", x, z, radius: 0.18, height: 5.5, minX: x - 0.18, maxX: x + 0.18, minZ: z - 0.18, maxZ: z + 0.18 })),
 ];
+/** Walkable roof slabs. minY keeps them from blocking the room below; height is the walkable top. */
+export const roofSlabs = [];
+for (const [slug, ceil] of Object.entries(spaceCeilings)) {
+  if (ceil == null) continue;
+  const boxes = spaceExtents[slug]?.length ? spaceExtents[slug] : [];
+  for (const b of boxes) {
+    roofSlabs.push({
+      minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
+      height: ceil,
+      minY: ceil - 0.4,
+      roof: true,
+      slug,
+    });
+  }
+}
+// Station tunnel annex roofs sit a little below the hall roof.
+roofSlabs.push(
+  { minX: 56.6, maxX: 81, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
+  { minX: 119, maxX: 143.4, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
+);
+// Elevated loop viaduct deck and station platforms, top at TRACK_Y.
+const TRACK_TOP = 7.4;
+roofSlabs.push(
+  { minX: 98.4, maxX: 101.6, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: -101.6, maxX: -98.4, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: -101.6, maxX: 101.6, minZ: 96.4, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: -101.6, maxX: 101.6, minZ: -99.6, maxZ: -96.4, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: 89.5, maxX: 103.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+  { minX: -103.5, maxX: -89.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+  { minX: -1.6, maxX: 1.6, minZ: 87.5, maxZ: 101.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+  { minX: -1.6, maxX: 1.6, minZ: -101.5, maxZ: -87.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+);
+// Station canopies above the platforms.
+const CANOPY_TOP = TRACK_TOP + 3.1 + 0.08;
+roofSlabs.push(
+  { minX: 90.5, maxX: 102.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+  { minX: -102.5, maxX: -90.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+  { minX: -1.4, maxX: 1.4, minZ: 88.5, maxZ: 100.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+  { minX: -1.4, maxX: 1.4, minZ: -100.5, maxZ: -88.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+);
+// Overhead arcade beams.
+const arcade = [
+  { x: 70, z: 19, len: 10, rot: 0 },
+  { x: 94, z: 24, len: 14, rot: 0 },
+  { x: -78, z: -52, len: 14, rot: 1 },
+  { x: -102, z: -78, len: 16, rot: 0 },
+  { x: 97, z: -78, len: 16, rot: 0 },
+  { x: 48, z: 94, len: 14, rot: 0 },
+];
+for (const a of arcade) {
+  const half = a.len / 2;
+  const thick = 0.2;
+  const top = 4.6 + 0.07;
+  if (a.rot) roofSlabs.push({ minX: a.x - thick, maxX: a.x + thick, minZ: a.z - half, maxZ: a.z + half, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
+  else roofSlabs.push({ minX: a.x - half, maxX: a.x + half, minZ: a.z - thick, maxZ: a.z + thick, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
+}
+
 export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS, ...poleAndTrunkCylinders];
+/** Player collision includes walkable roof slabs and loop-train support columns. Camera list stays unchanged. */
+export const playerColliders = [...buildingAABBs, ...roofSlabs, ...LOOP_TRAIN_COLLIDERS];
 
 /** Camera clamping keeps small stage gear colliders separate so props do not snap the camera. */
 export const cameraAABBs = baseAABBs;

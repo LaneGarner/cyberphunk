@@ -47,7 +47,7 @@ import {
 import { cameraConfig, playerConfig } from "../config.js";
 import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
 import { clampToPaddleWater } from "./rides.js";
-import { supportHeightAt } from "./collision.js";
+import { supportHeightAt, sweepVertical } from "./collision.js";
 import { waterAt, swimPose } from "./swim.js";
 
 const clamp = THREE.MathUtils.clamp;
@@ -394,7 +394,7 @@ export function usePlayerRig({
   const squashBody = useRef(null);
 
   useFrame((_, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.05);
+    const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 1 / 240), 0.05) : 1 / 60;
     const p = state.pos;
     const k = input.keys;
     const shot = state.shot;
@@ -518,6 +518,12 @@ export function usePlayerRig({
         }
         vx = (p.x - x0) / dt;
         vz = (p.z - z0) / dt;
+        if (!Number.isFinite(vx)) vx = 0;
+        if (!Number.isFinite(vz)) vz = 0;
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) {
+          p.x = Number.isFinite(x0) ? x0 : 0;
+          p.z = Number.isFinite(z0) ? z0 : 0;
+        }
         if (jump.air) {
           jump.carryX = vx;
           jump.carryZ = vz;
@@ -551,9 +557,26 @@ export function usePlayerRig({
         state.groundY = sp.y;
         p.y += (sp.y - p.y) * Math.min(1, dt * 10);
       } else {
+        const prevY = p.y;
         const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY });
         landed = res.landed;
-        if (jump.air) {
+        if (jump.air || res.landed) {
+          const swept = sweepVertical(p.x, p.z, prevY, res.y, colliders, colRadius);
+          if (swept.landed && res.y <= swept.y + 0.02) {
+            res.y = swept.y;
+            res.landed = true;
+            jump.air = false;
+            jump.vy = 0;
+            landed = true;
+          } else if (swept.hitCeiling) {
+            res.y = swept.y;
+            jump.vy = Math.min(jump.vy, 0);
+          }
+        }
+        if (!jump.air && landed) {
+          p.y = res.y;
+          state.groundY = res.y;
+        } else if (jump.air) {
           p.y = res.y;
           state.groundY = floorY;
           if (wVol && jump.vy < 0 && p.y <= wVol.surfaceY) {
@@ -576,8 +599,9 @@ export function usePlayerRig({
       const spec = rides.activeSpec;
       const prevFacing = state._prevRideFacing ?? state.facing;
       let df = state.facing - prevFacing;
-      while (df > Math.PI) df -= Math.PI * 2;
-      while (df < -Math.PI) df += Math.PI * 2;
+      if (!Number.isFinite(df)) df = 0;
+      for (let wi = 0; wi < 8 && df > Math.PI; wi++) df -= Math.PI * 2;
+      for (let wi = 0; wi < 8 && df < -Math.PI; wi++) df += Math.PI * 2;
       state._prevRideFacing = state.facing;
       const targetLean = spec?.leanMax ? Math.max(-spec.leanMax, Math.min(spec.leanMax, -df * 6)) : 0;
       state._rideLean = (state._rideLean ?? 0) + (targetLean - (state._rideLean ?? 0)) * Math.min(1, dt * 8);

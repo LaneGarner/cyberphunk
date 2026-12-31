@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { intro, advanceIntro, introProgress, flightOverlay, finishIntro, originalStarData } from "./intro.js";
+import { warmRenderer } from "./warmup.js";
 
 const vertexShader = `
   uniform float time;
@@ -133,8 +134,7 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
     const id = schedule(() => {
       if (cancelled) return;
       if (intro.phase !== "pre") { done(); return; }
-      if (typeof gl.compileAsync === "function") gl.compileAsync(scene, camera).catch(() => {}).finally(done);
-      else { try { gl.compile(scene, camera); } catch {} done(); }
+      warmRenderer(gl, scene, camera).catch(() => {}).finally(done);
     });
     return () => { cancelled = true; cancel(id); };
   }, [gl, scene, camera, onShadersReady]);

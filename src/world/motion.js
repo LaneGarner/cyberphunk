@@ -136,7 +136,14 @@ export function clickWalkFraction(tapFrac, keys, walkFrac) {
  * between so stairs taken at speed behave like stairs taken slowly.
  */
 export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radius, stepHeight, bounds, airborne = false, maxStep = MAX_SUBSTEP }) {
-  const n = Math.max(1, Math.ceil(Math.hypot(sx, sz) / maxStep));
+  if (!Number.isFinite(sx) || !Number.isFinite(sz) || !Number.isFinite(p.x) || !Number.isFinite(p.z)) {
+    if (!Number.isFinite(p.x)) p.x = 0;
+    if (!Number.isFinite(p.z)) p.z = 0;
+    return;
+  }
+  const dist = Math.hypot(sx, sz);
+  // Cap substeps so a huge or infinite step cannot freeze the frame.
+  const n = Math.min(240, Math.max(1, Math.ceil(dist / maxStep)));
   const dx = sx / n;
   const dz = sz / n;
   for (let i = 0; i < n; i++) {

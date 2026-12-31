@@ -6,10 +6,11 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
+import { buildCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
 import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
+import { cappedPixelRatio, isCoarsePointer, shadowExtentForDistance } from "./frameBudget.js";
 import { stepTrainBoarding, trainStateAt } from "./loopTrain.js";
 import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
@@ -270,6 +271,29 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, ena
   useEffect(() => {
     passes.composer.setSize(size.width, size.height);
   }, [passes, size]);
+  // Warm bloom shaders offscreen while the launch screen is still up.
+  useEffect(() => {
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled || intro.phase !== "pre") return;
+      const prev = gl.getRenderTarget();
+      const rt = new THREE.WebGLRenderTarget(8, 8);
+      try {
+        passes.composer.renderToScreen = false;
+        gl.setRenderTarget(rt);
+        passes.composer.render();
+      } catch {}
+      passes.composer.renderToScreen = true;
+      gl.setRenderTarget(prev);
+      rt.dispose();
+    };
+    const id = window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 600 }) : setTimeout(warm, 120);
+    return () => {
+      cancelled = true;
+      if (window.cancelIdleCallback) window.cancelIdleCallback(id);
+      else clearTimeout(id);
+    };
+  }, [gl, passes]);
   // Before Launch only the intro star field is drawn (IntroSky); the city stays hidden.
   useFrame(() => {
     if (intro.phase === "pre") return;
@@ -288,6 +312,42 @@ function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, dt * rate);
 }
 
+const _sunDir = new THREE.Vector3();
+
+
+// Tiny props cast shadows that are not visible, but they still cost a shadow draw.
+// Keep shadows on anything large enough to read on the ground.
+function limitSmallShadowCasters(root, minRadius = 0.35) {
+  const sphere = new THREE.Sphere();
+  let kept = 0;
+  let dropped = 0;
+  root.traverse((obj) => {
+    if (!obj.castShadow || !(obj.isMesh || obj.isInstancedMesh)) return;
+    const geo = obj.geometry;
+    if (!geo) return;
+    if (!geo.boundingSphere) geo.computeBoundingSphere();
+    if (!geo.boundingSphere) return;
+    sphere.copy(geo.boundingSphere).applyMatrix4(obj.matrixWorld);
+    let radius = sphere.radius;
+    if (obj.isInstancedMesh && obj.instanceMatrix) {
+      const m = new THREE.Matrix4();
+      const inst = new THREE.Sphere();
+      let maxR = 0;
+      for (let i = 0; i < obj.count; i++) {
+        obj.getMatrixAt(i, m);
+        inst.copy(geo.boundingSphere).applyMatrix4(m).applyMatrix4(obj.matrixWorld);
+        if (inst.radius > maxR) maxR = inst.radius;
+      }
+      radius = maxR || radius;
+    }
+    if (radius < minRadius) {
+      obj.castShadow = false;
+      dropped++;
+    } else kept++;
+  });
+  return { kept, dropped };
+}
+
 export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
   const qualityScaler = useMemo(() => createQualityScaler(), []);
@@ -298,11 +358,20 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const lightningRef = useRef(0);
   useEffect(() => {
     let alive = true;
-    const load = () => fetchLiveWeather({ search: window.location.search }).then((w) => { if (alive) weatherRef.current = weatherVisuals(w); });
+    const load = () => {
+      if (intro.phase !== "done") return;
+      fetchLiveWeather({ search: window.location.search }).then((w) => { if (alive) weatherRef.current = weatherVisuals(w); });
+    };
     load();
+    const wait = setInterval(() => {
+      if (intro.phase === "done") {
+        clearInterval(wait);
+        load();
+      }
+    }, 250);
     const off = subscribeEnvSettings(load);
     const id = setInterval(load, WEATHER_REFRESH_MS);
-    return () => { alive = false; off(); clearInterval(id); };
+    return () => { alive = false; off(); clearInterval(id); clearInterval(wait); };
   }, []);
   const precip = useMemo(() => {
     const N = 720;
@@ -357,7 +426,11 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     fadeElRef.current = el;
     return () => { el.remove(); fadeElRef.current = null; };
   }, []);
-  useEffect(() => () => disposeObject(world.root), [world]);
+  useEffect(() => {
+    world.root.updateMatrixWorld(true);
+    limitSmallShadowCasters(world.root);
+    return () => disposeObject(world.root);
+  }, [world]);
 
   // Time-of-day sky from the visitor's clock (?time=HH:MM pins it for testing). Lights,
   // fog, sky and night glow update in place about once a minute; the env map re-renders
@@ -531,7 +604,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     // A fresh Launch lands on the close view, whatever this session last saved for the city.
     ignoreSavedView: Boolean(spawn.fresh),
     groundAt,
-    colliders: buildingAABBs,
+    colliders: playerColliders,
     cameraColliders: cameraAABBs,
     bounds: cityWalkBounds,
     reducedMotion,
@@ -735,14 +808,16 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     level.current = rig.state;
   }, [shot, rig.api, rig.state]);
 
-  useFrame(({ camera, gl }, rawDelta) => {
+  useFrame((frameState, rawDelta) => {
+    const { camera, gl } = frameState;
     const dt = Math.min(rawDelta, 0.05);
     // Phase 14: Automatic live-FPS mobile/desktop quality scaling
-    if (intro.phase === "done") {
+    // Don't treat a deliberate idle/launch throttle as a slow device.
+    if (intro.phase === "done" && frameState.frameloop === "always") {
       const qRes = qualityScaler.step(rawDelta);
       if (qRes.changed) {
         const sp = qRes.spec;
-        gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, sp.dprMax));
+        gl.setPixelRatio(cappedPixelRatio(window.devicePixelRatio, { coarse: isCoarsePointer(), tierMax: sp.dprMax }));
         if (gl.shadowMap.enabled !== sp.shadows) {
           gl.shadowMap.enabled = sp.shadows;
           gl.shadowMap.needsUpdate = true;
@@ -1086,6 +1161,25 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     if (playPrompt !== lastPlayPromptRef.current) { lastPlayPromptRef.current = playPrompt; onPlayPrompt?.(playPrompt); }
     const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
     world.setStageGlow(playMode.applyGlowBoost(baseGlow));
+
+    const sun = sunRef.current;
+    if (sun) {
+      const target = sun.target;
+      _sunDir.copy(sun.position).sub(target.position);
+      if (_sunDir.lengthSq() > 1e-4) _sunDir.normalize();
+      target.position.set(p.x, p.y, p.z);
+      target.updateMatrixWorld();
+      sun.position.copy(target.position).addScaledVector(_sunDir, 110);
+      const extent = shadowExtentForDistance(rig.state.dist || 48);
+      const cam = sun.shadow.camera;
+      if (Math.abs(cam.right - extent) > 0.4) {
+        cam.left = -extent;
+        cam.right = extent;
+        cam.top = extent;
+        cam.bottom = -extent;
+        cam.updateProjectionMatrix();
+      }
+    }
 
     listener.mode = "city";
     listener.x = p.x;

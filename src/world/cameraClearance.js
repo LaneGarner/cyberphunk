@@ -86,6 +86,9 @@ export function slideAlongRay(origin, dir, want, boxes, way, { margin = CAMERA_M
  * choice doesn't flicker frame to frame.
  */
 export function clearOrbit({ head, yaw, pitch, dist, boxes, maxPitch, prev = null, margin = CAMERA_MARGIN, minGap = CAMERA_MIN_GAP }) {
+  if (!Number.isFinite(pitch) || !Number.isFinite(dist) || !Number.isFinite(yaw)) {
+    return { dist: Number.isFinite(dist) ? dist : 8, pitch: Number.isFinite(pitch) ? pitch : 0.3, way: null };
+  }
   const dirAt = (p) => [Math.sin(yaw) * Math.cos(p), Math.sin(p), Math.cos(yaw) * Math.cos(p)];
   const d0 = dirAt(pitch);
   if (!boxAt(head[0] + d0[0] * dist, head[1] + d0[1] * dist, head[2] + d0[2] * dist, boxes, margin)) {
@@ -97,7 +100,7 @@ export function clearOrbit({ head, yaw, pitch, dist, boxes, maxPitch, prev = nul
   let best = null;
   let bestCost = Infinity;
   const top = Math.max(pitch, maxPitch);
-  for (let p = pitch; ; p = Math.min(top, p + PITCH_STEP)) {
+  for (let p = pitch, guard = 0; guard < 80; guard++, p = Math.min(top, p + PITCH_STEP)) {
     const dir = dirAt(p);
     for (const way of ["pull", "push"]) {
       const t = slideAlongRay(head, dir, dist, boxes, way, { margin, minGap });

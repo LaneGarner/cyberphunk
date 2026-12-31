@@ -33,6 +33,7 @@ import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, sm
 import { SPACE_CEILINGS } from "../world/shells.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
 import { createSeamlessDroneBuffer } from "./droneBuffer.js";
+import { intro } from "../world/intro.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
 const STEPS = 32;
@@ -44,6 +45,7 @@ export const listener = { mode: "city", x: 0, y: 0, z: 0, speed: 0, place: null,
 let engine = null;
 let starting = null;
 let paused = false;
+let pageHidden = false;
 let pauseToken = 0;
 let meterDb = -Infinity;
 let peakDb = -Infinity;
@@ -566,6 +568,8 @@ function wantedFiles() {
 }
 
 function watchFiles() {
+  // Keep song decode off the first entry zoom.
+  if (intro.phase !== "done") return;
   for (const url of wantedFiles()) requestFile(url);
 }
 
@@ -812,6 +816,37 @@ export function preloadAudio() {
   }
 }
 
+
+/**
+ * Unlock Web Audio inside a user gesture (iOS requires this).
+ * Must be called synchronously from pointerup/click/touchend, before any await.
+ */
+export function unlockAudioGesture() {
+  try {
+    if (typeof navigator !== "undefined" && navigator.audioSession) {
+      navigator.audioSession.type = "playback";
+    }
+  } catch {}
+  let raw = null;
+  try {
+    raw = Tone.getContext().rawContext;
+  } catch {
+    return;
+  }
+  if (!raw) return;
+  if (raw.state === "suspended" || raw.state === "interrupted") {
+    try { raw.resume(); } catch {}
+  }
+  try {
+    const buf = raw.createBuffer(1, 1, raw.sampleRate || 22050);
+    const src = raw.createBufferSource();
+    src.buffer = buf;
+    src.connect(raw.destination);
+    src.start(0);
+  } catch {}
+  try { Tone.start(); } catch {}
+}
+
 export function startAudio() {
   if (engine) return Promise.resolve(engine);
   if (starting) return starting;
@@ -833,7 +868,7 @@ export function startAudio() {
     // AudioContext watchdog: recover cleanly from tab switch, iOS interruption, or device change.
     const rawCtx = Tone.getContext().rawContext;
     const recoverAudio = () => {
-      if (paused) return;
+      if (paused || pageHidden) return;
       if (typeof document !== "undefined" && document.hidden) return;
       if (rawCtx.state === "suspended" || rawCtx.state === "interrupted") {
         rawCtx.resume().catch(() => {});
@@ -926,6 +961,23 @@ function tick() {
   for (const s of engine.peakBuffer) if (Math.abs(s) > peak) peak = Math.abs(s);
   samplePeakDb = peak > 0 ? gainToDb(peak) : -Infinity;
   if (samplePeakDb > maxSamplePeakDb) maxSamplePeakDb = samplePeakDb;
+}
+
+
+/** Suspend the audio context while the tab is hidden, and resume it when the tab is visible again. */
+export function setPageHidden(hidden) {
+  pageHidden = Boolean(hidden);
+  if (!engine) return;
+  const rawCtx = Tone.getContext().rawContext;
+  if (pageHidden) {
+    if (rawCtx.state === "running") rawCtx.suspend().catch(() => {});
+    return;
+  }
+  if (paused) return;
+  if (rawCtx.state === "suspended" || rawCtx.state === "interrupted") rawCtx.resume().catch(() => {});
+  const transport = Tone.getTransport();
+  if (transport.state !== "started") transport.start();
+  engine.drone?.synth?.gate?.ensureRunning?.();
 }
 
 export function setPaused(next) {
