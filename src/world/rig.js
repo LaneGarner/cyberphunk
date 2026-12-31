@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { input, pollKeys, consumeHop, disarmHop } from "./input.js";
+import { input, pollKeys, consumeJump, disarmHop } from "./input.js";
 import { boxAt, springArmTarget, stepSpringArm, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
 import {
   keySpeedFraction,
   moveWithSubsteps,
   hopPhysics,
   createHop,
-  startHop,
-  stepHop,
+  createJump,
+  triggerJump,
+  stepJump,
+  JUMP_VY,
+  JUMP_GRAVITY,
   stepSquash,
   wheelZoomLog,
   recordTap,
@@ -40,6 +43,7 @@ import {
 import { cameraConfig, playerConfig } from "../config.js";
 import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
 import { clampToPaddleWater } from "./rides.js";
+import { supportHeightAt } from "./collision.js";
 
 const clamp = THREE.MathUtils.clamp;
 
@@ -151,6 +155,7 @@ export function usePlayerRig({
       vx: 0,
       vz: 0,
       hop: createHop(),
+      jump: createJump(),
       shot: null,
       look: DEFAULT_LOOK,
       tLook: DEFAULT_LOOK,
@@ -327,6 +332,7 @@ export function usePlayerRig({
         state.pos.set(x, gy, z);
         state.groundY = state.pos.y;
         state.hop = createHop();
+        state.jump = createJump();
         state.look = state.tLook = DEFAULT_LOOK;
         input.target = null;
       },
@@ -384,6 +390,7 @@ export function usePlayerRig({
     const k = input.keys;
     const shot = state.shot;
     const hop = state.hop;
+    const jump = state.jump;
     let vx = 0;
     let vz = 0;
     let movingBack = false;
@@ -418,7 +425,10 @@ export function usePlayerRig({
       }
 
       const rideSpec = rides?.activeSpec ?? null;
-      if (consumeHop() && (!rideSpec || rideSpec.hopEnabled)) startHop(hop, hopPhys.speed, state.vx, state.vz);
+      const jumpCount = consumeJump();
+      if (jumpCount > 0 && !rideSpec) {
+        for (let ji = 0; ji < jumpCount; ji++) triggerJump(jump, state.vx, state.vz, { vy: JUMP_VY });
+      }
 
       let dx = 0;
       let dz = 0;
@@ -456,10 +466,9 @@ export function usePlayerRig({
         if (fromTarget) step = Math.min(step, len);
         sx = (dx / len) * step;
         sz = (dz / len) * step;
-      } else if (hop.air) {
-        // Airborne with no input: keep the takeoff momentum.
-        sx = hop.carryX * dt;
-        sz = hop.carryZ * dt;
+      } else if (jump.air) {
+        sx = jump.carryX * dt;
+        sz = jump.carryZ * dt;
       }
 
       if (sx !== 0 || sz !== 0) {
@@ -476,13 +485,14 @@ export function usePlayerRig({
             radius: playerConfig.radius * scale * 0.7,
             stepHeight: playerConfig.stepHeight,
             bounds,
+            airborne: jump.air,
           });
         }
         vx = (p.x - x0) / dt;
         vz = (p.z - z0) / dt;
-        if (hop.air) {
-          hop.carryX = vx;
-          hop.carryZ = vz;
+        if (jump.air) {
+          jump.carryX = vx;
+          jump.carryZ = vz;
         }
         if (fromTarget && (step >= len || Math.hypot(vx, vz) < 0.2 * speedFrac * runSpeed)) input.target = null;
       }
@@ -491,20 +501,33 @@ export function usePlayerRig({
     state.vz = vz;
 
     let landed = false;
+    const rideSpecNow = rides?.activeSpec ?? null;
+    const colRadius = playerConfig.radius * scale * 0.7;
     if (shot) {
       if (hop.air || hop.squash) state.hop = createHop();
-    } else {
-      landed = stepHop(hop, dt, hopPhys.gravity);
-    }
-
-    const rideSpecNow = rides?.activeSpec ?? null;
-    if (rideSpecNow?.waterOnly) {
-      state.groundY = rideSpecNow.deckY;
-    } else {
+      if (jump.air) state.jump = createJump();
       const g = groundAt(p.x, p.z);
-      if (Math.abs(g - state.groundY) <= playerConfig.stepHeight + 0.05) state.groundY = g;
+      state.groundY = g;
+      p.y = g;
+    } else if (rideSpecNow?.waterOnly) {
+      state.jump = createJump();
+      state.groundY = rideSpecNow.deckY;
+      p.y += (state.groundY - p.y) * Math.min(1, dt * 14);
+    } else {
+      const baseG = groundAt(p.x, p.z);
+      const floorY = supportHeightAt(p.x, p.z, p.y, baseG, colliders, colRadius);
+      const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY });
+      landed = res.landed;
+      if (jump.air) {
+        p.y = res.y;
+        state.groundY = floorY;
+      } else {
+        state.groundY = floorY;
+        p.y += (state.groundY - p.y) * Math.min(1, dt * 18);
+      }
+      hop.air = jump.air;
+      hop.vy = jump.vy;
     }
-    p.y += (state.groundY - p.y) * Math.min(1, dt * 14);
 
     const moving = Math.hypot(vx, vz);
     state.speed += (moving - state.speed) * Math.min(1, dt * 6);

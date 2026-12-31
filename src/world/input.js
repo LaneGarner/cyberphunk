@@ -82,6 +82,20 @@ export function pollKeys(now) {
   keyTracker.prune(now);
 }
 
+let touchJumps = 0;
+export function queueTouchJump() {
+  if (input.enabled) touchJumps++;
+}
+export function consumeJump() {
+  if (!input.enabled) {
+    touchJumps = 0;
+    keyTracker.consumeJump();
+    return 0;
+  }
+  const n = keyTracker.consumeJump() + touchJumps;
+  touchJumps = 0;
+  return n;
+}
 export function consumeHop() {
   return keyTracker.consumeHop() && input.enabled;
 }

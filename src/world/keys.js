@@ -16,6 +16,7 @@ export const MOVE_KEYS = {
 // E is the context key: a registered context action (shoot, play / leave play) takes the
 // press; with none available it falls back to holding zoom in.
 export const CONTEXT_KEY = "KeyE";
+export const JUMP_KEY = "Space";
 
 export const HELD_KEYS = {
   ...MOVE_KEYS,
@@ -91,7 +92,7 @@ export const PAGE_ZOOM_KEYS = ["+", "=", "-", "_"];
  * so the page itself never zooms. The rig ignores zoom keys in first person.
  */
 export function blocksBrowserDefault(e) {
-  if (heldActionFor(e)) return true;
+  if (heldActionFor(e) || e.code === JUMP_KEY) return true;
   return (e.metaKey || e.ctrlKey) && !e.altKey && PAGE_ZOOM_KEYS.includes(e.key);
 }
 
@@ -162,6 +163,7 @@ export function createKeyTracker({ isMac = false } = {}) {
   const claimed = new Set(); // keys whose press a context action took; no held action until keyup
   let hop = null;
   let hopQueued = false;
+  let jumpQueued = 0;
 
   const initialLease = () => (timing.delay ? clamp(timing.delay * 1.2 + 150, 400, 2400) : META_LEASE_MS);
   const repeatLease = () => (timing.interval ? clamp(timing.interval * 2.5 + 60, 150, 1500) : META_REPEAT_LEASE_MS);
@@ -263,6 +265,7 @@ export function createKeyTracker({ isMac = false } = {}) {
     prune(now);
     const code = e.code;
     if (!code) return;
+    if (code === JUMP_KEY && !e.repeat) { jumpQueued++; }
     // Auto-repeats of keys already held are not new presses, so they never cancel a hop.
     if (!isCommand(code) && !e.repeat) hop = null;
     syncModifiers(e, now, true, code);
@@ -317,6 +320,11 @@ export function createKeyTracker({ isMac = false } = {}) {
       hopQueued = false;
       return q;
     },
+    consumeJump() {
+      const n = jumpQueued;
+      jumpQueued = 0;
+      return n;
+    },
     clear() {
       held.clear();
       presses.clear();
@@ -324,6 +332,7 @@ export function createKeyTracker({ isMac = false } = {}) {
       actions.clear();
       hop = null;
       hopQueued = false;
+      jumpQueued = 0;
     },
   };
 }
@@ -341,6 +350,7 @@ const KEY_NAMES = {
   NumpadSubtract: ["Num −", "Numpad minus"],
   Escape: ["Esc", "Escape"],
   Backquote: ["`", "Backtick"],
+  Space: ["Space", "Spacebar"],
 };
 
 /** Visible label and spoken name for a key code or character, with Mac or PC names. */
@@ -381,7 +391,7 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     { label: "Walk", ways: [{ keys: letters, join: " " }, { keys: arrows, join: " " }] },
     { label: "Run (hold while walking)", ways: run.map((k) => ({ keys: [k], join: "+" })) },
     { label: "Ultra speed (hold while walking)", ways: [{ keys: [cmd, run[0]], join: "+" }] },
-    { label: "Hop (tap, also while walking)", ways: [{ keys: [cmd], join: "+" }] },
+    { label: "Jump (press again in mid-air to boost higher)", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },
     { label: "Zoom in (third person)", ways: [...chordsOf(HELD_KEYS.zoomIn), { keys: [cmd, L(HELD_KEYS.zoomIn[0])], join: "+" }] },
     { label: "Zoom out (third person)", ways: [...chordsOf(HELD_KEYS.zoomOut), { keys: [cmd, L(HELD_KEYS.zoomOut[0])], join: "+" }] },
     { label: "Action: shoot, play or leave play mode (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
@@ -426,6 +436,7 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
       rows: [
         { label: "Walk (push farther to run; in first person, toward where you look)", ways: [{ keys: [word("Stick, bottom left")], join: "+" }] },
         { label: "Orbit the camera (look around in first person)", ways: [{ keys: [word("One-finger drag")], join: "+" }] },
+        { label: "Jump (tap again in mid-air to boost)", ways: [{ keys: [word("Jump button, bottom right")], join: "+" }] },
         { label: "Zoom (third person)", ways: [{ keys: [word("Pinch")], join: "+" }, { keys: [word("Zoom buttons, bottom right")], join: "+" }] },
         { label: "Walk to a spot", ways: [{ keys: [word("Tap the ground")], join: "+" }] },
         { label: "Jog, then ultra speed (tap faster)", ways: [{ keys: [word("Tap the ground repeatedly")], join: "+" }] },

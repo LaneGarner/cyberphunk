@@ -748,7 +748,9 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     for (const r of world.roofs) {
       const interior = spaceInteriors[r.slug];
       const camInside = interior && camPos[0] >= interior.minX - 0.8 && camPos[0] <= interior.maxX + 0.8 && camPos[2] >= interior.minZ - 0.8 && camPos[2] <= interior.maxZ + 0.8 && camPos[1] <= 12;
-      const show = shotSpace !== r.slug && a.place !== r.slug && !camInside;
+      // Keep building roofs visible when the player has jumped onto the rooftop above ceiling height.
+      const standingOnRoof = p.y >= 3.2;
+      const show = standingOnRoof || (shotSpace !== r.slug && a.place !== r.slug && !camInside);
       for (const o of r.objects) o.visible = show;
       const wallEntry = shellWallGroups.get(r.slug);
       if (wallEntry) {

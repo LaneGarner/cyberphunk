@@ -4,6 +4,27 @@
 // along walls. Boxes you can step onto or stand on top of are ignored.
 export const OBSTACLE_STEP = 0.35;
 
+/**
+ * Highest landable surface under (x, z) reachable from currentY (ground + building roofs +
+ * solid prop tops). Only surfaces at or below currentY + tolerance count so jumping clears
+ * a roof before landing on it, and walking off an edge drops smoothly back down.
+ */
+export function supportHeightAt(x, z, currentY, baseGroundY, boxes, radius = 0.45, tolerance = 0.55) {
+  let best = baseGroundY;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (!Number.isFinite(b.height) || b.height <= best || b.height > currentY + tolerance) continue;
+    if (b.shape === "cylinder") {
+      if (Math.hypot(x - b.x, z - b.z) <= b.radius + radius * 0.55) best = b.height;
+      continue;
+    }
+    if (x >= b.minX - radius * 0.45 && x <= b.maxX + radius * 0.45 && z >= b.minZ - radius * 0.45 && z <= b.maxZ + radius * 0.45) {
+      best = b.height;
+    }
+  }
+  return best;
+}
+
 export function resolveCircle(p, radius, boxes, stepHeight) {
   // Only low curbs (<= OBSTACLE_STEP) can be stepped straight over; benches, tables,
   // planters, crates and fountain rims (0.45..1.0 high) must always block walking.

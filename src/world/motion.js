@@ -81,13 +81,21 @@ export function clickWalkFraction(tapFrac, keys, walkFrac) {
  * check, circle collision and the bounds clamp; ground.groundY follows the floor in
  * between so stairs taken at speed behave like stairs taken slowly.
  */
-export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radius, stepHeight, bounds, maxStep = MAX_SUBSTEP }) {
+export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radius, stepHeight, bounds, airborne = false, maxStep = MAX_SUBSTEP }) {
   const n = Math.max(1, Math.ceil(Math.hypot(sx, sz) / maxStep));
   const dx = sx / n;
   const dz = sz / n;
   for (let i = 0; i < n; i++) {
-    if (Math.abs(groundAt(p.x + dx, p.z) - ground.groundY) <= stepHeight) p.x += dx;
-    if (Math.abs(groundAt(p.x, p.z + dz) - ground.groundY) <= stepHeight) p.z += dz;
+    if (airborne) {
+      p.x += dx;
+      p.z += dz;
+    } else {
+      // Allow stepping up by <= stepHeight, or stepping off a ledge (downward drop triggers fall).
+      const gx = groundAt(p.x + dx, p.z);
+      if (gx - ground.groundY <= stepHeight) p.x += dx;
+      const gz = groundAt(p.x, p.z + dz);
+      if (gz - ground.groundY <= stepHeight) p.z += dz;
+    }
     resolveCircle(p, radius, colliders, stepHeight);
     // `bounds` is a radius, or a function that clamps p (and the body radius) inside a shape.
     if (typeof bounds === "function") {
@@ -104,6 +112,52 @@ export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radiu
       if (Math.abs(g - ground.groundY) <= stepHeight + 0.05) ground.groundY = g;
     }
   }
+}
+
+// ---------- Multi-jump & rooftop landing physics (Spacebar, no fall damage) ----------
+export const JUMP_VY = 7.6;
+export const JUMP_GRAVITY = 13.5;
+
+export function createJump() {
+  return { air: false, vy: 0, carryX: 0, carryZ: 0, boosts: 0 };
+}
+
+/**
+ * Triggers an initial jump or an unlimited mid-air boost (like the 2022 OriginWorld box).
+ * Returns the new vertical velocity.
+ */
+export function triggerJump(jump, vx = 0, vz = 0, { vy = JUMP_VY } = {}) {
+  jump.vy = jump.air ? Math.max(jump.vy, 0) * 0.45 + vy : vy;
+  jump.air = true;
+  jump.carryX = vx;
+  jump.carryZ = vz;
+  jump.boosts += 1;
+  return jump.vy;
+}
+
+/**
+ * Steps world-space vertical jump/fall physics against the live support floor height.
+ * Soft landing from any height: zero damage, returns { y, landed, impactSpeed }.
+ */
+export function stepJump(jump, y, floorY, dt, { gravity = JUMP_GRAVITY } = {}) {
+  if (!jump.air) {
+    if (floorY < y - 0.35) {
+      jump.air = true;
+      jump.vy = 0;
+    } else {
+      return { y: floorY, landed: false, impactSpeed: 0 };
+    }
+  }
+  jump.vy -= gravity * dt;
+  const nextY = y + jump.vy * dt;
+  if (jump.vy <= 0 && nextY <= floorY) {
+    const impactSpeed = Math.abs(jump.vy);
+    jump.air = false;
+    jump.vy = 0;
+    jump.boosts = 0;
+    return { y: floorY, landed: true, impactSpeed };
+  }
+  return { y: nextY, landed: false, impactSpeed: 0 };
 }
 
 // ---------- Hop: a small visual arc above the ground position ----------
