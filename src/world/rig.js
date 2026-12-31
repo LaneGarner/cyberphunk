@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { input, pollKeys, consumeJump, disarmHop } from "./input.js";
+import { input, pollKeys, consumeJump, disarmHop, queueTouchJump } from "./input.js";
+import { hitsFigureTap } from "./tapJump.js";
 import { boxAt, springArmTarget, stepSpringArm, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
 import {
   keySpeedFraction,
@@ -213,13 +214,16 @@ export function usePlayerRig({
 
     const tap = (e) => {
       const rect = dom.getBoundingClientRect();
+      if (!wantsFirstPerson() && hitsFigureTap({ clientX: e.clientX, clientY: e.clientY, rect, camera, pos: state.pos, pointerType: e.pointerType })) {
+        queueTouchJump();
+        return;
+      }
       scratch.ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       scratch.raycaster.setFromCamera(scratch.ndc, camera);
       if (onTapRef.current?.(scratch.raycaster)) return;
       scratch.plane.constant = -state.groundY;
       if (scratch.raycaster.ray.intersectPlane(scratch.plane, scratch.hit)) {
         input.target = { x: scratch.hit.x, z: scratch.hit.z };
-        // Mouse clicks and touch taps share this path, so both set the same rhythm.
         recordTap(input.tapCadence, performance.now() / 1000);
       }
     };

@@ -8,7 +8,6 @@ import OriginWorld from "./world/OriginWorld.jsx";
 import { IntroSky } from "./world/IntroSky.jsx";
 import { beginFlight, resetIntro } from "./world/intro.js";
 import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
-import { queueTouchJump } from "./world/input.js";
 import { preloadAudio, startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
@@ -354,17 +353,6 @@ export default function App() {
         <>
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
-      <button
-        type="button"
-        className="hud-button touch-jump"
-        aria-label="Jump"
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          queueTouchJump();
-        }}
-      >
-        Jump
-      </button>
           {realm === "city" && ballState?.held && (
             <button
               type="button"
