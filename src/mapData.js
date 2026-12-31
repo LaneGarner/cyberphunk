@@ -36,6 +36,7 @@ const SPACE_LABELS = {
   "pier-lighthouse": { name: "Pier", side: "below" },
   "music-store": { name: "Music Store", side: "left" },
   "recording-studio": { name: "Recording Studio", side: "right" },
+  "music-hall": { name: "Music Hall", side: "left" },
   "coffee-shop": { name: "Coffee Shop", side: "right" },
   gym: { name: "Gym", side: "below" },
   library: { name: "Library", side: "below" },

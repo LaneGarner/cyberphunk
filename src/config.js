@@ -590,6 +590,29 @@ const designedSpaces = [
     bars: 2,
     placeholder: "rooftop",
   },
+  {
+    slug: "music-hall",
+    name: "Music Hall",
+    status: "built",
+    site: { anchor: [0, 0], at: [0, 0], turn: 0 },
+    design: {
+      center: [-125, -82],
+      bounds: { minX: -135, maxX: -115, minZ: -91, maxZ: -73 },
+      spawn: [-125, -88.2],
+      entrance: [-125, -93.4],
+    },
+    bpm: 98,
+    groove: "warm wooden chamber acoustic",
+    innerRadius: 7,
+    outerRadius: 12,
+    volume: 0.72,
+    accent: palette.apricot,
+    slotDir: "public/stems/music-hall/",
+    file: null,
+    key: "G major",
+    bars: 2,
+    placeholder: "rooftop",
+  },
 ];
 
 // World-space center / bounds / spawn / entrance used by place detection, the mix and spawns.

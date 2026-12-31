@@ -46,7 +46,7 @@ test("outdoor spaces (no walls, no ceiling) get a valid start view and entry dis
 });
 
 test("deep-link camera starts inside every space, below its roof, across from the doorway", () => {
-  assert.equal(builtSpaces.length, 18);
+  assert.equal(builtSpaces.length, 19);
   for (const space of builtSpaces) {
     const view = placeStartView(space.slug);
     const box = spaceInteriors[space.slug];

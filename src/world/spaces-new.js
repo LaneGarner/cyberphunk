@@ -1179,8 +1179,125 @@ function buildRecordingStudio(M) {
   return { group: grp };
 }
 
+// ---------- 8. Music Hall (block-0-1, x=-135..-115, z=-91..-73, door faces north) ----------
+export const MUSIC_HALL = {
+  minX: -135, maxX: -115, minZ: -91, maxZ: -73,
+  height: 9.2, wall: 0.4,
+  doorMinX: -127, doorMaxX: -123, doorHeight: 3.6,
+};
+const MI = {
+  minX: MUSIC_HALL.minX + MUSIC_HALL.wall, maxX: MUSIC_HALL.maxX - MUSIC_HALL.wall,
+  minZ: MUSIC_HALL.minZ + MUSIC_HALL.wall, maxZ: MUSIC_HALL.maxZ - MUSIC_HALL.wall,
+};
+export const MUSIC_HALL_FURNITURE = {
+  stage: aabb(-132.2, -117.8, -78.2, MI.maxZ, 2.2),
+  pewsW: aabb(-132.4, -127.4, -85.8, -80.8, 1.05),
+  pewsE: aabb(-122.6, -117.6, -85.8, -80.8, 1.05),
+};
+
+function buildMusicHall() {
+  const grp = new THREE.Group();
+  grp.name = "space-music-hall";
+  const B = makeBatcher();
+  const oakFloor = std({ map: woodTexture({ light: "#c79763", dark: "#7d5129", seed: 401, repeat: [6, 6] }), roughness: 0.48 });
+  const warmTimber = std({ map: woodTexture({ light: "#9f6c3d", dark: "#563218", seed: 402, repeat: [4, 3] }), roughness: 0.52 });
+  const darkWalnut = std({ map: woodTexture({ light: "#6c4223", dark: "#32190a", seed: 403 }), roughness: 0.45 });
+  const ebony = std({ color: "#151316", roughness: 0.16, metalness: 0.18 });
+  const brass = std({ color: "#cfa352", metalness: 0.82, roughness: 0.25 });
+  const creamPlaster = std({ color: "#e8dac6", roughness: 0.86 });
+  const goldenWindow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd89b").multiplyScalar(1.35), toneMapped: false });
+
+  // Warm oak nave floor + subtle central runner
+  addBox(B, oakFloor, MI.minX, MI.maxX, 0, 0.04, MI.minZ, MI.maxZ);
+  addBox(B, std({ color: "#7f3f34", roughness: 0.92 }), -126.2, -123.8, 0.04, 0.06, MI.minZ, -78.2);
+
+  // Tall narrow golden-hour lancet-inspired windows along west & east walls (warm natural light, no neon)
+  for (let wz = -88.2; wz <= -76.2; wz += 3.0) {
+    addBox(B, darkWalnut, MI.minX, MI.minX + 0.16, 1.8, 6.8, wz - 0.55, wz + 0.55);
+    addBox(B, goldenWindow, MI.minX + 0.12, MI.minX + 0.2, 2.0, 6.5, wz - 0.36, wz + 0.36);
+    addBox(B, darkWalnut, MI.maxX - 0.16, MI.maxX, 1.8, 6.8, wz - 0.55, wz + 0.55);
+    addBox(B, goldenWindow, MI.maxX - 0.2, MI.maxX - 0.12, 2.0, 6.5, wz - 0.36, wz + 0.36);
+  }
+  // Subtle circular rose-inspired golden transom window high on the south apse wall
+  B.add(new THREE.CylinderGeometry(1.45, 1.45, 0.14, 24), darkWalnut, [-125.0, 7.1, MI.maxZ - 0.12], [Math.PI / 2, 0, 0]);
+  B.add(new THREE.CylinderGeometry(1.22, 1.22, 0.16, 24), goldenWindow, [-125.0, 7.1, MI.maxZ - 0.14], [Math.PI / 2, 0, 0]);
+
+  // Elevated warm-wood chamber stage + vertical timber acoustic backdrop (vaguely organ-pipe-inspired)
+  const st = MUSIC_HALL_FURNITURE.stage;
+  addBox(B, warmTimber, st.minX, st.maxX, 0, 0.58, st.minZ, st.maxZ);
+  addBox(B, darkWalnut, st.minX + 0.2, st.maxX - 0.2, 0.58, 0.64, st.minZ, st.minZ + 0.18);
+  for (let i = 0; i < 15; i++) {
+    const px = -130.6 + i * 0.8;
+    const h = 4.6 - Math.abs(i - 7) * 0.32;
+    B.add(new THREE.CylinderGeometry(0.14, 0.14, h, 10), i % 3 === 0 ? brass : warmTimber, [px, 0.58 + h / 2, st.maxZ - 0.42]);
+  }
+  // Concert grand piano (ebony body, open lid, ivory keys, brass pedals, bench)
+  addBox(B, ebony, -126.8, -123.2, 1.18, 1.48, -76.9, -74.6);
+  addBox(B, ebony, -126.8, -123.2, 1.48, 1.54, -76.2, -74.6);
+  B.add(new THREE.BoxGeometry(3.4, 0.06, 2.0), ebony, [-125.0, 1.95, -75.5], [-0.36, 0, 0]);
+  B.add(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 8), brass, [-123.6, 1.82, -76.2], [0, 0, -0.15]);
+  for (const [lx, lz] of [[-126.5, -74.9], [-123.5, -74.9], [-125.0, -76.6]]) {
+    addBox(B, ebony, lx - 0.09, lx + 0.09, 0.58, 1.18, lz - 0.09, lz + 0.09);
+  }
+  addBox(B, creamPlaster, -126.5, -123.5, 1.24, 1.32, -77.12, -76.85);
+  addBox(B, darkWalnut, -125.8, -124.2, 0.58, 1.02, -77.85, -77.35);
+  B.add(new THREE.CylinderGeometry(0.24, 0.3, 0.82, 12), warmTimber, [-121.4, 1.22, -76.2]);
+  B.add(new THREE.CylinderGeometry(0.03, 0.03, 0.65, 8), darkWalnut, [-121.4, 1.82, -76.2]);
+  for (const mx of [-129.4, -120.2]) {
+    B.add(new THREE.CylinderGeometry(0.025, 0.03, 1.1, 8), brass, [mx, 1.12, -76.6]);
+    B.add(new THREE.BoxGeometry(0.55, 0.36, 0.04), darkWalnut, [mx, 1.68, -76.6], [0.4, 0, 0]);
+  }
+
+  // Two symmetrical banks of warm wooden chamber benches / pews (3 rows each)
+  for (const bank of [MUSIC_HALL_FURNITURE.pewsW, MUSIC_HALL_FURNITURE.pewsE]) {
+    for (let row = 0; row < 3; row++) {
+      const rz = bank.minZ + 0.75 + row * 1.7;
+      addBox(B, warmTimber, bank.minX + 0.1, bank.maxX - 0.1, 0.42, 0.5, rz - 0.25, rz + 0.25);
+      addBox(B, darkWalnut, bank.minX + 0.1, bank.maxX - 0.1, 0.5, 0.98, rz - 0.28, rz - 0.18);
+      addBox(B, darkWalnut, bank.minX + 0.15, bank.minX + 0.3, 0, 0.95, rz - 0.28, rz + 0.25);
+      addBox(B, darkWalnut, bank.maxX - 0.3, bank.maxX - 0.15, 0, 0.95, rz - 0.28, rz + 0.25);
+    }
+  }
+
+  // Ribbed vaulted wooden arches overhead (attached to roofs so they hide cleanly when inside)
+  const arches = new THREE.Group();
+  arches.name = "music-hall-arches";
+  const archGeo = new THREE.TorusGeometry(9.3, 0.24, 8, 28, Math.PI);
+  for (const az of [-87.5, -83.5, -79.5, -75.5]) {
+    const a = new THREE.Mesh(archGeo, darkWalnut);
+    a.position.set(-125.0, 5.2, az);
+    arches.add(a);
+  }
+  grp.add(arches);
+
+  // Warm golden-hour natural interior lighting (no neon)
+  const stageLight = new THREE.PointLight("#ffd08e", 38, 28, 1.4);
+  stageLight.position.set(-125.0, 7.2, -76.0);
+  grp.add(stageLight);
+  const naveLight = new THREE.PointLight("#ffc478", 32, 30, 1.4);
+  naveLight.position.set(-125.0, 6.8, -84.0);
+  grp.add(naveLight);
+
+  B.flush(grp);
+  return { group: grp, roofs: [arches] };
+}
+
 // ---------- registry ----------
 export const NEW_SPACES = {
+  "music-hall": {
+    interior: MI,
+    ceiling: MUSIC_HALL.height,
+    extents: [box(MUSIC_HALL.minX, MUSIC_HALL.maxX, MUSIC_HALL.minZ, MUSIC_HALL.maxZ)],
+    colliders: Object.values(MUSIC_HALL_FURNITURE),
+    shell: {
+      box: box(MUSIC_HALL.minX, MUSIC_HALL.maxX, MUSIC_HALL.minZ, MUSIC_HALL.maxZ),
+      height: MUSIC_HALL.height,
+      wall: MUSIC_HALL.wall,
+      door: { side: "minZ", from: MUSIC_HALL.doorMinX, to: MUSIC_HALL.doorMaxX, height: MUSIC_HALL.doorHeight },
+      style: "stone",
+    },
+    build: buildMusicHall,
+  },
   "recording-studio": {
     interior: SI,
     ceiling: STUDIO.height,
