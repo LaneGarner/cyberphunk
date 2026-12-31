@@ -32,6 +32,8 @@ import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { buildStarGlobe } from "./starGlobe.js";
 import { detectHiddenRoom } from "./hiddenRooms.js";
+import { warmupSceneGPU } from "./preload.js";
+import { updateInteriorProximityLOD } from "./scaleFoundation.js";
 import { projectHintPosition } from "./actionHint.js";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
@@ -971,6 +973,14 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     // so the sky dome never sits in front of the city island; fog fades out at high altitude.
     world.skyRig.position.copy(camera.position);
     const camDistNow = rig.state.dist || 0;
+    if (!a.gpuWarmed) {
+      a.gpuWarmed = true;
+      warmupSceneGPU(gl, scene, camera);
+    }
+    if (a.time - (a.lastLodAt || 0) > 0.22) {
+      a.lastLodAt = a.time;
+      updateInteriorProximityLOD(world.spaces, spaces, [p.x, p.z], camDistNow);
+    }
     const skyScale = Math.max(1, camDistNow / 240);
     world.skyRig.scale.setScalar(skyScale);
     starGlobe.update(camDistNow, a.time, gl.getPixelRatio(), reducedMotion);

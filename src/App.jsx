@@ -4,6 +4,9 @@ import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
 import CityScene from "./world/CityScene.jsx";
 import { CREDITS } from "./data/credits.js";
+import { createSmartPreloader } from "./world/preload.js";
+import { probeWebGPUSupport } from "./world/scaleFoundation.js";
+import { prefetchDestinationAudio } from "./audio/engine.js";
 import HiddenWorld from "./world/HiddenWorld.jsx";
 import OriginWorld from "./world/OriginWorld.jsx";
 import { IntroSky } from "./world/IntroSky.jsx";
@@ -160,6 +163,21 @@ export default function App() {
   const [playPrompt, setPlayPrompt] = useState(null);
   const [holdingRecord, setHoldingRecord] = useState(null);
   const [creditsOpen, setCreditsOpen] = useState(false);
+  useEffect(() => {
+    probeWebGPUSupport().catch(() => {});
+    const preloader = createSmartPreloader({
+      places: spaces,
+      getPlayerPos: () => {
+        const p = rigRef.current?.position;
+        return p ? [p.x, p.z] : [0, 17];
+      },
+      prefetchPlace: (sp) => {
+        prefetchDestinationAudio({ place: sp.slug, x: sp.center?.[0] ?? 0, z: sp.center?.[1] ?? 0 });
+      },
+    });
+    preloader.start();
+    return () => preloader.stop();
+  }, []);
   useEffect(() => {
     if (!creditsOpen) return;
     return input.on("escape", () => setCreditsOpen(false));
