@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { spaces, stages, playerConfig, vinylPortal, turntable } from "./config.js";
 import { placeAt } from "./places.js";
 import { buildingAABBs, groundHeightAt } from "./world/city.js";
-import { BLOCKS, PADDLE_ROUTE, PARKS, RESERVED_SITES, STREETS, CITY_EDGE, streetRect } from "./world/cityLayout.js";
+import { BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, RESERVED_SITES, SCENERY_COLLIDERS, STREETS, CITY_EDGE, streetRect } from "./world/cityLayout.js";
 import * as mapData from "./mapData.js";
-import { mapTargets, currentTargetId, mapPercent, facingDegrees, towerFootprints, MAP_RADIUS, MAP_STREETS, MAP_BLOCKS, MAP_PARKS, MAP_RESERVED, MAP_WATER } from "./mapData.js";
+import { mapTargets, currentTargetId, mapPercent, facingDegrees, towerFootprints, MAP_RADIUS, MAP_STREETS, MAP_BLOCKS, MAP_PARKS, MAP_RESERVED, MAP_WATER, MAP_FOUNTAINS, MAP_COURT } from "./mapData.js";
 
 const rectOnly = ({ minX, maxX, minZ, maxZ }) => ({ minX, maxX, minZ, maxZ });
 
@@ -27,6 +27,17 @@ test("the map draws streets, blocks and parks straight from the city layout", ()
   for (const b of MAP_BLOCKS) assert.ok(nearest(b) < MAP_RADIUS - 10, `${b.id} off the map`);
   for (const s of spaces) assert.ok(Math.hypot(...s.center) < MAP_RADIUS - 10, `${s.slug} off the map`);
   assert.ok(MAP_RADIUS > CITY_EDGE - 7 - 1e-9);
+});
+
+test("the map shows every fountain, the court, and keeps scenery off the building footprints", () => {
+  assert.deepEqual(MAP_FOUNTAINS.map((f) => [f.id, f.x, f.z, f.radius]), FOUNTAINS.map((f) => [f.id, f.x, f.z, f.radius]));
+  assert.ok(MAP_FOUNTAINS.length >= 2);
+  for (const f of MAP_FOUNTAINS) assert.ok(Math.hypot(f.x, f.z) < MAP_RADIUS - 10, `${f.id} off the map`);
+  assert.ok(MAP_FOUNTAINS.some((f) => f.plaza), "the park fountain's plaza is not on the map");
+  assert.deepEqual(rectOnly(MAP_COURT), rectOnly(COURT.surface));
+  assert.ok(MAP_PARKS.length === 2 && MAP_PARKS.some((p) => p.id === "park-west") && MAP_PARKS.some((p) => p.id === "park-east"));
+  const towers = towerFootprints(buildingAABBs.filter((b) => !SCENERY_COLLIDERS.has(b)), []);
+  for (const b of SCENERY_COLLIDERS) assert.ok(!towers.includes(b));
 });
 
 test("the map lists the record, the four stages and the 8 built spaces once", () => {

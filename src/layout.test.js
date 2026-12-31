@@ -14,6 +14,26 @@ import {
 } from "./world/city.js";
 import {
   ALLEY,
+  BACKSTAGE,
+  BACKSTAGE_GAP,
+  BACKSTAGE_PIECES,
+  BASKETBALL_COURT,
+  COURT,
+  FOUNTAINS,
+  FOUNTAIN_WALL,
+  PARK_BENCHES,
+  PARK_PATH_SAMPLES,
+  PATH_WIDTH,
+  RECORD_RING,
+  SCENERY_COLLIDERS,
+  TREE_SPECIES,
+  VEGETABLE_GARDEN,
+  backstageColliders,
+  benchBox,
+  courtColliders,
+  fountainBoxes,
+  fountainColliders,
+  parkTreeBox,
   BLOCKS,
   CENTRAL_SQUARE,
   CITY_EDGE,
@@ -195,8 +215,9 @@ test("reserved sites stay free of decorative towers and space buildings", () => 
     });
     assert.ok(!overlaps(r, CENTRAL_SQUARE));
   }
-  // Sites that later phases build on from scratch are clear of every collider.
-  for (const id of ["basketball-court", "vegetable-garden", "backstage", "coffee-shop", "gym", "rooftop-pool", "greenbelt", "creek", "river-walk", "library", "juice-bar"]) {
+  // Sites that later phases build on from scratch are clear of every collider (the court
+  // and backstage are built now; see the Phase 5 tests below).
+  for (const id of ["vegetable-garden", "coffee-shop", "gym", "rooftop-pool", "greenbelt", "creek", "river-walk", "library", "juice-bar"]) {
     const r = reservedSite(id).rect;
     for (const b of buildingAABBs) assert.ok(!overlaps(b, r), `collider at ${at(b)} on the ${id} site`);
   }
@@ -601,4 +622,150 @@ test("building walls are solid apart from the doorway", () => {
       assert.ok(hit, `${s.slug} has no wall toward ${dir}`);
     }
   }
+});
+
+// ---------- Phase 5: parks, fountains, basketball court, festival backstage ----------
+const sameBox = (a, b) => ["minX", "maxX", "minZ", "maxZ", "height"].every((k) => Math.abs(a[k] - b[k]) < 1e-9);
+const inAABBs = (b) => buildingAABBs.includes(b) || buildingAABBs.some((o) => sameBox(o, b));
+const step = playerConfig.stepHeight;
+const inPark = (id, x, z) => {
+  const p = PARKS.find((q) => q.id === id);
+  return x > p.minX && x < p.maxX && z > p.minZ && z < p.maxZ;
+};
+
+test("park, fountain, court and backstage colliders are in buildingAABBs and match what is drawn", () => {
+  // Parks: every tree trunk and bench is solid, inside its park, and off the winding paths.
+  for (const t of PARK_TREES) {
+    const b = parkTreeBox(t);
+    assert.ok(inAABBs(b), `tree at ${at(b)} has no collider`);
+    assert.ok(solidAt(t[0], t[1], step), `tree at ${at(b)} is not solid`);
+    assert.ok(TREE_SPECIES[t[3]], `tree at ${at(b)} has no species`);
+  }
+  for (const bench of PARK_BENCHES) {
+    const b = benchBox(bench);
+    assert.ok(inAABBs(b), `bench at ${at(b)} has no collider`);
+    assert.ok(PARKS.some((p) => inside(p, b)), `bench at ${at(b)} is outside the parks`);
+  }
+  // Varied species and sizes in both parks.
+  for (const p of PARKS) {
+    const mine = PARK_TREES.filter(([x, z]) => inPark(p.id, x, z));
+    assert.ok(mine.length >= 15, `${p.id} has only ${mine.length} trees`);
+    assert.ok(new Set(mine.map((t) => t[3])).size >= 3, `${p.id} trees are not varied`);
+    const scales = mine.map((t) => t[2]);
+    assert.ok(Math.max(...scales) - Math.min(...scales) > 0.3, `${p.id} trees are all one size`);
+  }
+  // Winding paths: walkable, inside the parks, never under a trunk or a bench, the garden kept open.
+  for (const s of PARK_PATH_SAMPLES) {
+    // Total heading change along the path (each step's turn wrapped to [-pi, pi]).
+    const turning = s.slice(1, -1).reduce((sum, pt, i) => {
+      const d = Math.atan2(s[i + 2][1] - pt[1], s[i + 2][0] - pt[0]) - Math.atan2(pt[1] - s[i][1], pt[0] - s[i][0]);
+      return sum + Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+    }, 0);
+    assert.ok(turning > 0.4, `a park path barely winds (${turning.toFixed(2)} rad)`);
+    for (const [x, z] of s) {
+      assert.ok(!solidAt(x, z, step), `something solid on the path at ${x.toFixed(1)},${z.toFixed(1)}`);
+      assert.ok(PARKS.some((p) => x >= p.minX - 1e-6 && x <= p.maxX + 1e-6 && z >= p.minZ - 1e-6 && z <= p.maxZ + 1e-6));
+      assert.ok(!(x > VEGETABLE_GARDEN.minX && x < VEGETABLE_GARDEN.maxX && z > VEGETABLE_GARDEN.minZ && z < VEGETABLE_GARDEN.maxZ), "path through the vegetable garden");
+    }
+  }
+  assert.ok(PATH_WIDTH >= 2 * FIGURE_WIDTH);
+
+  // Fountains: 2-3 of them, one in a park and the rest out in the city; solid octagonal basins.
+  assert.ok(FOUNTAINS.length >= 2 && FOUNTAINS.length <= 3);
+  assert.equal(FOUNTAINS.filter((f) => PARKS.some((p) => inPark(p.id, f.x, f.z))).length, 1, "exactly one fountain in a park");
+  assert.ok(FOUNTAINS.some((f) => !PARKS.some((p) => inPark(p.id, f.x, f.z))), "no city fountain");
+  assert.ok(FOUNTAIN_WALL > step, "basin wall can be stepped over");
+  for (const b of fountainColliders) assert.ok(buildingAABBs.includes(b));
+  for (const f of FOUNTAINS) {
+    for (const b of fountainBoxes(f)) {
+      assert.ok(b.minX >= f.x - f.radius - 1e-9 && b.maxX <= f.x + f.radius + 1e-9 && b.minZ >= f.z - f.radius - 1e-9 && b.maxZ <= f.z + f.radius + 1e-9, `${f.id} collider pokes past the basin`);
+    }
+    // Solid on every flat side, the diagonals and the centre; open just outside the rim.
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const r = k % 2 ? f.radius * 0.95 : f.radius - 0.05;
+      assert.ok(solidAt(f.x + Math.cos(a) * r, f.z + Math.sin(a) * r, step), `${f.id} basin edge ${k} is not solid`);
+      assert.ok(!solidAt(f.x + Math.cos(a) * (f.radius * 1.15 + 0.2), f.z + Math.sin(a) * (f.radius * 1.15 + 0.2), step), `${f.id} has an invisible wall past its rim`);
+    }
+    assert.ok(solidAt(f.x, f.z, f.height - 0.1), `${f.id} column is not solid`);
+    for (const st of STAGES) assert.ok(!overlaps(st.box, fountainBoxes(f)[0]));
+  }
+
+  // Court: hoop pole and fence segments are solid colliders; the hoop is laid out for a shooting game.
+  for (const b of courtColliders) {
+    assert.ok(buildingAABBs.includes(b));
+    assert.ok(b.height > step);
+  }
+  const { pole, rim, backboard, lines, key, threePoint, surface, fence, gap } = COURT;
+  assert.ok(solidAt(pole.x, pole.z, step), "hoop pole is not solid");
+  assert.ok(inside(BASKETBALL_COURT, surface) && inside(reservedSite("park-east").rect, surface), "court pad is off its site");
+  assert.ok(inside(surface, lines) && inside(lines, key));
+  assert.ok(pole.x > backboard.x && pole.x > lines.maxX, "pole is not behind the backboard and baseline");
+  assert.ok(rim.x < backboard.x && rim.x - rim.radius > key.minX && rim.z > key.minZ && rim.z < key.maxZ, "rim is not over the key");
+  assert.ok(Math.abs(rim.y - 3.05) < 1e-9 && rim.y > backboard.minY && rim.y < backboard.maxY);
+  assert.ok(backboard.maxZ - backboard.minZ > 1.4 && backboard.normal[0] === -1 && COURT.facing[0] === -1);
+  assert.ok(threePoint.cornerX > lines.minX && threePoint.cornerX < rim.x && rim.x - threePoint.radius > lines.minX, "three-point arc runs off the half court");
+  assert.ok(Math.abs(Math.hypot(threePoint.cornerX - rim.x, threePoint.cornerDz) - threePoint.radius) < 1e-9, "corner lines do not meet the arc");
+  assert.ok(COURT.center[0] > lines.minX && COURT.center[0] < lines.maxX && COURT.center[1] === rim.z);
+  // Fence on two sides (street side and behind the hoop) with the walk-in gap on the street side.
+  assert.equal(fence.segments.length, 3);
+  assert.ok(gap.maxX - gap.minX >= 2 * FIGURE_WIDTH, "fence gap too narrow");
+  for (let x = surface.minX + 0.25; x < pole.x; x += 0.25) {
+    const inGap = x > gap.minX + 0.05 && x < gap.maxX - 0.05;
+    assert.equal(solidAt(x, gap.z, step), !inGap, `fence at x=${x.toFixed(2)} ${inGap ? "blocks the gap" : "has a hole"}`);
+  }
+  for (let z = surface.minZ; z < surface.maxZ; z += 0.5) assert.ok(solidAt(fence.segments[2].minX + 0.05, z, step), `east fence has a hole at z=${z}`);
+  assert.ok(!solidAt(rim.x, rim.z, step), "something solid under the rim");
+
+  // Backstage: every piece solid, inside its block, matching its collider.
+  for (const b of backstageColliders) assert.ok(buildingAABBs.includes(b));
+  for (const p of BACKSTAGE_PIECES) {
+    assert.ok(inside(BACKSTAGE, p), `${p.kind} at ${at(p)} is outside the backstage block`);
+    assert.ok(p.height > step, `${p.kind} at ${at(p)} is not solid`);
+    assert.ok(solidAt((p.minX + p.maxX) / 2, (p.minZ + p.maxZ) / 2, step), `${p.kind} at ${at(p)} has no collider`);
+  }
+  for (const kind of ["barricade", "trailer", "generator", "tent-back", "lounge", "truss-tower", "cases", "work-light"]) {
+    assert.ok(BACKSTAGE_PIECES.some((p) => p.kind === kind), `backstage has no ${kind}`);
+  }
+  // Scenery is never drawn as a building on the map.
+  for (const b of SCENERY_COLLIDERS) assert.ok(buildingAABBs.includes(b));
+});
+
+test("both parks, the court (through its fence gap) and the backstage are reachable from the start", () => {
+  const can = reachable();
+  for (const p of PARKS) {
+    const mine = PARK_PATH_SAMPLES.filter((s) => s.some(([x, z]) => inPark(p.id, x, z)));
+    assert.ok(mine.length >= 2, `${p.id} has ${mine.length} paths`);
+    for (const s of mine) for (const [x, z] of s.filter((_, i) => i % 4 === 0)) assert.ok(can(x, z), `${p.id} path at ${x.toFixed(1)},${z.toFixed(1)} unreachable`);
+  }
+  for (const f of FOUNTAINS) {
+    const ring = (f.plaza ?? f.radius + 1.6) - 0.8;
+    assert.ok([0, 1, 2, 3].some((k) => can(f.x + Math.cos(k * 1.57) * ring, f.z + Math.sin(k * 1.57) * ring)), `${f.id} cannot be walked up to`);
+  }
+  // Court: in through the fence gap, straight across open ground onto the court.
+  const { gap, rim, freeThrow, surface } = COURT;
+  const gx = (gap.minX + gap.maxX) / 2;
+  for (let z = reservedSite("park-east").rect.minZ - 2; z <= surface.minZ + 2; z += 0.25) assert.ok(!solidAt(gx, z, step), `walk-in gap blocked at z=${z}`);
+  assert.ok(can(gx, gap.z), "court fence gap unreachable");
+  assert.ok(can(gx, gap.z + 1.5), "court unreachable through the gap");
+  assert.ok(can(freeThrow.x, freeThrow.z), "free-throw line unreachable");
+  assert.ok(can(rim.x - 1, rim.z), "under the hoop unreachable");
+  // Backstage: in through the barricade gap and round the gear.
+  const bg = BACKSTAGE_GAP;
+  assert.ok(can((bg.minX + bg.maxX) / 2, bg.z), "barricade gap unreachable");
+  assert.ok(solidAt(bg.minX - 1, bg.z, step) && solidAt(bg.maxX + 1, bg.z, step), "barricades do not close off the front");
+  for (const [x, z] of [[0, -72], [0, -84], [26, -82], [-31, -77], [-20, -84], [24, -74], [0, -64]]) assert.ok(can(x, z), `backstage spot ${x}, ${z} unreachable`);
+});
+
+test("the backstage stays clear of the four stages and the central record plaza", () => {
+  for (const b of [BACKSTAGE, ...BACKSTAGE_PIECES]) {
+    assert.ok(!overlaps(b, CENTRAL_SQUARE), `backstage box at ${at(b)} is in the central square`);
+    assert.ok(boxCircleDist(b, 0, 0) > RECORD_RING[1] + 20, `backstage box at ${at(b)} crowds the record plaza`);
+    for (const st of STAGES) {
+      assert.ok(!overlaps(b, st.box), `backstage box at ${at(b)} overlaps the ${st.id} stage`);
+      assert.ok(boxGap(b, st.box) >= 2 * (ROAD_HALF + WALK), `backstage box at ${at(b)} is not clearly separated from the ${st.id} stage`);
+    }
+  }
+  // It sits behind the stages (-z), across the North street.
+  for (const st of STAGES) assert.ok(BACKSTAGE.maxZ < st.box.minZ);
 });

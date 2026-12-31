@@ -1,10 +1,13 @@
 import React, { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { palette } from "./config.js";
 import { buildingAABBs, spaceExtents } from "./world/city.js";
+import { SCENERY_COLLIDERS } from "./world/cityLayout.js";
 import { handleModalKey, input, registerCommand, registerEscape, resetInput, worldState } from "./world/input.js";
 import { ESCAPE_PRIORITY } from "./world/keys.js";
 import {
   MAP_BLOCKS,
+  MAP_COURT,
+  MAP_FOUNTAINS,
   MAP_PARKS,
   MAP_RADIUS,
   MAP_RESERVED,
@@ -20,7 +23,8 @@ import {
   towerFootprints,
 } from "./mapData.js";
 
-const towers = towerFootprints(buildingAABBs, Object.values(spaceExtents).flat());
+// Fountain basins, the court fence and backstage gear are scenery, not buildings.
+const towers = towerFootprints(buildingAABBs.filter((b) => !SCENERY_COLLIDERS.has(b)), Object.values(spaceExtents).flat());
 const spaceBuildings = Object.values(spaceExtents).flat();
 const spaceTargets = mapTargets.filter((t) => t.kind === "space");
 const stageTargets = mapTargets.filter((t) => t.kind === "stage");
@@ -65,6 +69,12 @@ const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
             <rect key={b.id} {...rectOf(b)} />
           ))}
         </g>
+        {detail && <rect {...rectOf(MAP_COURT)} fill={palette.terracotta} opacity={0.4} />}
+        <g fill={palette.cream} opacity={detail ? 0.16 : 0.2}>
+          {MAP_FOUNTAINS.filter((f) => f.plaza).map((f) => (
+            <circle key={f.id} cx={f.x} cy={f.z} r={f.plaza} />
+          ))}
+        </g>
         <g fill={palette.seafoam} opacity={detail ? 0.5 : 0.45}>
           {MAP_WATER.map((b, i) => (
             <rect key={i} {...rectOf(b)} />
@@ -81,6 +91,11 @@ const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
           ))}
         </g>
         <circle r={ROAD_RING} stroke={palette.cream} strokeOpacity={detail ? 0.14 : 0.2} strokeWidth={ROAD_RING_WIDTH} fill="none" />
+        <g fill={palette.seafoam} stroke={palette.cream} strokeOpacity={0.6} strokeWidth={(detail ? 0.6 : 1) * INK}>
+          {MAP_FOUNTAINS.map((f) => (
+            <circle key={f.id} cx={f.x} cy={f.z} r={Math.max(f.radius, (detail ? 2.2 : 3.4) * INK)} />
+          ))}
+        </g>
         {detail &&
           spaceBuildings.map((b, i) => <rect key={i} {...rectOf(b)} fill={palette.night} stroke={palette.dustyRose} strokeOpacity={0.55} strokeWidth={0.8 * INK} />)}
         <circle r={RECORD_RADIUS} fill="#2a1c22" stroke={palette.cream} strokeOpacity={0.7} strokeWidth={(detail ? 1 : 2) * INK} />

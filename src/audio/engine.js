@@ -21,16 +21,23 @@
 // Scenes only write numbers into `listener` each frame; a ~12 Hz tick turns that into
 // a mix and moves native AudioParams with cancelScheduledValues + setTargetAtTime, so
 // automation queues never grow no matter how long you play.
+//
+// Fountains: one quiet water layer (soft filtered noise, panned toward the nearest
+// fountain from the camera heading) on its own channel into the master bus, well under
+// the music. It fades in near a fountain on the street and stays silent indoors, in the
+// other realms and while paused; its noise sources only run while the layer is audible.
 
 import * as Tone from "tone";
 import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones, stages, stageBand } from "../config.js";
-import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, spacesToPreload } from "../mix.js";
+import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload } from "../mix.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
+import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
 const STEPS = 32;
 
 // `place`: the city's stable doorway place (null = street), written by the city scene.
-export const listener = { mode: "city", x: 0, z: 0, speed: 0, place: null };
+// `headX` / `headZ`: the camera's horizontal heading, for panning the fountain water.
+export const listener = { mode: "city", x: 0, z: 0, speed: 0, place: null, headX: 0, headZ: -1 };
 
 let engine = null;
 let starting = null;
@@ -669,6 +676,50 @@ function buildGrooves(bus) {
   return { grooves, grooveBySpace };
 }
 
+// Fountain water: pink noise through a soft, slowly wandering band (the splash) plus a
+// little low brown noise (the basin), panned and then into its own layer channel.
+function buildWater(dest) {
+  const layer = makeLayer({ key: "fountain-water", dest });
+  const panner = new Tone.Panner(0).connect(layer.input);
+  const air = new Tone.Filter({ type: "lowpass", frequency: 2600, Q: 0.4 }).connect(panner);
+  const splash = new Tone.Filter({ type: "bandpass", frequency: 1100, Q: 0.7 }).connect(air);
+  new Tone.LFO({ frequency: 0.23, min: 800, max: 1500 }).start().connect(splash.frequency);
+  const body = new Tone.Filter({ type: "lowpass", frequency: 380, Q: 0.3 }).connect(panner);
+  const noises = [new Tone.Noise({ type: "pink", volume: -6 }).connect(splash), new Tone.Noise({ type: "brown", volume: -14 }).connect(body)];
+  return { layer, panner, noises, running: false, pan: 0 };
+}
+
+// Level and pan of the water for the listener: full (and still quiet) beside a basin,
+// gone by FOUNTAIN_SOUND.far; only on the street in the city, never while paused.
+function waterMix() {
+  if (paused || listener.mode !== "city" || listener.place) return { level: 0, pan: 0 };
+  const { fountain, distance } = nearestFountain(listener.x, listener.z);
+  if (!fountain) return { level: 0, pan: 0 };
+  const near = 1 - smoothstep(FOUNTAIN_SOUND.near, FOUNTAIN_SOUND.far, distance);
+  const dx = fountain.x - listener.x;
+  const dz = fountain.z - listener.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const hl = Math.hypot(listener.headX, listener.headZ) || 1;
+  // Screen right of the heading is (-headZ, headX); pan narrows right beside the basin.
+  const side = (dx * -listener.headZ + dz * listener.headX) / (len * hl);
+  const pan = Math.max(-0.7, Math.min(0.7, side * 0.7)) * Math.min(1, distance / FOUNTAIN_SOUND.near);
+  return { level: FOUNTAIN_SOUND.level * near * near, pan };
+}
+
+function applyWater(force) {
+  const w = engine.water;
+  const { level, pan } = waterMix();
+  moveLevel(w.layer, level, force);
+  if (w.layer.connected !== w.running) {
+    w.running = w.layer.connected;
+    for (const n of w.noises) w.running ? n.start() : n.stop();
+  }
+  if (force || Math.abs(pan - w.pan) > 0.02) {
+    w.pan = pan;
+    setParam(w.panner.pan, pan, 0.15);
+  }
+}
+
 function buildSynthLayer(key, dest, synth) {
   const layer = makeLayer({ key, dest });
   synth(layer.input, layer.gate);
@@ -731,8 +782,10 @@ export function startAudio() {
     const stageSlots = stages.map((st) => buildSlot(st.id, st.file, master, STAGE_BUILDERS[st.id]));
     const shimmer = buildSynthLayer("shimmer", master, buildShimmer);
     const { grooves, grooveBySpace } = buildGrooves(spaceFilter);
+    const water = buildWater(master);
 
     engine = {
+      water,
       master,
       songMaster,
       meter,
@@ -816,6 +869,7 @@ function applyMix(force = false) {
   for (const st of engine.stageSlots) add(slotRoute(st), mix.stageLevels[st.key] ?? 0);
   for (const s of builtSpaces) add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
   for (const layer of allLayers()) moveLevel(layer, targets.get(layer) ?? 0, force);
+  applyWater(force);
   if (force || Math.abs(mix.filterHz - engine.filterHz) > 10) {
     engine.filterHz = mix.filterHz;
     setParam(engine.spaceFilter.frequency, mix.filterHz, 0.12);
@@ -885,6 +939,7 @@ export function audioSnapshot() {
     realmDroneLevel: engine ? Number(engine.realmDrone.level.toFixed(3)) : null,
     stageLevels,
     shimmerLevel: engine ? Number(engine.shimmer.level.toFixed(3)) : null,
+    waterLevel: engine ? Number(engine.water.layer.level.toFixed(3)) : null,
     filterHz: engine ? Math.round(engine.filterHz) : null,
     levels,
     channels,
@@ -897,7 +952,7 @@ export function audioSnapshot() {
       : {},
     // Per URL: fetching / fetched / decoding / ready / failed. Absent = not requested yet.
     files: Object.fromEntries(fileStatus),
-    activeLayers: engine ? allLayers().filter((l) => l.connected).map((l) => l.key) : [],
+    activeLayers: engine ? [...allLayers(), engine.water.layer].filter((l) => l.connected).map((l) => l.key) : [],
     // meterDb / peakDb are smoothed RMS (Tone.Meter); samplePeakDb is the true sample peak.
     meterDb: Number.isFinite(meterDb) ? Number(meterDb.toFixed(2)) : null,
     peakDb: Number.isFinite(peakDb) ? Number(peakDb.toFixed(2)) : null,

@@ -232,6 +232,7 @@ export function laneDashes() {
     for (let d = s.from + 6; d < s.to - 1; d += 4.5) {
       const [x, z] = s.axis === "x" ? [d, s.at] : [s.at, d];
       if (Math.hypot(x, z) < 27 || crossesRoad(s, x, z)) continue;
+      if (FOUNTAINS.some((f) => Math.hypot(x - f.x, z - f.z) < f.radius + 2)) continue;
       out.push([x, z, s.axis]);
     }
   }
@@ -255,15 +256,205 @@ export function crosswalks() {
   return out;
 }
 
-// ---------- Parks (lawn, paths, trees, benches, a railed pool) and the market square ----------
-export const PARK_PATHS = [
-  { minX: PARK_WEST.minX, maxX: PARK_WEST.maxX, minZ: 72.5, maxZ: 75.5 },
-  { minX: -25.5, maxX: -22.5, minZ: PARK_WEST.minZ, maxZ: PARK_WEST.maxZ },
-  { minX: PARK_EAST.minX, maxX: PARK_EAST.maxX, minZ: 75, maxZ: 78 },
-  { minX: 22.5, maxX: 25.5, minZ: 78, maxZ: PARK_EAST.maxZ },
+// ---------- Fountains: one in the west park, two stone fountains out in the streets ----------
+/** Basin wall height: just over the step height, so basins are solid but low. */
+export const FOUNTAIN_WALL = 0.95;
+/**
+ * Octagonal basins { id, kind, x, z, radius (apothem), tiers, height (top of the spray
+ * column) }. The park fountain sits in a round paved plaza (`plaza` radius); the street
+ * fountains stand on islands: one in the South street / South avenue junction between
+ * the parks, one in the Far North street in front of the north commons.
+ */
+export const FOUNTAINS = [
+  { id: "park-fountain", kind: "park", x: -19.5, z: 74, radius: 2.9, tiers: 2, height: 3.4, plaza: 5.6 },
+  { id: "south-junction-fountain", kind: "street", x: 0, z: 48, radius: 2.7, tiers: 2, height: 3.6 },
+  { id: "north-commons-fountain", kind: "street", x: 0, z: -98, radius: 2.3, tiers: 1, height: 2.5 },
 ];
+
+/** Solid boxes of a fountain: three overlapping boxes hugging the octagon, plus the column. */
+export function fountainBoxes(f) {
+  const r = f.radius;
+  const boxes = [[r, r * 0.42], [r * 0.42, r], [r * 0.78, r * 0.78]].map(([hx, hz]) => ({
+    minX: f.x - hx,
+    maxX: f.x + hx,
+    minZ: f.z - hz,
+    maxZ: f.z + hz,
+    height: FOUNTAIN_WALL,
+  }));
+  boxes.push({ minX: f.x - 0.45, maxX: f.x + 0.45, minZ: f.z - 0.45, maxZ: f.z + 0.45, height: f.height });
+  return boxes;
+}
+
+/** Quiet water ambience near the fountains: full level inside `near`, silent past `far`. */
+export const FOUNTAIN_SOUND = { near: 3.5, far: 24, level: 0.05 };
+
+// ---------- Parks: varied lawn, winding paths, trees, benches, a railed pool, lamps ----------
+/** Width of the winding park paths. */
+export const PATH_WIDTH = 2.6;
+
+/**
+ * Winding park paths as Catmull-Rom control points [x, z]. Each one starts or ends on a
+ * park edge (meeting the sidewalk) or at the fountain plaza, so every path is connected.
+ */
+export const PARK_PATH_LINES = [
+  { park: "park-west", pts: [[-7, 58], [-11, 60.5], [-14.5, 64.5], [-17, 69]] },
+  { park: "park-west", pts: [[-24.5, 75.5], [-28.5, 76.5], [-33, 76], [-37, 77.2], [-41, 76.5]] },
+  { park: "park-west", pts: [[-21, 79.3], [-23.5, 82.5], [-24.5, 86.5], [-22.5, 91]] },
+  { park: "park-west", pts: [[-14.5, 76.5], [-11.5, 80], [-10, 84.5], [-7, 88]] },
+  { park: "park-west", pts: [[-21, 68.6], [-23.8, 63.5], [-25.3, 58.5], [-25.6, 55]] },
+  { park: "park-east", pts: [[7, 80], [12, 78.5], [18, 75.5], [24, 74.6], [30, 75.5], [35.5, 78.5], [41, 81]] },
+  { park: "park-east", pts: [[24.2, 75], [22.6, 80], [24.6, 85.5], [22.6, 91]] },
+];
+
+// Centripetal-free uniform Catmull-Rom through the control points (ends clamped).
+function catmullRom(pts, perSeg = 10) {
+  const out = [];
+  const P = [pts[0], ...pts, pts[pts.length - 1]];
+  for (let i = 1; i < P.length - 2; i++) {
+    const [p0, p1, p2, p3] = [P[i - 1], P[i], P[i + 1], P[i + 2]];
+    for (let k = 0; k < perSeg; k++) {
+      const t = k / perSeg;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const f = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+/** Dense centre-line samples of every park path (for the ribbon meshes and keep-outs). */
+export const PARK_PATH_SAMPLES = PARK_PATH_LINES.map((p) => catmullRom(p.pts));
+
+function segDist(x, z, [ax, az], [bx, bz]) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz || 1;
+  const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / len2));
+  return Math.hypot(x - ax - t * dx, z - az - t * dz);
+}
+
+/** Distance from (x, z) to the centre line of the nearest park path (optionally skipping one). */
+export function parkPathDistance(x, z, skip = -1) {
+  let d = Infinity;
+  PARK_PATH_SAMPLES.forEach((s, k) => {
+    if (k === skip) return;
+    for (let i = 0; i < s.length - 1; i++) d = Math.min(d, segDist(x, z, s[i], s[i + 1]));
+  });
+  return d;
+}
+
 /** Railed reflecting pool in the west park: the collider is the railing, 1.05 high. */
 export const POOL = { minX: -37, maxX: -29, minZ: 79.5, maxZ: 87.5, rail: 1.05, coping: 0.6 };
+
+// ---------- Basketball half court in the east park (for the Phase 12 shooting game) ----------
+// Regulation proportions scaled by CK across the ground (a 14 wide court fits the reserved
+// lot); heights are real (the pill figure stands 1.74 tall). The hoop is on the east
+// baseline and faces west (-x), across the court.
+const CK = 0.93;
+export const COURT = (() => {
+  const baselineX = 37.5;
+  const cz = 65;
+  const lines = { minX: baselineX - 14 * CK, maxX: baselineX, minZ: cz - 6.5, maxZ: cz + 6.5 };
+  const backboardX = baselineX - 1.22 * CK;
+  const rimRadius = 0.2286;
+  const rim = { x: backboardX - (0.151 + rimRadius) * CK, y: 3.05, z: cz, radius: rimRadius };
+  const keyDepth = 5.8 * CK;
+  const threeR = 6.75 * CK;
+  const cornerOffset = 0.9 * CK;
+  const cornerDz = lines.maxZ - cornerOffset - cz;
+  const fenceZ = 57.4;
+  const fenceX = 38.6;
+  const fenceH = 3.0;
+  const gap = { minX: 24.5, maxX: 28.5, z: fenceZ };
+  const T = 0.05;
+  return {
+    /** Painted asphalt pad (world rect). */
+    surface: { minX: 21, maxX: 38, minZ: 58, maxZ: 72 },
+    /** Outer court lines: baseline at maxX, half-court line at minX, sidelines at minZ / maxZ. */
+    lines,
+    lineWidth: 0.1,
+    center: [(lines.minX + lines.maxX) / 2, cz],
+    baselineX,
+    halfCourtX: lines.minX,
+    centerCircle: { x: lines.minX, z: cz, radius: 1.8 * CK },
+    /** Direction the hoop faces (toward the shooters). */
+    facing: [-1, 0],
+    key: { minX: baselineX - keyDepth, maxX: baselineX, minZ: cz - 2.45 * CK, maxZ: cz + 2.45 * CK },
+    freeThrow: { x: baselineX - keyDepth, z: cz, radius: 1.8 * CK },
+    threePoint: {
+      x: rim.x,
+      z: cz,
+      radius: threeR,
+      cornerDz,
+      /** Where the straight corner lines meet the arc. */
+      cornerX: rim.x - Math.sqrt(threeR * threeR - cornerDz * cornerDz),
+    },
+    rim,
+    /** Backboard: front face on the plane x = backboard.x, facing -x. */
+    backboard: { x: backboardX, thickness: 0.05, minZ: cz - 0.915 * CK, maxZ: cz + 0.915 * CK, minY: rim.y - 0.15, maxY: rim.y - 0.15 + 1.05, normal: [-1, 0, 0] },
+    pole: { x: 38.15, z: cz, half: 0.15, height: rim.y + 1.0 },
+    /** Chain-link fence behind the hoop (east) and along the street side (north), with a walk-in gap. */
+    fence: {
+      height: fenceH,
+      segments: [
+        { minX: 21, maxX: gap.minX, minZ: fenceZ - T, maxZ: fenceZ + T, height: fenceH },
+        { minX: gap.maxX, maxX: fenceX + T, minZ: fenceZ - T, maxZ: fenceZ + T, height: fenceH },
+        { minX: fenceX - T, maxX: fenceX + T, minZ: fenceZ - T, maxZ: 72, height: fenceH },
+      ],
+    },
+    gap,
+  };
+})();
+
+/** Solid court boxes: the hoop pole and every fence segment. */
+export const courtColliders = [
+  { minX: COURT.pole.x - COURT.pole.half, maxX: COURT.pole.x + COURT.pole.half, minZ: COURT.pole.z - COURT.pole.half, maxZ: COURT.pole.z + COURT.pole.half, height: COURT.pole.height },
+  ...COURT.fence.segments.map((s) => ({ ...s })),
+];
+
+// ---------- Festival backstage behind the stages (scenery only) ----------
+/** The backstage block, across the North street behind the stage risers. */
+export const BACKSTAGE = rect(blockById("backstage"));
+const BZ = BACKSTAGE.maxZ;
+/** Crowd barricades along the front (stage side) with a walk-in gap on the North avenue line. */
+export const BACKSTAGE_GAP = { minX: -3.2, maxX: 3.2, z: BZ - 2.6 };
+/**
+ * Solid backstage pieces { kind, minX, maxX, minZ, maxZ, height } (world space). The
+ * cable runs between them lie flat on the ground and are not solid.
+ */
+export const BACKSTAGE_PIECES = [
+  { kind: "barricade", minX: -38, maxX: BACKSTAGE_GAP.minX, minZ: BZ - 2.9, maxZ: BZ - 2.3, height: 1.15 },
+  { kind: "barricade", minX: BACKSTAGE_GAP.maxX, maxX: 38, minZ: BZ - 2.9, maxZ: BZ - 2.3, height: 1.15 },
+  { kind: "trailer", minX: -37, maxX: -25, minZ: -89, maxZ: -85.2, height: 3.6 },
+  { kind: "generator", minX: -21, maxX: -17, minZ: -89.2, maxZ: -87.2, height: 1.7 },
+  { kind: "tent-back", minX: 20, maxX: 32, minZ: -89, maxZ: -88.8, height: 3.4 },
+  { kind: "tent-side", minX: 20, maxX: 20.2, minZ: -88.8, maxZ: -80, height: 3.4 },
+  { kind: "tent-side", minX: 31.8, maxX: 32, minZ: -88.8, maxZ: -80, height: 3.4 },
+  { kind: "lounge", minX: 23.5, maxX: 28.5, minZ: -86.5, maxZ: -84, height: 1.0 },
+  { kind: "lounge", minX: -30.5, maxX: -26.5, minZ: -82, maxZ: -79.5, height: 1.0 },
+  { kind: "truss-tower", minX: -12.35, maxX: -11.65, minZ: -64.35, maxZ: -63.65, height: 6.6 },
+  { kind: "truss-tower", minX: 11.65, maxX: 12.35, minZ: -64.35, maxZ: -63.65, height: 6.6 },
+  { kind: "cases", minX: -15, maxX: -9, minZ: -80, maxZ: -77.6, height: 1.5, seed: 1 },
+  { kind: "cases", minX: -34, maxX: -28, minZ: -74, maxZ: -71.6, height: 1.25, seed: 2 },
+  { kind: "cases", minX: 6, maxX: 11, minZ: -82, maxZ: -79.6, height: 1.6, seed: 3 },
+  { kind: "cases", minX: 14.6, maxX: 18.6, minZ: -67, maxZ: -65, height: 1.1, seed: 4 },
+  { kind: "cases", minX: 28, maxX: 34, minZ: -70, maxZ: -67.6, height: 1.3, seed: 5 },
+  ...[[-37, -61], [37, -61], [-6, -88], [37.5, -84]].map(([x, z]) => ({ kind: "work-light", minX: x - 0.45, maxX: x + 0.45, minZ: z - 0.45, maxZ: z + 0.45, height: 4.6 })),
+];
+/** Ground cable runs (polylines [x, z]) linking the generator to the truss, tent, trailer and lights. */
+export const BACKSTAGE_CABLES = [
+  [[-17, -88.2], [-10, -86], [-4, -80], [-2, -72], [-6, -66.5], [-12, -64]],
+  [[-4, -80], [6, -77.5], [14, -76], [19, -79], [21, -82]],
+  [[-2, -72], [5, -69], [12, -64]],
+  [[-21, -88.2], [-24.5, -87.5]],
+  [[-17.5, -87.2], [-12, -84], [-6, -88]],
+  [[-12, -64], [-22, -62], [-32, -61.5], [-37, -61]],
+  [[12, -64], [24, -63], [32, -61.5], [37, -61]],
+  [[21, -82], [30, -78.5], [36, -80], [37.5, -84]],
+];
+export const backstageColliders = BACKSTAGE_PIECES.map(({ minX, maxX, minZ, maxZ, height }) => ({ minX, maxX, minZ, maxZ, height }));
 
 const MC = [(MARKET.minX + MARKET.maxX) / 2, (MARKET.minZ + MARKET.maxZ) / 2];
 export const MARKET_SPIRE = { x: MC[0], z: MC[1], tiers: [{ half: 3.5, y: 0.3 }, { half: 2.5, y: 0.6 }], base: 0.8, height: 15 };
@@ -278,15 +469,27 @@ export const MARKET_STALLS = [[-12.5, -4, 1], [-12.5, 4, 1], [12.5, -4, -1], [12
 export const MARKET_POLES = [[-14, -17], [14, -17], [-14, 17], [14, 17]].map(([dx, dz]) => [MC[0] + dx, MC[1] + dz]);
 export const POLE_HEIGHT = 5.2;
 
-/** Park and market benches [x, z, rotY]: 1.8 long, 0.95 high, solid. */
-export const BENCHES = [
-  [-21.9, 62, -Math.PI / 2], [-21.9, 84, -Math.PI / 2], [-14, 71.9, 0], [-14, 76.1, Math.PI],
-  [14, 74.4, 0], [34, 74.4, 0], [21.9, 85, Math.PI / 2], [26.1, 85, -Math.PI / 2],
-  [MC[0], MC[1] - 7, 0], [MC[0], MC[1] + 7, Math.PI], [MC[0] - 7, MC[1], Math.PI / 2], [MC[0] + 7, MC[1], -Math.PI / 2],
+const PARK_FOUNTAIN = FOUNTAINS.find((f) => f.kind === "park");
+// Benches round the fountain plaza face the water; the angles sit between the path mouths.
+const plazaBench = (deg) => {
+  const a = (deg * Math.PI) / 180;
+  const [x, z] = [PARK_FOUNTAIN.x + Math.cos(a) * (PARK_FOUNTAIN.plaza + 0.9), PARK_FOUNTAIN.z + Math.sin(a) * (PARK_FOUNTAIN.plaza + 0.9)];
+  return [x, z, Math.atan2(PARK_FOUNTAIN.x - x, PARK_FOUNTAIN.z - z)];
+};
+/** Park benches [x, z, rotY] along the winding paths, round the fountain and facing the court. */
+export const PARK_BENCHES = [
+  plazaBench(-150), plazaBench(-18), plazaBench(66), plazaBench(135),
+  [-33, 73.6, 0], [-12.8, 84.5, Math.PI / 2], [-21.8, 61, -Math.PI / 2],
+  [27, 73.0, Math.PI], [33, 73.0, Math.PI], [20.3, 84, Math.PI / 2], [27.1, 87, -Math.PI / 2], [12, 82.2, Math.PI],
 ];
+export const MARKET_BENCHES = [[MC[0], MC[1] - 7, 0], [MC[0], MC[1] + 7, Math.PI], [MC[0] - 7, MC[1], Math.PI / 2], [MC[0] + 7, MC[1], -Math.PI / 2]];
+/** Park and market benches [x, z, rotY]: 1.8 long, 0.95 high, solid. */
+export const BENCHES = [...PARK_BENCHES, ...MARKET_BENCHES];
+/** Axis-aligned bounds of a (possibly turned) bench. */
 export const benchBox = ([x, z, rot]) => {
-  const along = Math.abs(Math.sin(rot)) > 0.5 ? "z" : "x";
-  const [hx, hz] = along === "x" ? [0.95, 0.35] : [0.35, 0.95];
+  const [c, s] = [Math.abs(Math.cos(rot)), Math.abs(Math.sin(rot))];
+  const hx = c * 0.95 + s * 0.35;
+  const hz = s * 0.95 + c * 0.35;
   return { minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, height: 0.95 };
 };
 
@@ -294,21 +497,49 @@ export const TREE_TRUNK = 0.35;
 export const TREE_HEIGHT = 3.2;
 const treeBox = ([x, z]) => ({ minX: x - TREE_TRUNK, maxX: x + TREE_TRUNK, minZ: z - TREE_TRUNK, maxZ: z + TREE_TRUNK, height: TREE_HEIGHT });
 
-/** Park trees [x, z, scale], clear of paths, benches, the pool, the reserved court/garden and the park edge. */
+/**
+ * Park tree species: trunk height (x scale), canopy spread and how much room each needs.
+ * Oaks are broad and low, pines tall and narrow, birches slender, maples round.
+ */
+export const TREE_SPECIES = {
+  oak: { trunk: 2.6, spread: 3.0, room: 4.8, scale: [0.9, 1.35] },
+  pine: { trunk: 1.6, spread: 1.6, room: 3.4, scale: [0.95, 1.5] },
+  birch: { trunk: 4.2, spread: 1.4, room: 3.0, scale: [0.8, 1.2] },
+  maple: { trunk: 2.8, spread: 2.3, room: 4.0, scale: [0.85, 1.3] },
+};
+const SPECIES = Object.keys(TREE_SPECIES);
+export const parkTreeTrunk = (s) => 0.22 + 0.12 * s;
+export const parkTreeBox = ([x, z, s, species]) => {
+  const h = parkTreeTrunk(s);
+  return { minX: x - h, maxX: x + h, minZ: z - h, maxZ: z + h, height: TREE_SPECIES[species].trunk * s + 2 };
+};
+
+/**
+ * Park trees [x, z, scale, species], clear of the paths, benches, pool, fountain plaza,
+ * the reserved court and vegetable garden and the park edge.
+ */
 export const PARK_TREES = (() => {
   const out = [];
   PARKS.forEach((park, k) => {
     const r = rng(616 + k);
     let placed = 0;
-    for (let i = 0; i < 500 && placed < 14; i++) {
-      const x = park.minX + 3 + r() * (park.maxX - park.minX - 6);
-      const z = park.minZ + 3 + r() * (park.maxZ - park.minZ - 6);
-      const s = 0.8 + r() * 0.5;
-      if (PARK_PATHS.some((p) => inBox(p, x, z, 2.2))) continue;
+    for (let i = 0; i < 4000 && placed < 30; i++) {
+      const x = park.minX + 2.2 + r() * (park.maxX - park.minX - 4.4);
+      const z = park.minZ + 2.2 + r() * (park.maxZ - park.minZ - 4.4);
+      const first = Math.floor(r() * SPECIES.length);
+      const sr = r();
+      if (parkPathDistance(x, z) < PATH_WIDTH / 2 + 1.1) continue;
       if (inBox(POOL, x, z, 3) || inBox(BASKETBALL_COURT, x, z, 2.5) || inBox(VEGETABLE_GARDEN, x, z, 2.5)) continue;
+      if (Math.hypot(x - PARK_FOUNTAIN.x, z - PARK_FOUNTAIN.z) < PARK_FOUNTAIN.plaza + 1.8) continue;
       if (BENCHES.some((b) => inBox(benchBox(b), x, z, 2.6))) continue;
-      if (out.some(([ox, oz]) => Math.hypot(ox - x, oz - z) < 5.5)) continue;
-      out.push([x, z, s]);
+      // The drawn species if it fits, otherwise the next one that does.
+      const species = [0, 1, 2, 3].map((k) => SPECIES[(first + k) % SPECIES.length]).find((sp) => {
+        const room = TREE_SPECIES[sp].room;
+        return !out.some(([ox, oz, , o]) => Math.hypot(ox - x, oz - z) < (room + TREE_SPECIES[o].room) / 2);
+      });
+      if (!species) continue;
+      const [s0, s1] = TREE_SPECIES[species].scale;
+      out.push([x, z, s0 + sr * (s1 - s0), species]);
       placed++;
     }
   });
@@ -324,10 +555,20 @@ export function districtGround(x, z) {
   return y;
 }
 
-/** Solid park and market boxes (player + camera colliders). */
+/** Solid basin boxes of every fountain. */
+export const fountainColliders = FOUNTAINS.flatMap(fountainBoxes);
+/** Park tree trunks and benches. */
+export const parkColliders = [...PARK_TREES.map(parkTreeBox), ...PARK_BENCHES.map(benchBox)];
+/** Scenery props that are not buildings (kept off the map's building footprints). */
+export const SCENERY_COLLIDERS = new Set([...fountainColliders, ...courtColliders, ...backstageColliders]);
+
+/** Solid park, fountain, court, backstage and market boxes (player + camera colliders). */
 export const districtColliders = [
   { minX: POOL.minX, maxX: POOL.maxX, minZ: POOL.minZ, maxZ: POOL.maxZ, height: POOL.rail },
-  ...PARK_TREES.map(treeBox),
+  ...parkColliders,
+  ...fountainColliders,
+  ...courtColliders,
+  ...backstageColliders,
   {
     minX: MARKET_SPIRE.x - MARKET_SPIRE.base,
     maxX: MARKET_SPIRE.x + MARKET_SPIRE.base,
@@ -338,7 +579,7 @@ export const districtColliders = [
   ...MARKET_PLANTERS.map(({ minX, maxX, minZ, maxZ, height }) => ({ minX, maxX, minZ, maxZ, height })),
   ...MARKET_STALLS.map(({ minX, maxX, minZ, maxZ, height }) => ({ minX, maxX, minZ, maxZ, height })),
   ...MARKET_POLES.map(([x, z]) => ({ minX: x - 0.15, maxX: x + 0.15, minZ: z - 0.15, maxZ: z + 0.15, height: POLE_HEIGHT })),
-  ...BENCHES.map(benchBox),
+  ...MARKET_BENCHES.map(benchBox),
 ];
 
 // ---------- Street furniture: trees and benches at the curb, lamps along every sidewalk ----------
@@ -387,17 +628,35 @@ export function furnitureColliders({ trees, benches }) {
 /** Lamp posts [x, z, armX, armZ] along every sidewalk and the park paths. */
 export function lampSpots(avoid = []) {
   const out = streetFurniture(avoid).lamps;
-  const props = [...BENCHES.map(benchBox), POOL, BASKETBALL_COURT, VEGETABLE_GARDEN];
-  const ok = (x, z) => !props.some((b) => inBox(b, x, z, 1.2)) && !PARK_TREES.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 1.5);
-  for (const p of PARK_PATHS) {
-    const alongX = p.maxX - p.minX > p.maxZ - p.minZ;
-    const len = alongX ? p.maxX - p.minX : p.maxZ - p.minZ;
-    for (let d = 5; d < len - 3; d += 11) {
-      const [x, z] = alongX ? [p.minX + d, p.maxZ + 0.9] : [p.maxX + 0.9, p.minZ + d];
-      if (PARK_PATHS.some((q) => q !== p && inBox(q, x, z, 1)) || !ok(x, z)) continue;
-      out.push(alongX ? [x, z, 0, -1] : [x, z, -1, 0]);
+  const props = [...BENCHES.map(benchBox), POOL, BASKETBALL_COURT, VEGETABLE_GARDEN, ...courtColliders];
+  const ok = (x, z) =>
+    !props.some((b) => inBox(b, x, z, 1.2)) &&
+    !PARK_TREES.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 1.8) &&
+    !FOUNTAINS.some((f) => Math.hypot(f.x - x, f.z - z) < (f.plaza ?? f.radius) + 1) &&
+    PARKS.some((p) => inBox(p, x, z, -0.8));
+  // Warm lamps every ~11 along each winding path, on alternating sides, arms over the path.
+  PARK_PATH_SAMPLES.forEach((s, k) => {
+    let run = 0;
+    let next = 4;
+    let side = 1;
+    for (let i = 0; i < s.length - 1; i++) {
+      const [ax, az] = s[i];
+      const [bx, bz] = s[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (run + len >= next) {
+        const [tx, tz] = [(bx - ax) / len, (bz - az) / len];
+        const [nx, nz] = [-tz * side, tx * side];
+        const off = PATH_WIDTH / 2 + 0.9;
+        const [x, z] = [ax + nx * off, az + nz * off];
+        if (ok(x, z) && parkPathDistance(x, z, k) > PATH_WIDTH / 2 + 0.6) {
+          out.push([x, z, -nx, -nz]);
+          side = -side;
+          next += 11;
+        } else next += 2;
+      }
+      run += len;
     }
-  }
+  });
   return out;
 }
 

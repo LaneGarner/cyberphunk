@@ -37,8 +37,11 @@ import {
   blockBuildings,
   districtGround,
   districtColliders,
+  FOUNTAINS,
 } from "./cityLayout.js";
-import { buildDistrict, buildLamps, buildStreetProps } from "./districts.js";
+import { buildDistrict, buildLamps, buildStreetProps, createSway } from "./districts.js";
+import { buildFountains } from "./fountains.js";
+import { buildBackstage } from "./backstage.js";
 import { buildCityBuildings, planCity, resetBuildingKit } from "./buildings.js";
 import { buildCitySky } from "./timeOfDay.js";
 
@@ -110,12 +113,17 @@ export const cityBuildings = planCity(blockBuildings(allExtents), allExtents);
 // corridors (their street crossings are bridges); trees and benches also stay out of the
 // central square so the stages and record stay open.
 const doorways = builtSpaces.map((s) => grow({ minX: s.entrance[0], maxX: s.entrance[0], minZ: s.entrance[1], maxZ: s.entrance[1] }, 4));
-const furnitureAvoid = [...doorways, ...allExtents.map((b) => grow(b, 1)), ...STAGES.map((st) => grow(st.box, 2)), ...WATERWAYS.map((w) => grow(w, 1))];
+const fountainZones = FOUNTAINS.map((f) => grow({ minX: f.x, maxX: f.x, minZ: f.z, maxZ: f.z }, f.radius + 1.5));
+const furnitureAvoid = [...doorways, ...allExtents.map((b) => grow(b, 1)), ...STAGES.map((st) => grow(st.box, 2)), ...WATERWAYS.map((w) => grow(w, 1)), ...fountainZones];
 /** Street trees [x, z, scale], benches [x, z, rotY] and lamps along the sidewalks. */
 export const streetProps = streetFurniture(furnitureAvoid, [CENTRAL_SQUARE]);
 export const streetPropColliders = furnitureColliders(streetProps);
 
-/** Every solid building footprint in the city, for player slide collision + camera clamping. */
+/**
+ * Every solid building footprint in the city, for player slide collision + camera clamping
+ * (districtColliders carries the park trees and benches, fountain basins, the court's hoop
+ * pole and fence, and the backstage gear).
+ */
 export const buildingAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
 
 /** Camera clamping uses the same boxes (past the edge there is only the void). */
@@ -547,7 +555,11 @@ export function buildCityWorld() {
   root.add(plaza.group);
   root.add(buildCityBuildings(cityBuildings, glow));
   root.add(buildStages());
-  root.add(buildDistrict(glow));
+  const sway = createSway();
+  root.add(buildDistrict(glow, sway));
+  const fountains = buildFountains(glow);
+  root.add(fountains.group);
+  root.add(buildBackstage(glow));
   const spaces = buildSpaces();
   const placed = placeSpaces(spaces);
   root.add(placed.group);
@@ -560,6 +572,9 @@ export function buildCityWorld() {
       sky.apply(state);
       for (const fn of glow) fn(state.glow, state);
     },
+    /** Park tree sway uniforms (uTime, uSway) and fountain water uniforms (uTime, uCalm). */
+    sway,
+    fountainWater: fountains.uniforms,
     disc: plaza.disc,
     portalCue: plaza.cue,
     portalParticles: plaza.particles,

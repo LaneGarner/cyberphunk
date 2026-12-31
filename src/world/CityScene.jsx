@@ -24,6 +24,7 @@ import { smoothstep } from "../mix.js";
 import { listener } from "../audio/engine.js";
 
 const noRaycast = () => null;
+const heading = new THREE.Vector3();
 
 function figureCam(angle) {
   const p = [0, 23];
@@ -532,6 +533,19 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       l.material.color.copy(l.base).multiplyScalar(k);
     }
 
+    // Park trees sway in the wind; fountain spray and ripples run. Reduced motion: no sway,
+    // and the water holds still (a calm, thinned spray frozen in place).
+    world.sway.uSway.value = reducedMotion ? 0 : 1;
+    world.fountainWater.uCalm.value = reducedMotion ? 1 : 0;
+    if (!reducedMotion) {
+      world.sway.uTime.value = a.time;
+      world.fountainWater.uTime.value = a.time;
+    }
+
+    // The camera's heading pans the fountain water ambience (audio engine).
+    camera.getWorldDirection(heading);
+    listener.headX = heading.x;
+    listener.headZ = heading.z;
     listener.mode = "city";
     listener.x = p.x;
     listener.z = p.z;
