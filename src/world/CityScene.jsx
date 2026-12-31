@@ -991,7 +991,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     // Phase-2 ambient motion (reduced motion: beam slows, everything else holds still)
     world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);
     world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
-    if (!reducedMotion) {
+    if (!reducedMotion && world.rainLines) {
       const rain = world.rainLines;
       const { base, height, speed } = rain.userData;
       const arr = rain.geometry.attributes.position.array;

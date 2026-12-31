@@ -174,7 +174,10 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
       material.uniforms.opacity.value = 1;
       gl.autoClear = true;
       gl.setClearColor(0x000000, 0);
-      gl.render(starScene, starCam);
+      // Default launch look stays the flat dark #272727 with the glowing name.
+      // The per-frame rainLines crash used to stop this draw; keep the stars off
+      // here so fixing that crash does not bring them back. Stars can fade in later.
+      gl.clear();
       gl.setClearColor(sky.clearColor, clearAlpha);
       gl.autoClear = autoClear;
       return;
