@@ -44,7 +44,7 @@ export const cameraConfig = {
 };
 
 export const playerConfig = {
-  start: [0, 11.5],
+  start: [0, 17.0],
   scale: 1.45,
   radius: 0.62,
   stepHeight: 0.9,

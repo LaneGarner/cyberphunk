@@ -149,7 +149,10 @@ export default function App() {
   }));
   const markSceneReady = useCallback(() => setPreloadSteps((s) => (s.scene ? s : { ...s, scene: true })), []);
   const markShadersReady = useCallback(() => setPreloadSteps((s) => (s.shaders ? s : { ...s, shaders: true })), []);
-  const [paused, setPaused] = useState(false);
+  const freshIdleStart = !shot && !initial.place && initial.realm === "city";
+  const [paused, setPaused] = useState(() => freshIdleStart);
+  const recordEngagedRef = useRef(!freshIdleStart);
+  const [wordmarkStage, setWordmarkStage] = useState(() => (shot ? "docked" : "launch"));
   const [ridePrompt, setRidePrompt] = useState(null);
   const [ballState, setBallState] = useState(null);
   const [playState, setPlayState] = useState(null);
@@ -219,7 +222,10 @@ export default function App() {
     : 12 + (preloadSteps.scene ? 35 : 0) + (preloadSteps.shaders ? 33 : 0) + (preloadSteps.audio ? 20 : 0);
   const preloadReady = preloadSteps.timedOut || (preloadSteps.scene && preloadSteps.shaders && preloadSteps.audio);
 
-  const togglePlayback = useCallback(() => setPaused((p) => !p), []);
+  const togglePlayback = useCallback(() => {
+    recordEngagedRef.current = true;
+    setPaused((p) => !p);
+  }, []);
 
 
   useEffect(() => {
@@ -239,12 +245,33 @@ export default function App() {
     setStarting(true);
     try {
       await startAudio();
+      if (!recordEngagedRef.current) setAudioPaused(true);
       setStarted(true);
-      beginFlight({ reduced: reducedMotion, onDone: () => setUnlocked(true) });
+      if (reducedMotion) {
+        setWordmarkStage("docked");
+        beginFlight({ reduced: true, onDone: () => setUnlocked(true) });
+      } else {
+        setWordmarkStage("grow");
+        window.setTimeout(() => setWordmarkStage("glide"), 480);
+        beginFlight({
+          reduced: false,
+          onDone: () => {
+            setUnlocked(true);
+            setWordmarkStage("docked");
+          },
+        });
+      }
     } finally {
       setStarting(false);
     }
   };
+
+  const engageRecord = useCallback(() => {
+    if (recordEngagedRef.current) return;
+    recordEngagedRef.current = true;
+    setPaused(false);
+    setAudioPaused(false);
+  }, []);
 
   const transitionOverlay = useRef(null);
   const realmTransition = useRef(null);
@@ -405,6 +432,7 @@ export default function App() {
             spawn={spawn}
             shot={shot}
             onTogglePlayback={togglePlayback}
+            onEngageRecord={engageRecord}
             onEnterRealm={enterRealm}
             onPlaceChange={onPlaceChange}
             onRidePrompt={setRidePrompt}
@@ -434,6 +462,17 @@ export default function App() {
                 type="button"
                 className="start-button start-button--ready launch-word launch-word--kerned"
                 aria-label="enter cyberphunk"
+                onPointerMove={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const x = Math.max(0, Math.min(100, ((e.clientX - r.left) / Math.max(1, r.width)) * 100));
+                  const y = Math.max(0, Math.min(100, ((e.clientY - r.top) / Math.max(1, r.height)) * 100));
+                  e.currentTarget.style.setProperty("--glow-x", `${x.toFixed(1)}%`);
+                  e.currentTarget.style.setProperty("--glow-y", `${y.toFixed(1)}%`);
+                }}
+                onPointerLeave={(e) => {
+                  e.currentTarget.style.removeProperty("--glow-x");
+                  e.currentTarget.style.removeProperty("--glow-y");
+                }}
                 onPointerUp={() => unlockAudioGesture()}
                 onClick={handleStart}
                 disabled={starting}
@@ -449,10 +488,12 @@ export default function App() {
                 ))}
               </button>
             ) : (
-              <span className="launch-word launch-word--loading launch-word--kerned" aria-hidden="true">
+              <span className="launch-word launch-word--loading launch-word--kerned" role="status" aria-live="polite">
+                <span className="sr-only">loading...</span>
                 {[
                   ["l", "-0.16em"], ["o", "-0.08em"], ["a", "-0.08em"], ["d", "-0.16em"],
-                  ["i", "-0.16em"], ["n", "-0.08em"], ["g", "0em"],
+                  ["i", "-0.16em"], ["n", "-0.08em"], ["g", "-0.14em"],
+                  [".", "-0.28em"], [".", "-0.28em"], [".", "0em"],
                 ].map(([ch, mr], i) => (
                   <span key={i} aria-hidden="true" style={{ marginRight: mr }}>
                     {ch}
@@ -477,7 +518,7 @@ export default function App() {
 
       {started && (
         <span
-          className={`city-wordmark launch-word--kerned${unlocked ? " city-wordmark--docked" : " city-wordmark--gliding"}`}
+          className={`city-wordmark launch-word--kerned city-wordmark--${wordmarkStage}`}
           aria-label="cyberphunk"
         >
           {[

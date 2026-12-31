@@ -355,7 +355,7 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
   const world = useMemo(() => getCityWorld(), []);
   const qualityScaler = useMemo(() => createQualityScaler(), []);
   const bloomEnabledRef = useRef(true)
@@ -492,8 +492,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     time: 0,
   });
 
-  const handlers = useRef({ onTogglePlayback, onEnterRealm, onPlaceChange });
-  handlers.current = { onTogglePlayback, onEnterRealm, onPlaceChange };
+  const handlers = useRef({ onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange });
+  handlers.current = { onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange };
 
   const onTap = useMemo(() => {
     const hits = [];
@@ -996,6 +996,11 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     world.tonearmLift.rotation.x = a.lift;
     world.switchLever.rotation.x = approach(world.switchLever.rotation.x, paused ? -0.55 : 0.55, 10, dt);
     world.switchLight.emissiveIntensity = approach(world.switchLight.emissiveIntensity, paused ? 0.2 : 1.2, 6, dt);
+
+    // Stepping onto the record engages the turntable (tonearm swings in, spins, drone starts) once.
+    if (!frozen && paused && Math.hypot(p.x, p.z) <= VINYL_RADIUS) {
+      handlers.current.onEngageRecord?.();
+    }
 
     // Walk-on power switch: ~0.5 s dwell, re-armed only after stepping well off the pad.
     const dSwitch = Math.hypot(p.x - turntable.switchPosition[0], p.z - turntable.switchPosition[1]);

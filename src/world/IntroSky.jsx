@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { intro, advanceIntro, introProgress, flightOverlay, finishIntro, originalStarData } from "./intro.js";
 import { warmRenderer } from "./warmup.js";
 import { setDroneEnvironment } from "../audio/engine.js";
+import { onAnyKeyPress } from "./input.js";
 
 const vertexShader = `
   uniform float time;
@@ -71,7 +72,8 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
   const { gl, scene, camera, size } = useThree();
   const sky = useMemo(buildIntroSky, []);
   const fadeRef = useRef(0);
-  const dragRef = useRef({ active: false, pid: null, lastX: 0, lastY: 0, yaw: 0, pitch: 0, vyaw: 0, vpitch: 0 });
+  const starsAwakeRef = useRef(false);
+  const dragRef = useRef({ active: false, pid: null, lastX: 0, lastY: 0, yaw: 0, pitch: 0, vyaw: 0, vpitch: 0, energy: 0 });
 
   useEffect(() => () => {
     sky.geometry.dispose();
@@ -80,6 +82,30 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
     sky.veilMaterial.dispose();
   }, [sky]);
 
+  // Wake stars slowly on any pre-launch interaction other than the cyberphunk button.
+  // Scrolling only triggers fade-in and never zooms the launch screen.
+  useEffect(() => {
+    const isStartBtn = (target) => Boolean(target && typeof target.closest === "function" && target.closest(".start-button"));
+    const wake = (e) => {
+      if (intro.phase !== "pre") return;
+      if (isStartBtn(e.target)) return;
+      starsAwakeRef.current = true;
+    };
+    const onWheel = (e) => {
+      if (intro.phase !== "pre") return;
+      e.preventDefault();
+      if (!isStartBtn(e.target)) starsAwakeRef.current = true;
+    };
+    window.addEventListener("pointerdown", wake, { passive: true });
+    const unsubKey = onAnyKeyPress(wake);
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("pointerdown", wake);
+      unsubKey();
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+
   // Draggable star field on launch screen (rotate only with damping/inertia, NO zoom).
   useEffect(() => {
     const dom = gl.domElement;
@@ -87,6 +113,7 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
     const onDown = (e) => {
       if (intro.phase !== "pre") return;
       if (e.target && e.target !== dom) return;
+      starsAwakeRef.current = true;
       d.active = true;
       d.pid = e.pointerId;
       d.lastX = e.clientX;
@@ -109,7 +136,8 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
         d.vpitch = dy * sens * 0.85;
       }
       const dragEnergy = Math.min(1, Math.hypot(dx, dy) / 28);
-      setDroneEnvironment({ starDrag: { vx: Math.max(-1, Math.min(1, dx / 24)), vy: Math.max(-1, Math.min(1, dy / 24)), energy: dragEnergy } });
+      d.energy = Math.max(d.energy, dragEnergy);
+      setDroneEnvironment({ starDrag: { vx: Math.max(-1, Math.min(1, dx / 24)), vy: Math.max(-1, Math.min(1, dy / 24)), energy: d.energy } });
     };
     const onUp = (e) => {
       if (!d.active || (e && e.pointerId !== d.pid)) return;
@@ -151,9 +179,11 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
     material.uniforms.pixelRatio.value = gl.getPixelRatio();
     const rm = reducedMotion || intro.reduced;
     if (!rm) material.uniforms.time.value = state.clock.elapsedTime;
-    // Slow ease-in fade on first load (~2.4s normal, ~0.35s reduced motion) so stars never flash in.
-    const fadeDur = rm ? 0.35 : 2.4;
-    fadeRef.current = Math.min(1, fadeRef.current + Math.min(delta, 0.05) / fadeDur);
+    // Stars stay dark by default until non-button interaction wakes them, then fade in slowly.
+    if (starsAwakeRef.current || intro.phase !== "pre") {
+      const fadeDur = rm ? 0.35 : 2.4;
+      fadeRef.current = Math.min(1, fadeRef.current + Math.min(delta, 0.05) / fadeDur);
+    }
     const t = fadeRef.current;
     material.uniforms.fadeIn.value = 1 - Math.pow(1 - t, 3);
 
@@ -177,10 +207,16 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
       material.uniforms.opacity.value = 1;
       gl.autoClear = true;
       gl.setClearColor(0x000000, 0);
-      // Default launch look stays the flat dark #272727 with the glowing name.
-      // The per-frame rainLines crash used to stop this draw; keep the stars off
-      // here so fixing that crash does not bring them back. Stars can fade in later.
+      if (d.energy > 0.005 && !d.active) {
+        d.energy *= Math.pow(0.92, Math.min(delta, 0.05) * 60);
+        setDroneEnvironment({ starDrag: d.energy > 0.01 ? { vx: d.vyaw * 12, vy: d.vpitch * 12, energy: d.energy } : null });
+      }
+      // Default launch look stays dark #272727 with only the glowing name; stars render
+      // only after non-button interaction wakes them and fade in slowly.
       gl.clear();
+      if (starsAwakeRef.current && fadeRef.current > 0) {
+        gl.render(starScene, starCam);
+      }
       gl.setClearColor(sky.clearColor, clearAlpha);
       gl.autoClear = autoClear;
       return;

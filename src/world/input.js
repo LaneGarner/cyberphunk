@@ -36,6 +36,8 @@ const commandHandlers = new Map();
 const contextActions = createPriorityChain();
 const escapeChain = createPriorityChain();
 let playKeyIntercept = null;
+const anyKeyListeners = new Set();
+export function onAnyKeyPress(fn) { anyKeyListeners.add(fn); return () => anyKeyListeners.delete(fn); }
 export function setPlayKeyIntercept(fn) { playKeyIntercept = fn; }
 
 /** Handle a COMMAND_KEYS command ("map", "ride", ...). Returns an unregister function. */
@@ -152,6 +154,7 @@ export function handlePopoverKey(e) {
 export function useKeyboard() {
   useEffect(() => {
     const down = (e) => {
+      for (const fn of anyKeyListeners) fn(e);
       if (!input.enabled || isEditable(e.target)) return;
       if (playKeyIntercept && playKeyIntercept(e)) { e.preventDefault(); return; }
       const command = commandFor(e);
