@@ -74,7 +74,7 @@ function idle(h, at, seconds) {
 }
 
 test("doorway geometry: every built space has an entrance outside and a spawn inside", () => {
-  assert.ok(builtSpaces.length >= 9);
+  assert.ok(builtSpaces.length >= 8);
   for (const s of builtSpaces) {
     assert.equal(placeAt(s.entrance[0], s.entrance[1], spaces), null, `${s.slug} entrance`);
     assert.equal(placeAt(s.spawn[0], s.spawn[1], spaces), s.slug, `${s.slug} spawn`);

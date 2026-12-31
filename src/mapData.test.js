@@ -2,10 +2,35 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spaces, stages, playerConfig, vinylPortal, turntable } from "./config.js";
 import { placeAt } from "./places.js";
-import { mapTargets, currentTargetId, mapPercent, facingDegrees, towerFootprints, MAP_RADIUS } from "./mapData.js";
+import { buildingAABBs, groundHeightAt } from "./world/city.js";
+import { BLOCKS, PARKS, RESERVED_SITES, STREETS, CITY_EDGE, streetRect } from "./world/cityLayout.js";
+import * as mapData from "./mapData.js";
+import { mapTargets, currentTargetId, mapPercent, facingDegrees, towerFootprints, MAP_RADIUS, MAP_STREETS, MAP_BLOCKS, MAP_PARKS, MAP_RESERVED } from "./mapData.js";
 
-test("the map lists the record, all four stages and all nine spaces once", () => {
+const rectOnly = ({ minX, maxX, minZ, maxZ }) => ({ minX, maxX, minZ, maxZ });
+
+test("the map draws streets, blocks and parks straight from the city layout", () => {
+  assert.deepEqual(MAP_STREETS, STREETS.map((s) => streetRect(s)));
+  assert.deepEqual(MAP_BLOCKS.map(rectOnly), BLOCKS.map(rectOnly));
+  assert.deepEqual(MAP_BLOCKS.map((b) => b.id), BLOCKS.map((b) => b.id));
+  assert.deepEqual(MAP_PARKS.map(rectOnly), PARKS.map(rectOnly));
+  for (const r of MAP_RESERVED) assert.deepEqual(rectOnly(r), rectOnly(RESERVED_SITES.find((s) => s.id === r.id).rect));
+  // The old harbor water rectangle and hand-drawn road arms are gone.
+  assert.equal(mapData.WATER_START_Z, undefined);
+  assert.equal(mapData.ROAD_ARMS, undefined);
+  // Every block shows on the round map (corner blocks at least in part) and every space sits inside it.
+  const nearest = (b) => Math.hypot(Math.max(b.minX, 0, -b.maxX), Math.max(b.minZ, 0, -b.maxZ));
+  for (const b of MAP_BLOCKS) assert.ok(nearest(b) < MAP_RADIUS - 10, `${b.id} off the map`);
+  for (const s of spaces) assert.ok(Math.hypot(...s.center) < MAP_RADIUS - 10, `${s.slug} off the map`);
+  assert.ok(MAP_RADIUS > CITY_EDGE - 7 - 1e-9);
+});
+
+test("the map lists the record, the four stages and the 8 built spaces once", () => {
+  assert.equal(spaces.length, 8);
+  assert.equal(stages.length, 4);
   assert.equal(mapTargets.length, 1 + stages.length + spaces.length);
+  assert.equal(mapTargets.filter((t) => t.kind === "stage").length, 4);
+  assert.equal(mapTargets.filter((t) => t.kind === "record").length, 1);
   assert.equal(new Set(mapTargets.map((t) => t.id)).size, mapTargets.length);
   assert.equal(mapTargets[0].id, "record");
   assert.deepEqual(
@@ -21,6 +46,9 @@ test("space jumps land on the deep-link spawn and inside the space", () => {
     assert.equal(t.place, space.slug);
     assert.equal(t.memoryKey, space.slug);
     assert.equal(placeAt(t.land[0], t.land[1], spaces), space.slug);
+    const [x, z] = t.land;
+    const floor = groundHeightAt(x, z) + playerConfig.stepHeight;
+    assert.ok(!buildingAABBs.some((b) => b.height > floor && x > b.minX - 0.3 && x < b.maxX + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3), `${t.id} lands in something solid`);
   }
 });
 
@@ -37,6 +65,8 @@ test("stage and record jumps land on the street, clear of the portal and power s
       const b = t.box;
       assert.ok(x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ, `${t.id} lands off its stage`);
     }
+    // A clear spot: not inside any building, tree, bench or prop.
+    assert.ok(!buildingAABBs.some((b) => b.height > 1 && x > b.minX - 0.5 && x < b.maxX + 0.5 && z > b.minZ - 0.5 && z < b.maxZ + 0.5), `${t.id} lands in something solid`);
   }
   assert.deepEqual(mapTargets[0].land, playerConfig.start);
 });

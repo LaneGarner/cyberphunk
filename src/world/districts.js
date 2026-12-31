@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { palette } from "../config.js";
 import { concreteTexture, glowTexture } from "./textures.js";
 import {
-  PARK,
+  PARKS,
   PARK_PATHS,
   POOL,
   PARK_TREES,
@@ -18,10 +18,11 @@ import {
 } from "./cityLayout.js";
 import { setSrgb } from "./timeOfDay.js";
 
-// Meshes for the south district (park with a railed pool, market square), the street
-// lamps and the distant skyline. Repeated props are instanced; every geometry, material
-// and texture lives on a mesh under the returned groups so disposeObject() frees them.
-// `glow` collects callbacks that brighten night lights from the sky clock (0 day .. 1 night).
+// Meshes for the two south parks (one with a railed pool), the market square, the street
+// lamps, trees and benches, and the distant skyline. Repeated props are instanced; every
+// geometry, material and texture lives on a mesh under the returned groups so
+// disposeObject() frees them. `glow` collects callbacks that brighten night lights from
+// the sky clock (0 day .. 1 night).
 
 const dummy = new THREE.Object3D();
 
@@ -119,24 +120,36 @@ function benches(grp, list) {
   });
 }
 
+// Street trees and benches along the sidewalks (colliders come from cityLayout.js).
+export function buildStreetProps({ trees: treeList, benches: benchList }) {
+  const grp = new THREE.Group();
+  grp.name = "street-props";
+  trees(grp, treeList);
+  benches(grp, benchList);
+  return grp;
+}
+
 function buildPark() {
   const grp = new THREE.Group();
-  grp.name = "park";
+  grp.name = "parks";
   const lawn = new THREE.MeshStandardMaterial({ color: "#5a6140", roughness: 0.95 });
-  plane(grp, lawn, PARK.minX, PARK.maxX, PARK.minZ, PARK.maxZ, 0.03);
+  const curb = new THREE.MeshStandardMaterial({ color: "#8a7c76", roughness: 0.7 });
+  const curbs = [];
+  for (const park of PARKS) {
+    plane(grp, lawn, park.minX, park.maxX, park.minZ, park.maxZ, 0.03);
+    // Low stone curb round the lawn (ankle height, steps straight over).
+    const W = park.maxX - park.minX;
+    const D = park.maxZ - park.minZ;
+    curbs.push(
+      [(park.minX + park.maxX) / 2, park.minZ, W, 0.3],
+      [(park.minX + park.maxX) / 2, park.maxZ, W, 0.3],
+      [park.minX, (park.minZ + park.maxZ) / 2, 0.3, D],
+      [park.maxX, (park.minZ + park.maxZ) / 2, 0.3, D],
+    );
+  }
   const path = new THREE.MeshStandardMaterial({ map: concreteTexture({ repeat: [14, 1], seed: 611 }), color: "#c2ad98", roughness: 0.6 });
   for (const p of PARK_PATHS) plane(grp, path, p.minX, p.maxX, p.minZ, p.maxZ, 0.04);
-
-  // Low stone curb round the lawn (ankle height, steps straight over).
-  const curb = new THREE.MeshStandardMaterial({ color: "#8a7c76", roughness: 0.7 });
-  const W = PARK.maxX - PARK.minX;
-  const D = PARK.maxZ - PARK.minZ;
-  instanced(grp, new THREE.BoxGeometry(1, 0.16, 1), curb, [
-    [(PARK.minX + PARK.maxX) / 2, PARK.minZ, W, 0.3],
-    [(PARK.minX + PARK.maxX) / 2, PARK.maxZ, W, 0.3],
-    [PARK.minX, (PARK.minZ + PARK.maxZ) / 2, 0.3, D],
-    [PARK.maxX, (PARK.minZ + PARK.maxZ) / 2, 0.3, D],
-  ], ([x, z, w, d], o) => {
+  instanced(grp, new THREE.BoxGeometry(1, 0.16, 1), curb, curbs, ([x, z, w, d], o) => {
     o.position.set(x, 0.08, z);
     o.scale.set(w, 1, d);
   });

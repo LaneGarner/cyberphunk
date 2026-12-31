@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
+import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
@@ -61,7 +61,6 @@ export const CITY_SHOTS = {
   drums: { player: [-17, 31], facing: Math.PI, cam: { pos: [-24, 7, 34], target: [-26, 2, 22], fov: 44 } },
   keys: { player: [-15, -14], facing: Math.PI, cam: { pos: [-19, 10, -2], target: [-24.5, 2.5, -23], fov: 44 } },
   bass: { player: [33, -12], facing: Math.PI, cam: { pos: [24, 9, -6], target: [25.6, 3, -21], fov: 42 } },
-  "laundromat-2am": placedShot("laundromat-2am", { player: [-57, -11], facing: Math.PI, cam: { pos: [-54.5, 14, 1.5], target: [-57, 0.4, -14.5], fov: 50 } }),
   "underground-club": placedShot("underground-club", { player: [-52, -47], facing: Math.PI, cam: { pos: [-52, 15.5, -33.5], target: [-52, 0.4, -50.5], fov: 52 } }),
   "elevated-train-platform": placedShot("elevated-train-platform", { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 17, -27], target: [56, 4.5, -1], fov: 46 } }),
   "rain-soaked-plaza": placedShot("rain-soaked-plaza", { player: [0, -43], facing: Math.PI, cam: { pos: [0, 14.5, -39.5], target: [0, 1.2, -54], fov: 58 } }),
@@ -499,10 +498,11 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     if (a.place === undefined) applyPlace(placeTracker.place, null);
     else if (placeTracker.update(p.x, p.z, a.time)) {
       const place = placeTracker.place;
-      applyPlace(place, { enterDist: place && spaceInteriors[place] ? placeEntryDistance(place) : undefined });
+      applyPlace(place, { enterDist: place ? placeEntryDistance(place) : undefined });
     }
 
-    // Building roofs hide while you are inside (or a shot looks down into that space).
+    // Building roofs hide while you are inside (or a shot looks down into that space);
+    // outdoor spaces have no roof objects to hide.
     const shotSpace = SHOT_SPACE[shot] ?? shot;
     for (const r of world.roofs) {
       const show = shotSpace !== r.slug && a.place !== r.slug;
@@ -515,7 +515,6 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);
     world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
     if (!reducedMotion) {
-      for (const drum of world.washerDrums) drum.rotation.z += dt * drum.userData.speed;
       const rain = world.rainLines;
       const { base, height, speed } = rain.userData;
       const arr = rain.geometry.attributes.position.array;

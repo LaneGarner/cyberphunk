@@ -3,11 +3,15 @@
 
 export const REALM_SLUGS = ["hidden", "origin"];
 
+/** Spaces that were removed: old links open the city start, old saved views are ignored. */
+export const RETIRED_PLACES = ["laundromat-2am"];
+
 export function parsePlace(search, spaces) {
   const q = new URLSearchParams(search);
   const raw = (q.get("place") || "").trim().toLowerCase();
   if (!raw && q.get("realm") === "hidden") return { realm: "hidden", place: "hidden" };
   if (REALM_SLUGS.includes(raw)) return { realm: raw, place: raw };
+  if (RETIRED_PLACES.includes(raw)) return { realm: "city", place: null };
   const space = spaces.find((s) => s.slug === raw);
   if (!space) return { realm: "city", place: null };
   return { realm: "city", place: space.slug, built: space.status === "built" };

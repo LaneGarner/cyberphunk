@@ -37,8 +37,8 @@ export const cameraConfig = {
   maxPitch: 1.15,
   minHeightAbovePlayer: 1.5,
   // Safety net only: the city is closed by a ring of perimeter blocks (cityLayout.js
-  // CITY_EDGE), whose corners sit well inside this radius, so walking always ends at a wall.
-  bounds: 170,
+  // CITY_EDGE), whose corners sit inside this radius, so walking always ends at a wall.
+  bounds: 230,
   far: 1500,
   dragThresholdPx: 6,
 };
@@ -165,16 +165,17 @@ export const shimmer = {
 };
 
 // Each space is designed in its own frame (`design`, the coordinates its builder uses)
-// and sits inside a closed building somewhere in the city: `site` moves the design
-// `anchor` to the world point `at` and turns it by `turn` quarter turns. Every building
-// is behind and away from the four stages, with its doorway facing away from the
-// record plaza. `entrance` is the point just outside the doorway.
+// and sits inside a building on one of the city blocks (cityLayout.js): `site` moves the
+// design `anchor` to the world point `at` and turns it by `turn` quarter turns. Every
+// building stands away from the central square, its doorway on a street and facing away
+// from the record plaza. `entrance` is the point just outside the doorway. A space marked
+// `outdoor: true` has no walls or roof: the place view and roof hiding skip its ceiling.
 const designedSpaces = [
   {
     slug: "rooftop",
     name: "Rooftop at Golden Hour",
     status: "built",
-    site: { anchor: [21.3, 22], at: [-68, 20], turn: 0 },
+    site: { anchor: [21.3, 22], at: [-73.7, 16.6], turn: 0 },
     design: {
       center: [28, 22],
       bounds: { minX: 5.4, maxX: 37.2, minZ: 13.8, maxZ: 30.2 },
@@ -197,7 +198,7 @@ const designedSpaces = [
     slug: "noodle-alley",
     name: "Noodle Bar Alley",
     status: "built",
-    site: { anchor: [-28, 18.5], at: [-62, -26], turn: 0 },
+    site: { anchor: [-28, 18.5], at: [-71, -26], turn: 0 },
     design: {
       center: [-28, 18],
       bounds: { minX: -31, maxX: -25, minZ: 5, maxZ: 32 },
@@ -220,7 +221,7 @@ const designedSpaces = [
     slug: "record-shop",
     name: "Record Shop with Listening Booth",
     status: "built",
-    site: { anchor: [26, -25], at: [-84, 0], turn: 3 },
+    site: { anchor: [26, -25], at: [-80.4, -73], turn: 3 },
     design: {
       center: [26, -24],
       bounds: { minX: 18.9, maxX: 33.1, minZ: -32.6, maxZ: -17 },
@@ -240,33 +241,10 @@ const designedSpaces = [
     placeholder: "record-shop",
   },
   {
-    slug: "laundromat-2am",
-    name: "Laundromat at 2AM",
-    status: "built",
-    site: { anchor: [-57, -14], at: [52, -64], turn: 2 },
-    design: {
-      center: [-57, -14],
-      bounds: { minX: -64, maxX: -50, minZ: -21, maxZ: -7 },
-      spawn: [-57, -11],
-      entrance: [-57, -5.4],
-    },
-    bpm: 108,
-    groove: "late-night spin groove",
-    innerRadius: 6.5,
-    outerRadius: 13,
-    volume: 0.7,
-    accent: palette.seafoam,
-    slotDir: "public/stems/laundromat-2am/",
-    file: null,
-    key: "E minor",
-    bars: 2,
-    placeholder: "noodle-alley",
-  },
-  {
     slug: "underground-club",
     name: "Underground Club",
     status: "built",
-    site: { anchor: [-52, -49.5], at: [-56, -63], turn: 2 },
+    site: { anchor: [-52, -49.5], at: [73, -78.5], turn: 2 },
     design: {
       center: [-52, -50],
       bounds: { minX: -61, maxX: -43, minZ: -58, maxZ: -41 },
@@ -289,7 +267,7 @@ const designedSpaces = [
     slug: "elevated-train-platform",
     name: "Elevated Train Platform",
     status: "built",
-    site: { anchor: [52.2, 0], at: [0, -62], turn: 3 },
+    site: { anchor: [52.2, 0], at: [100, -21.5], turn: 3 },
     design: {
       center: [56, 0],
       bounds: { minX: 38.4, maxX: 66, minZ: -18.6, maxZ: 18.6 },
@@ -312,7 +290,7 @@ const designedSpaces = [
     slug: "rain-soaked-plaza",
     name: "Rain-Soaked Plaza",
     status: "built",
-    site: { anchor: [0, -50], at: [76, -30], turn: 1 },
+    site: { anchor: [0, -50], at: [125, 27.2], turn: 0 },
     design: {
       center: [0, -50],
       bounds: { minX: -14.4, maxX: 14.4, minZ: -62.4, maxZ: -37.6 },
@@ -335,7 +313,7 @@ const designedSpaces = [
     slug: "pier-lighthouse",
     name: "Pier & Lighthouse",
     status: "built",
-    site: { anchor: [-24, 50.5], at: [64, 19], turn: 3 },
+    site: { anchor: [-24, 50.5], at: [-128, 72.9], turn: 2 },
     design: {
       center: [-24, 54],
       bounds: { minX: -32.6, maxX: -15.4, minZ: 33, maxZ: 68 },
@@ -358,7 +336,7 @@ const designedSpaces = [
     slug: "pawn-shop",
     name: "Pawn Shop",
     status: "built",
-    site: { anchor: [52, -50], at: [52, -38], turn: 2 },
+    site: { anchor: [52, -50], at: [81.4, 24], turn: 1 },
     design: {
       center: [52, -50],
       bounds: { minX: 44, maxX: 60, minZ: -58, maxZ: -42 },

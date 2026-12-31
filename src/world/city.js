@@ -17,27 +17,32 @@ import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILI
 import {
   ROAD_HALF,
   WALK,
-  RING_ROAD,
   CITY_EDGE,
   GROUND_RADIUS,
   STREETS,
+  BLOCKS,
+  PARKS,
+  CENTRAL_SQUARE,
+  RECORD_RING,
   streetRect,
-  streetBands,
   sidewalkRuns,
   laneDashes,
+  crosswalks,
   lampSpots,
+  streetFurniture,
+  furnitureColliders,
+  blockBuildings,
   districtGround,
   districtColliders,
-  districtClear,
   PERIMETER_BLOCKS,
   distantCameraBoxes,
 } from "./cityLayout.js";
-import { buildDistrict, buildDistantSkyline, buildLamps } from "./districts.js";
+import { buildDistrict, buildDistantSkyline, buildLamps, buildStreetProps } from "./districts.js";
 import { buildCitySky } from "./timeOfDay.js";
 
 export const VINYL_RADIUS = 15;
 export const VINYL_TOP = 0.65;
-const RING = [16.5, 21];
+const RING = RECORD_RING;
 
 // Four instrument stages around the record (5174 layout), axis aligned.
 export const STAGES = stages.map((st) => {
@@ -46,7 +51,8 @@ export const STAGES = stages.map((st) => {
   return { ...st, box: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 } };
 });
 
-const TONEARM_BOX = (() => {
+/** The only solid box on the record plaza: the tonearm pedestal. */
+export const TONEARM_BOX = (() => {
   const [bx, bz] = turntable.tonearmBase;
   return { minX: bx - 1.3, maxX: bx + 1.3, minZ: bz - 1.3, maxZ: bz + 1.3, height: 2.1 };
 })();
@@ -54,14 +60,16 @@ const TONEARM_BOX = (() => {
 // ---------- Spaces placed in their buildings (world coordinates) ----------
 export const SPACE_SITES = Object.fromEntries(builtSpaces.map((s) => [s.slug, s.site]));
 
-/** World-space roof-hide zone of each space (its building interior). */
-export const spaceInteriors = Object.fromEntries(builtSpaces.map((s) => [s.slug, siteBox(s.site, SPACE_INTERIORS[s.slug])]));
+const isOutdoor = (s) => Boolean(s.outdoor) || !SPACE_INTERIORS[s.slug];
 
-/** Roof height (y) of each space's building. */
-export const spaceCeilings = SPACE_CEILINGS;
+/** World-space roof-hide zone of each space (its building interior); null for outdoor spaces. */
+export const spaceInteriors = Object.fromEntries(builtSpaces.map((s) => [s.slug, isOutdoor(s) ? null : siteBox(s.site, SPACE_INTERIORS[s.slug])]));
+
+/** Roof height (y) of each space's building; null for outdoor spaces (open sky). */
+export const spaceCeilings = Object.fromEntries(builtSpaces.map((s) => [s.slug, isOutdoor(s) ? null : SPACE_CEILINGS[s.slug] ?? null]));
 
 /** World-space footprint boxes of each building (walls, stoops, awnings, train tunnels). */
-export const spaceExtents = Object.fromEntries(builtSpaces.map((s) => [s.slug, SPACE_EXTENTS[s.slug].map((b) => siteBox(s.site, b))]));
+export const spaceExtents = Object.fromEntries(builtSpaces.map((s) => [s.slug, (SPACE_EXTENTS[s.slug] ?? [s.design.bounds]).map((b) => siteBox(s.site, b))]));
 const allExtents = Object.values(spaceExtents).flat();
 
 export function spaceLocal(slug, x, z) {
@@ -87,56 +95,19 @@ export function groundHeightAt(x, z, fromY = Infinity) {
   return districtGround(x, z) ?? 0;
 }
 
-// ---------- Skyline layout (pure numbers, computed once) ----------
+// ---------- Buildings on the blocks and street furniture (pure numbers, computed once) ----------
 const grow = (b, m) => ({ minX: b.minX - m, maxX: b.maxX + m, minZ: b.minZ - m, maxZ: b.maxZ + m });
 
-// Each building keeps a walkable apron all round so its doorway can be found by
-// walking around it; stages keep a margin; streets, sidewalks, the park and the market
-// square stay open. Towers stay inside the ring road.
-export const SPACE_APRON = 5;
-const keepClear = [
-  ...allExtents.map((b) => grow(b, SPACE_APRON)),
-  ...STAGES.map((st) => grow(st.box, 4)),
-  ...streetBands.map((b) => grow(b, 1)),
-  ...districtClear.map((b) => grow(b, 1.5)),
-];
-const TOWER_LIMIT = RING_ROAD - ROAD_HALF - WALK - 1;
+/** Decorative low buildings and skyscrapers on the blocks, an alley's width clear of every space building. */
+export const cityBuildings = blockBuildings(allExtents);
 
-function overlaps(a, b) {
-  return a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
-}
-
-function layoutSkyline() {
-  const r = rng(42);
-  const towers = [];
-  const step = 12.5;
-  for (let gx = -9; gx <= 9; gx++) {
-    for (let gz = -9; gz <= 9; gz++) {
-      const x = gx * step + (r() - 0.5) * 4.2;
-      const z = gz * step + (r() - 0.5) * 4.2;
-      const style = Math.floor(r() * 3);
-      const w = 5.4 + r() * 4.4;
-      const d = 5.2 + r() * 4.2;
-      const rad = Math.hypot(x, z);
-      const h = 8 + r() * 11 + Math.max(0, rad - 46) * 0.34 + (r() > 0.8 && rad > 52 ? 10 + r() * 16 : 0);
-      const rotY = (r() > 0.5 ? 0 : Math.PI / 2) + (r() - 0.5) * 0.12;
-      const setback = h > 24 && r() < 0.48 ? { w: 0.64 + r() * 0.14, d: 0.64 + r() * 0.14, h: 5 + r() * 10 } : null;
-      const extras = { penthouse: r() < 0.65, antenna: r() < 0.35 ? 6 + r() * 9 : 0, crown: r() < 0.12, crownColor: r(), gap: r() < 0.14 };
-
-      if (rad < 27 || extras.gap) continue;
-      const hx = Math.abs(Math.cos(rotY)) * (w / 2) + Math.abs(Math.sin(rotY)) * (d / 2);
-      const hz = Math.abs(Math.sin(rotY)) * (w / 2) + Math.abs(Math.cos(rotY)) * (d / 2);
-      const box = { minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz };
-      if (Math.abs(x) + hx > TOWER_LIMIT || Math.abs(z) + hz > TOWER_LIMIT) continue;
-      if (Math.abs(x) - hx < ROAD_HALF + 3 || Math.abs(z) - hz < ROAD_HALF + 3) continue;
-      if (keepClear.some((k) => overlaps(box, k))) continue;
-
-      const topY = setback ? h + setback.h : h;
-      towers.push({ x, z, w, d, h, rotY, style, setback, topY, extras, box: { ...box, height: topY } });
-    }
-  }
-  return towers;
-}
+// Street furniture stays off doorways, building fronts and the stages; trees and benches
+// also stay out of the central square so the stages and record stay open.
+const doorways = builtSpaces.map((s) => grow({ minX: s.entrance[0], maxX: s.entrance[0], minZ: s.entrance[1], maxZ: s.entrance[1] }, 4));
+const furnitureAvoid = [...doorways, ...allExtents.map((b) => grow(b, 1)), ...STAGES.map((st) => grow(st.box, 2))];
+/** Street trees [x, z, scale], benches [x, z, rotY] and lamps along the sidewalks. */
+export const streetProps = streetFurniture(furnitureAvoid, [CENTRAL_SQUARE]);
+export const streetPropColliders = furnitureColliders(streetProps);
 
 // The closed ring of perimeter blocks just outside the ring road: the walkable city ends
 // at their walls, never at an invisible line in open space.
@@ -157,10 +128,11 @@ function layoutPerimeterTowers() {
   }));
 }
 
-const towers = [...layoutSkyline(), ...layoutPerimeterTowers()];
+const perimeterTowers = layoutPerimeterTowers();
+const towers = [...cityBuildings, ...perimeterTowers];
 
 /** Every solid building footprint in the city, for player slide collision + camera clamping. */
-export const buildingAABBs = [...towers.map((t) => t.box), ...placedColliders, ...districtColliders, TONEARM_BOX];
+export const buildingAABBs = [...towers.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
 
 /** Camera clamping also stops in front of the distant skyline beyond the perimeter. */
 export const cameraAABBs = [...buildingAABBs, ...distantCameraBoxes];
@@ -258,16 +230,27 @@ function buildStreets(glow) {
   const roadMat = new THREE.MeshStandardMaterial({ color: "#2a2228", roughness: 0.16, metalness: 0.55 });
   const walkTex = concreteTexture({ repeat: [1, 12] });
   const walkMat = new THREE.MeshStandardMaterial({ map: walkTex, color: "#b09a92", roughness: 0.5, metalness: 0.1 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: "#cdbcb0", roughness: 0.55 });
   const pavingMat = new THREE.MeshStandardMaterial({ map: concreteTexture({ repeat: [6, 6], seed: 31 }), color: "#a8928a", roughness: 0.45 });
   const stripeMat = new THREE.MeshStandardMaterial({ color: "#e9dcc6", roughness: 0.5, emissive: new THREE.Color("#3a2c20") });
+
+  // Central square paving under the stages, then block paving on every block that is not a park.
+  const squareMat = new THREE.MeshStandardMaterial({ map: concreteTexture({ repeat: [16, 16], seed: 33 }), color: "#9e8a82", roughness: 0.42, metalness: 0.08 });
+  const sq = CENTRAL_SQUARE;
+  addMesh(grp, new THREE.PlaneGeometry(sq.maxX - sq.minX, sq.maxZ - sq.minZ), squareMat, [(sq.minX + sq.maxX) / 2, 0.01, (sq.minZ + sq.maxZ) / 2], [-Math.PI / 2, 0, 0], false);
+  const lotMat = new THREE.MeshStandardMaterial({ map: concreteTexture({ repeat: [5, 5], seed: 35 }), color: "#857470", roughness: 0.6 });
+  for (const b of BLOCKS) {
+    if (PARKS.some((p) => p.minX === b.minX && p.minZ === b.minZ && p.maxX === b.maxX && p.maxZ === b.maxZ)) continue;
+    addMesh(grp, new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ), lotMat, [(b.minX + b.maxX) / 2, 0.01, (b.minZ + b.maxZ) / 2], [-Math.PI / 2, 0, 0], false);
+  }
 
   // Plaza paving + ring road around the vinyl
   addMesh(grp, new THREE.RingGeometry(VINYL_RADIUS - 0.2, RING[0], 96), pavingMat, [0, 0.02, 0], [-Math.PI / 2, 0, 0], false);
   addMesh(grp, new THREE.RingGeometry(RING[0], RING[1], 96), roadMat, [0, 0.015, 0], [-Math.PI / 2, 0, 0], false);
   addMesh(grp, new THREE.RingGeometry(RING[1], RING[1] + 1.6, 96), pavingMat, [0, 0.03, 0], [-Math.PI / 2, 0, 0], false);
 
-  // Roads: the four avenues run out from the record ring, the East and South avenues all
-  // the way to the ring road, which closes the city just inside the perimeter blocks.
+  // Roads: the four avenues run out from the record ring through the square; the street
+  // grid between the blocks ends at the ring road, just inside the perimeter blocks.
   for (const s of STREETS) {
     const b = streetRect(s);
     const y = s.id.startsWith("ring") ? 0.014 : 0.016;
@@ -292,24 +275,27 @@ function buildStreets(glow) {
     return inst;
   };
 
-  // Sidewalks with gaps at every junction.
-  instanced(new THREE.BoxGeometry(1, 0.08, WALK), walkMat, sidewalkRuns(), ({ axis, along: [a, b], lateral }) => {
+  // Raised sidewalks with a pale curb along the road edge, gaps at every junction.
+  const runs = sidewalkRuns();
+  const placeRun = (lateral, axis, a, b, y) => {
     const mid = (a + b) / 2;
     if (axis === "x") {
-      dummy.position.set(mid, 0.04, lateral);
+      dummy.position.set(mid, y, lateral);
     } else {
-      dummy.position.set(lateral, 0.04, mid);
+      dummy.position.set(lateral, y, mid);
       dummy.rotation.y = Math.PI / 2;
     }
     dummy.scale.x = b - a;
-  });
+  };
+  instanced(new THREE.BoxGeometry(1, 0.12, WALK), walkMat, runs, ({ axis, along: [a, b], lateral }) => placeRun(lateral, axis, a, b, 0.06));
+  instanced(new THREE.BoxGeometry(1, 0.16, 0.22), curbMat, runs, ({ axis, along: [a, b], at, side }) => placeRun(at + side * (ROAD_HALF + 0.11), axis, a, b, 0.08));
 
-  // Centre dashes, plus zebra crossings where the avenues meet the record ring.
+  // Centre dashes, zebra crossings on every arm of every junction, and where the avenues meet the record ring.
   instanced(new THREE.PlaneGeometry(2, 0.14), stripeMat, laneDashes(), ([x, z, axis]) => {
     dummy.position.set(x, 0.025, z);
     dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
   });
-  const zebra = [];
+  const zebra = crosswalks();
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     for (let i = -3; i <= 3; i++) {
       const along = RING[1] + 2.2;
@@ -321,9 +307,10 @@ function buildStreets(glow) {
     dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
   });
 
-  grp.add(buildLamps(lampSpots(allExtents), glow));
+  grp.add(buildLamps(lampSpots(furnitureAvoid), glow));
+  grp.add(buildStreetProps(streetProps));
 
-  // Rain puddles: glossy mirror-like patches on the roads
+  // Rain puddles: glossy mirror-like patches on the avenues
   const puddleMat = new THREE.MeshStandardMaterial({ color: "#1a1418", roughness: 0.03, metalness: 0.9 });
   const r = rng(7);
   for (let i = 0; i < 34; i++) {
@@ -335,7 +322,7 @@ function buildStreets(glow) {
     const size = 0.6 + r() * 1.3;
     const spin = r() * 3;
     const squash = 0.45 + r() * 0.4;
-    if (arm === 3 && d > 36) continue;
+    if (arm === 3 && d > 46) continue;
     const p = addMesh(grp, new THREE.CircleGeometry(size, 18), puddleMat, [x, 0.02, z], [-Math.PI / 2, 0, spin], false);
     p.scale.set(1, squash, 1);
   }
@@ -457,6 +444,8 @@ function buildGlassSkyline(glow) {
     glassFacadeTextures({ seed: 1, glassTint: "#3a3442", mullionColor: "#16121a", accentColor: palette.sunsetAmber, cols: 8, rows: 16, litChance: 0.44 }),
     glassFacadeTextures({ seed: 2, glassTint: "#4a3a36", mullionColor: "#1a1414", accentColor: palette.dustyRose, cols: 6, rows: 14, litChance: 0.38 }),
     glassFacadeTextures({ seed: 3, glassTint: "#2e4446", mullionColor: "#111818", accentColor: palette.seafoam, cols: 10, rows: 18, litChance: 0.42 }),
+    // Low buildings: warm brick-toned walls with a few large windows.
+    glassFacadeTextures({ seed: 4, glassTint: "#5a3a32", mullionColor: "#2a1a16", accentColor: palette.apricot, cols: 4, rows: 3, litChance: 0.5 }),
   ];
   const roofMat = new THREE.MeshStandardMaterial({ color: "#1c171c", roughness: 0.65, metalness: 0.45 });
   const glassMaterials = styles.map((tex) => {
@@ -494,7 +483,7 @@ function buildGlassSkyline(glow) {
     grp.add(inst);
   };
 
-  for (let s = 0; s < 3; s++) {
+  for (let s = 0; s < styles.length; s++) {
     const mine = towers.filter((t) => t.style === s);
     instanced(unitBox, glassMaterials[s], mine, (t) => {
       dummy.position.set(t.x, t.h / 2, t.z);
@@ -555,6 +544,12 @@ function buildGlassSkyline(glow) {
     const sz = t.perimeter === "south" ? -1 : t.perimeter === "north" ? 1 : 0;
     dummy.position.set(t.x + (sx * t.w) / 2 + sx * 0.06, 3.3, t.z + (sz * t.d) / 2 + sz * 0.06);
     dummy.scale.set(sx ? 0.12 : t.w * 0.82, 0.32, sz ? 0.12 : t.d * 0.82);
+  });
+  // Lit shopfront band wrapping the ground floor of every low building on the blocks.
+  instanced(new THREE.BoxGeometry(1, 1, 1), glowing("#ffc98e", 0.75), cityBuildings.filter((t) => t.low), (t) => {
+    dummy.rotation.set(0, 0, 0);
+    dummy.position.set(t.x, 3.0, t.z);
+    dummy.scale.set(t.w + 0.12, 0.26, t.d + 0.12);
   });
   return grp;
 }
@@ -689,7 +684,6 @@ export function buildCityWorld() {
     steam: spaces.steam,
     roofs: placed.roofs,
     stationCanopy: spaces.stationCanopy,
-    washerDrums: spaces.washerDrums,
     clubLights: spaces.clubLights,
     trainGroup: spaces.trainGroup,
     rainLines: spaces.rainLines,

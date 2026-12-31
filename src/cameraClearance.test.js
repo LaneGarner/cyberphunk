@@ -41,8 +41,8 @@ test("pressed against a tall tower, the camera rises over it rather than zooming
 test("anywhere in the city the camera ends up outside every building and clear of the pill", () => {
   let checked = 0;
   let moved = 0;
-  for (let x = -96; x <= 96; x += 6) {
-    for (let z = -96; z <= 96; z += 6) {
+  for (let x = -156; x <= 156; x += 8) {
+    for (let z = -156; z <= 156; z += 8) {
       if (Math.hypot(x, z) > cameraConfig.bounds) continue;
       const g = groundHeightAt(x, z);
       const head = [x, g + 1.2 * playerConfig.scale, z];
@@ -63,7 +63,7 @@ test("anywhere in the city the camera ends up outside every building and clear o
 });
 
 test("walking into a space glides to a comfortable distance that fits the room", () => {
-  assert.equal(builtSpaces.length, 9);
+  assert.equal(builtSpaces.length, 8);
   for (const space of builtSpaces) {
     const d = placeEntryDistance(space.slug);
     const box = spaceInteriors[space.slug];

@@ -1,62 +1,209 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildingAABBs, cameraAABBs, groundHeightAt, spaceExtents, spaceInteriors, STAGES, VINYL_RADIUS } from "./world/city.js";
 import {
+  buildingAABBs,
+  cameraAABBs,
+  cityBuildings,
+  groundHeightAt,
+  spaceExtents,
+  spaceInteriors,
+  streetPropColliders,
+  STAGES,
+  TONEARM_BOX,
+  VINYL_RADIUS,
+} from "./world/city.js";
+import {
+  ALLEY,
+  BLOCKS,
+  CENTRAL_SQUARE,
   CITY_EDGE,
-  PERIMETER_OUTER,
-  GROUND_RADIUS,
-  SKY_RADIUS,
-  STAR_RADIUS,
-  FOG_DENSITY,
   DISTANT_BLOCKS,
   DISTANT_MAX,
-  PERIMETER_BLOCKS,
-  streetBands,
-  lampSpots,
-  PARK,
+  FOG_DENSITY,
+  GROUND_RADIUS,
   MARKET,
-  POOL,
+  MARKET_SPIRE,
+  MIN_ALLEY,
+  PARKS,
   PARK_TREES,
+  PERIMETER_BLOCKS,
+  PERIMETER_OUTER,
+  POOL,
+  RESERVED_SITES,
+  ROAD_HALF,
+  SHARED_WALL,
+  SKY_RADIUS,
+  STAR_RADIUS,
+  STREETS,
+  WALK,
   districtColliders,
+  lampSpots,
+  reservedSite,
+  streetBands,
+  streetRect,
 } from "./world/cityLayout.js";
+import { FIGURE_WIDTH, MIN_AISLE, CLOSED_GAP, boxGap } from "./world/aisles.js";
 import { builtSpaces, cameraConfig, playerConfig, originMonument, realms } from "./config.js";
 import { placeAt } from "./places.js";
+import { trainZAt } from "./world/spaces.js";
 
-const ROAD = 6.5; // avenue + sidewalk half width
-const RING_OUTER = 22.6;
-const AVENUES = [
-  { minX: 21, maxX: 104, minZ: -ROAD, maxZ: ROAD },
-  { minX: -70, maxX: -21, minZ: -ROAD, maxZ: ROAD },
-  { minX: -ROAD, maxX: ROAD, minZ: 21, maxZ: 104 },
-  { minX: -ROAD, maxX: ROAD, minZ: -38, maxZ: -21 },
-];
-
-const overlaps = (a, b) => a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
+const overlaps = (a, b) => a.minX < b.maxX - 1e-9 && a.maxX > b.minX + 1e-9 && a.minZ < b.maxZ - 1e-9 && a.maxZ > b.minZ + 1e-9;
+const inside = (outer, b) => b.minX >= outer.minX - 1e-9 && b.maxX <= outer.maxX + 1e-9 && b.minZ >= outer.minZ - 1e-9 && b.maxZ <= outer.maxZ + 1e-9;
 const boxCircleDist = (b, x, z) => Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ));
 const solidAt = (x, z, minHeight) => buildingAABBs.some((b) => b.height > minHeight && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+const at = (b) => `${b.minX.toFixed(1)},${b.minZ.toFixed(1)}`;
 
-test("every building sits clear of the stages, record, avenues, streets and each other", () => {
-  const entries = Object.entries(spaceExtents).flatMap(([slug, boxes]) => boxes.map((b) => [slug, b]));
-  for (const [slug, b] of entries) {
-    for (const st of STAGES) assert.ok(!overlaps(b, st.box), `${slug} overlaps the ${st.id} stage`);
-    for (const av of AVENUES) assert.ok(!overlaps(b, av), `${slug} overlaps an avenue`);
-    for (const band of streetBands) assert.ok(!overlaps(b, band), `${slug} overlaps a street`);
-    assert.ok(boxCircleDist(b, 0, 0) > RING_OUTER + 20, `${slug} is too close to the record`);
-    assert.ok(!overlaps(b, PARK) && !overlaps(b, MARKET), `${slug} overlaps the south district`);
-    for (const [other, ob] of entries) if (other !== slug) assert.ok(!overlaps(b, ob), `${slug} overlaps ${other}`);
+const perimeterBoxes = PERIMETER_BLOCKS.map((p) => ({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, height: p.h }));
+const towerBoxes = cityBuildings.map((t) => t.box);
+const spaceEntries = Object.entries(spaceExtents).flatMap(([slug, boxes]) => boxes.map((b) => [slug, b]));
+const props = [...districtColliders, ...streetPropColliders];
+
+test("streets are scaled from the pill: wide roads with sidewalks, alleys 3-4 figures wide", () => {
+  assert.ok(FIGURE_WIDTH > 1.1 && FIGURE_WIDTH < 1.3, `figure ${FIGURE_WIDTH}`);
+  assert.ok(2 * ROAD_HALF >= 5 * FIGURE_WIDTH, "roads are several figures wide");
+  assert.ok(WALK >= 2 * FIGURE_WIDTH, "sidewalks fit two figures side by side");
+  assert.ok(MIN_ALLEY >= 3 * FIGURE_WIDTH - 1e-9 && ALLEY >= MIN_ALLEY);
+  assert.ok(MIN_ALLEY > MIN_AISLE && SHARED_WALL <= CLOSED_GAP);
+});
+
+test("every block is bounded by streets on all four sides, and blocks never touch streets or each other", () => {
+  const touches = (side) => streetBands.some((s) => {
+    if (side.axis === "x") return Math.abs(s.minZ - side.at) < 1e-6 || Math.abs(s.maxZ - side.at) < 1e-6 ? s.minX <= side.from + 1e-6 && s.maxX >= side.to - 1e-6 : false;
+    return Math.abs(s.minX - side.at) < 1e-6 || Math.abs(s.maxX - side.at) < 1e-6 ? s.minZ <= side.from + 1e-6 && s.maxZ >= side.to - 1e-6 : false;
+  });
+  for (const b of BLOCKS) {
+    for (const s of streetBands) assert.ok(!overlaps(b, s), `${b.id} overlaps a street`);
+    for (const o of BLOCKS) if (o !== b) assert.ok(!overlaps(b, o), `${b.id} overlaps ${o.id}`);
+    assert.ok(!overlaps(b, CENTRAL_SQUARE), `${b.id} overlaps the central square`);
+    const sides = [
+      { axis: "x", at: b.minZ, from: b.minX, to: b.maxX },
+      { axis: "x", at: b.maxZ, from: b.minX, to: b.maxX },
+      { axis: "z", at: b.minX, from: b.minZ, to: b.maxZ },
+      { axis: "z", at: b.maxX, from: b.minZ, to: b.maxZ },
+    ];
+    for (const side of sides) assert.ok(touches(side), `${b.id} has no street along its ${side.axis}=${side.at} side`);
   }
 });
 
-test("towers and district props keep the streets, park and market square open", () => {
-  const props = districtColliders;
+test("no building footprint or collider touches the central stage and record square", () => {
+  for (const b of [...towerBoxes, ...perimeterBoxes, ...spaceEntries.map(([, e]) => e)]) assert.ok(!overlaps(b, CENTRAL_SQUARE), `building at ${at(b)} in the square`);
   for (const b of buildingAABBs) {
-    if (props.includes(b) || b.height < 2) continue;
-    for (const band of streetBands) assert.ok(!overlaps(b, band), `building at ${b.minX.toFixed(1)},${b.minZ.toFixed(1)} sits on a street`);
+    if (b === TONEARM_BOX) continue;
+    assert.ok(!overlaps(b, CENTRAL_SQUARE), `collider at ${at(b)} (h ${b.height.toFixed(1)}) in the square`);
   }
-  for (const [x, z] of lampSpots(Object.values(spaceExtents).flat())) {
-    assert.ok(!solidAt(x, z, 0), `lamp at ${x},${z} inside a building`);
+  // The square holds the four stages and the record; every avenue runs into it.
+  for (const st of STAGES) assert.ok(inside(CENTRAL_SQUARE, st.box), `${st.id} stage outside the square`);
+  assert.ok(VINYL_RADIUS < CENTRAL_SQUARE.maxX);
+  for (const id of ["north-avenue", "south-avenue", "east-avenue", "west-avenue"]) {
+    const r = streetRect(STREETS.find((s) => s.id === id));
+    assert.ok(overlaps(r, CENTRAL_SQUARE), `${id} does not lead into the square`);
   }
-  for (const [x, z] of PARK_TREES) assert.ok(x > PARK.minX && x < PARK.maxX && z > PARK.minZ && z < PARK.maxZ);
+});
+
+test("buildings stand on the blocks, off the streets, mixing skyscrapers with low buildings", () => {
+  for (const b of towerBoxes) assert.ok(BLOCKS.some((k) => inside(k, b)), `building at ${at(b)} is not on a block`);
+  for (const [slug, b] of spaceEntries) assert.ok(BLOCKS.some((k) => inside(k, b)), `${slug} is not on a block`);
+  for (const b of [...towerBoxes, ...spaceEntries.map(([, e]) => e)]) {
+    for (const band of streetBands) assert.ok(!overlaps(b, band), `building at ${at(b)} sits on a street`);
+  }
+  const tall = cityBuildings.filter((t) => t.topY >= 28);
+  const low = cityBuildings.filter((t) => t.topY < 16);
+  assert.ok(tall.length >= 20 && low.length >= 40, `${tall.length} skyscrapers, ${low.length} low buildings`);
+  const blocksWithBoth = BLOCKS.filter((k) => tall.some((t) => inside(k, t.box)) && low.some((t) => inside(k, t.box)));
+  assert.ok(blocksWithBoth.length >= 8, `${blocksWithBoth.length} blocks mix skyscrapers and low buildings`);
+  // Every enterable building has skyscrapers close by, not off in a separate ring.
+  for (const s of builtSpaces) {
+    const near = tall.filter((t) => Math.hypot(t.x - s.center[0], t.z - s.center[1]) < 75);
+    assert.ok(near.length >= 2, `${s.slug} has ${near.length} skyscrapers nearby`);
+  }
+  for (const [x, z] of lampSpots()) assert.ok(!solidAt(x, z, 0), `lamp at ${x.toFixed(1)},${z.toFixed(1)} inside something solid`);
+  for (const [x, z] of PARK_TREES) assert.ok(PARKS.some((p) => x > p.minX && x < p.maxX && z > p.minZ && z < p.maxZ));
+});
+
+// Points inside the gap between two boxes: the middle across each separated axis, spread
+// along any overlapping axis.
+function gapPoints(a, b) {
+  const axis = (a0, a1, b0, b1) => {
+    if (a1 <= b0) return [(a1 + b0) / 2];
+    if (b1 <= a0) return [(b1 + a0) / 2];
+    const lo = Math.max(a0, b0);
+    const hi = Math.min(a1, b1);
+    return [0.1, 0.3, 0.5, 0.7, 0.9].map((t) => lo + (hi - lo) * t);
+  };
+  const xs = axis(a.minX, a.maxX, b.minX, b.maxX);
+  const zs = axis(a.minZ, a.maxZ, b.minZ, b.maxZ);
+  return xs.flatMap((x) => zs.map((z) => [x, z]));
+}
+
+// A gap is open (visible, walkable-looking) unless a third box fills it.
+function openGap(a, b, boxes) {
+  const covered = (x, z) => boxes.some((c) => c !== a && c !== b && x >= c.minX - 1e-6 && x <= c.maxX + 1e-6 && z >= c.minZ - 1e-6 && z <= c.maxZ + 1e-6);
+  return gapPoints(a, b).some(([x, z]) => !covered(x, z));
+}
+
+test("every gap between two buildings is an alley or a shared wall, and props never leave slivers", () => {
+  const buildings = [...towerBoxes.map((b, i) => [`tower-${i}`, b]), ...perimeterBoxes.map((b, i) => [`perimeter-${i}`, b]), ...spaceEntries];
+  const buildingBoxes = buildings.map(([, b]) => b);
+  for (let i = 0; i < buildings.length; i++) {
+    for (let j = i + 1; j < buildings.length; j++) {
+      const [ga, a] = buildings[i];
+      const [gb, b] = buildings[j];
+      if (ga === gb) continue;
+      const gap = boxGap(a, b);
+      if (gap <= SHARED_WALL || gap >= MIN_ALLEY) continue;
+      assert.ok(!openGap(a, b, buildingBoxes), `near-miss ${gap.toFixed(2)} between ${ga} at ${at(a)} and ${gb} at ${at(b)}`);
+    }
+  }
+  const solid = [...buildingBoxes, ...props];
+  for (const p of props) {
+    for (const b of solid) {
+      if (b === p) continue;
+      const gap = boxGap(p, b);
+      if (gap <= CLOSED_GAP || gap >= MIN_AISLE) continue;
+      assert.ok(!openGap(p, b, solid), `prop at ${at(p)} leaves a ${gap.toFixed(2)} squeeze next to ${at(b)}`);
+    }
+  }
+});
+
+test("reserved sites stay free of decorative towers and space buildings", () => {
+  for (const id of ["park-west", "park-east", "basketball-court", "vegetable-garden", "backstage", "coffee-shop", "farmers-market", "gym", "rooftop-pool", "river-walk", "library", "juice-bar"]) {
+    assert.ok(reservedSite(id), `${id} is not reserved`);
+  }
+  const reserved = RESERVED_SITES.map((s) => s.rect);
+  for (const r of reserved) {
+    for (const b of towerBoxes) assert.ok(!overlaps(b, r), `tower at ${at(b)} on a reserved site`);
+    for (const [slug, b] of spaceEntries) assert.ok(!overlaps(b, r), `${slug} on a reserved site`);
+    for (const band of streetBands) assert.ok(!overlaps(r, band), `reserved site at ${at(r)} overlaps a street`);
+    assert.ok(!overlaps(r, CENTRAL_SQUARE));
+  }
+  // Sites that later phases build on from scratch are clear of every collider.
+  for (const id of ["basketball-court", "vegetable-garden", "backstage", "coffee-shop", "gym", "rooftop-pool", "river-walk", "library", "juice-bar"]) {
+    const r = reservedSite(id).rect;
+    for (const b of buildingAABBs) assert.ok(!overlaps(b, r), `collider at ${at(b)} on the ${id} site`);
+  }
+  // Two block-sized parks behind the start (+z), the court and garden inside them, the market beside one.
+  const [, sz] = playerConfig.start;
+  for (const p of PARKS) {
+    assert.ok(p.minZ > sz && BLOCKS.some((b) => b.minX === p.minX && b.maxX === p.maxX && b.minZ === p.minZ && b.maxZ === p.maxZ), `${p.id} is not a block behind the start`);
+  }
+  assert.ok(inside(reservedSite("park-east").rect, reservedSite("basketball-court").rect));
+  assert.ok(inside(reservedSite("park-west").rect, reservedSite("vegetable-garden").rect));
+  assert.ok(PARKS.some((p) => boxGap(p, MARKET) <= 2 * (ROAD_HALF + WALK) + 1e-9), "farmers market is not beside a park");
+  assert.ok(PARKS.some((p) => boxGap(p, reservedSite("river-walk").rect) <= 2 * (ROAD_HALF + WALK) + 1e-9), "river walk is not beside a park");
+  assert.ok(PARKS.some((p) => boxGap(p, reservedSite("juice-bar").rect) <= 2 * (ROAD_HALF + WALK) + 1e-9), "juice bar is not near a park");
+  // Backstage sits right behind the stages, where the station used to be.
+  const back = reservedSite("backstage").rect;
+  assert.ok(back.maxZ < CENTRAL_SQUARE.minZ && back.minX < 0 && back.maxX > 0 && back.minZ < -62 && back.maxZ > -62);
+});
+
+test("every space sits clear of the stages, square, streets, parks and each other", () => {
+  for (const [slug, b] of spaceEntries) {
+    for (const st of STAGES) assert.ok(!overlaps(b, st.box), `${slug} overlaps the ${st.id} stage`);
+    assert.ok(boxCircleDist(b, 0, 0) > 40, `${slug} is too close to the record`);
+    for (const p of PARKS) assert.ok(!overlaps(b, p), `${slug} overlaps ${p.id}`);
+    assert.ok(!overlaps(b, MARKET), `${slug} overlaps the market square`);
+    for (const [other, ob] of spaceEntries) if (other !== slug) assert.ok(!overlaps(b, ob), `${slug} overlaps ${other}`);
+  }
 });
 
 test("buildings are spread out behind the stages, well beyond the stage ring", () => {
@@ -78,12 +225,29 @@ test("every doorway faces away from the record plaza", () => {
   }
 });
 
+test("the train station stands on a street edge away from the stages, its track along the block", () => {
+  const s = builtSpaces.find((x) => x.slug === "elevated-train-platform");
+  const [hall, ...tunnels] = spaceExtents[s.slug];
+  const back = reservedSite("backstage").rect;
+  for (const b of spaceExtents[s.slug]) assert.ok(!overlaps(b, back) && b.minZ > CENTRAL_SQUARE.minZ - 7, "station still behind the stages");
+  assert.ok(Math.hypot(s.center[0], s.center[1] + 62) > 60, "station still near its old spot");
+  // Hall and tunnels form one long run along the East avenue's sidewalk.
+  const avenue = streetBands[STREETS.findIndex((x) => x.id === "east-avenue")];
+  for (const b of [hall, ...tunnels]) assert.ok(avenue.minZ - b.maxZ >= 0 && avenue.minZ - b.maxZ < 1, `station box at ${at(b)} is not on the avenue edge`);
+  const run = Math.max(...tunnels.map((b) => b.maxX)) - Math.min(...tunnels.map((b) => b.minX));
+  assert.ok(run > 80, `track run ${run.toFixed(1)}`);
+  // The train still runs out into both tunnels and back.
+  assert.equal(trainZAt(0), 0);
+  const reach = Math.max(...Array.from({ length: 200 }, (_, i) => Math.abs(trainZAt(i * 0.5))));
+  assert.ok(reach > 30, `train reach ${reach}`);
+});
+
 test("roof zones cover each space's spawn and exclude its entrance", () => {
   for (const s of builtSpaces) {
     const z = spaceInteriors[s.slug];
-    const inside = (x, y) => x > z.minX && x < z.maxX && y > z.minZ && y < z.maxZ;
-    assert.ok(inside(...s.spawn), `${s.slug} spawn outside its roof zone`);
-    assert.ok(!inside(...s.entrance), `${s.slug} entrance inside its roof zone`);
+    const isIn = (x, y) => x > z.minX && x < z.maxX && y > z.minZ && y < z.maxZ;
+    assert.ok(isIn(...s.spawn), `${s.slug} spawn outside its roof zone`);
+    assert.ok(!isIn(...s.entrance), `${s.slug} entrance inside its roof zone`);
   }
 });
 
@@ -104,17 +268,17 @@ function walk() {
   for (const b of buildingAABBs) {
     for (let i = Math.floor((b.minX - radius) / 4); i <= Math.floor((b.maxX + radius) / 4); i++) {
       for (let j = Math.floor((b.minZ - radius) / 4); j <= Math.floor((b.maxZ + radius) / 4); j++) {
-        const k = `${i},${j}`;
+        const k = i * 4096 + j;
         if (!buckets.has(k)) buckets.set(k, []);
         buckets.get(k).push(b);
       }
     }
   }
   const blocked = (x, z, y) => {
-    const list = buckets.get(`${Math.floor(x / 4)},${Math.floor(z / 4)}`) ?? [];
+    const list = buckets.get(Math.floor(x / 4) * 4096 + Math.floor(z / 4)) ?? [];
     return list.some((b) => b.height > y + playerConfig.stepHeight && boxCircleDist(b, x, z) < radius - 0.05);
   };
-  const seen = new Map();
+  const seen = new Set();
   const levels = new Map();
   const key = (i, j, y) => `${i},${j},${Math.round(y * 2)}`;
   const toIdx = (v) => Math.round((v + off) / STEP);
@@ -124,7 +288,7 @@ function walk() {
   let head = 0;
   let farthestEdge = 0;
   let farthestRadius = 0;
-  seen.set(key(...start), start[2]);
+  seen.add(key(...start));
   while (head < queue.length) {
     const [i, j, y] = queue[head++];
     for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -139,8 +303,8 @@ function walk() {
       if (blocked(x, z, g)) continue;
       const k = key(ni, nj, g);
       if (seen.has(k)) continue;
-      seen.set(k, g);
-      const ck = `${ni},${nj}`;
+      seen.add(k);
+      const ck = ni * N + nj;
       if (!levels.has(ck)) levels.set(ck, []);
       levels.get(ck).push(g);
       queue.push([ni, nj, g]);
@@ -151,7 +315,7 @@ function walk() {
   const can = (x, z, minY = -Infinity) => {
     for (let di = -1; di <= 1; di++) {
       for (let dj = -1; dj <= 1; dj++) {
-        if ((levels.get(`${toIdx(x) + di},${toIdx(z) + dj}`) ?? []).some((y) => y >= minY)) return true;
+        if ((levels.get((toIdx(x) + di) * N + toIdx(z) + dj) ?? []).some((y) => y >= minY)) return true;
       }
     }
     return false;
@@ -161,12 +325,22 @@ function walk() {
   return can;
 }
 
-test("every space is reachable on foot from the start, through its doorway", () => {
+test("every space is reachable on foot from the start, through a doorway that opens onto a street", () => {
   const can = reachable();
   for (const s of builtSpaces) {
     assert.ok(can(...s.entrance), `${s.slug} entrance unreachable`);
     assert.ok(can(...s.spawn), `${s.slug} spawn unreachable`);
     assert.equal(placeAt(...s.entrance, builtSpaces), null, `${s.slug} entrance should be outside the space`);
+    // Straight out of the doorway, across open ground, onto a sidewalk within a few steps.
+    const [dx, dz] = [s.entrance[0] - s.spawn[0], s.entrance[1] - s.spawn[1]];
+    const dir = Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
+    let onStreet = null;
+    for (let t = 0; t <= 8 && onStreet === null; t += 0.25) {
+      const [x, z] = [s.entrance[0] + dir[0] * t, s.entrance[1] + dir[1] * t];
+      assert.ok(!solidAt(x, z, playerConfig.stepHeight), `${s.slug}: something solid ${t} in front of the doorway`);
+      if (streetBands.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ)) onStreet = t;
+    }
+    assert.ok(onStreet !== null, `${s.slug} doorway does not open onto a street`);
   }
   for (const st of STAGES) assert.ok(can(...st.position, 0.5), `${st.id} stage unreachable`);
   assert.ok(can(...originMonument.position, 3.5), "origin cube on the rooftop deck unreachable");
@@ -174,30 +348,51 @@ test("every space is reachable on foot from the start, through its doorway", () 
   assert.ok(Math.hypot(...realms.hidden.returnTo.spawn) < VINYL_RADIUS);
 });
 
-test("the south of the city is walkable streets, park and market square, not harbor", () => {
+test("streets, alleys, parks, the market and the reserved lots are all walkable", () => {
   const can = reachable();
   const spots = {
-    "south avenue past the old seawall": [0, 40],
     "south avenue": [0, 80],
-    "park street": [-80, 44],
-    "park path": [-24, 80],
-    "park lawn": [-39, 68.5],
-    "market square": [30, 66],
-    "spire plinth": [30, 73.6],
-    "south ring road": [0, 108],
-    "east ring road": [108, 0],
-    "north ring road": [0, -108],
-    "west ring road": [-108, 30],
-    "ring road corner": [-108, -108],
+    "east avenue under the elevated line": [100, 0],
+    "west avenue": [-120, 0],
+    "south street crossing": [48, 48],
+    "far north street": [60, -98],
+    "west park path": [-24, 80],
+    "west park lawn": [-16, 66],
+    "basketball court site": [24, 65],
+    "vegetable garden site": [-33, 64],
+    "market square": [24, 112],
+    "spire plinth": [MARKET_SPIRE.x, MARKET_SPIRE.z - 1.4],
+    "backstage lot": [0, -72],
+    "library lot": [0, -125],
+    "river walk": [-80, 122],
+    "gym block": [73, 73],
+    "south ring road": [0, 152],
+    "east ring road": [152, 0],
+    "north ring road": [0, -152],
+    "west ring road": [-152, 30],
+    "ring road corner": [-152, -152],
   };
   for (const [name, [x, z]] of Object.entries(spots)) assert.ok(can(x, z), `${name} (${x}, ${z}) unreachable`);
+  // Alleys through the blocks are walkable too.
+  const alleyMids = [];
+  for (const b of BLOCKS) {
+    const mine = cityBuildings.filter((t) => t.box.minX >= b.minX && t.box.maxX <= b.maxX && t.box.minZ >= b.minZ && t.box.maxZ <= b.maxZ);
+    for (const t of mine) {
+      for (const u of mine) {
+        const gap = boxGap(t.box, u.box);
+        const shared = Math.min(t.box.maxX, u.box.maxX) - Math.max(t.box.minX, u.box.minX);
+        if (gap < MIN_ALLEY || gap > ALLEY + 0.01 || t.box.maxZ > u.box.minZ + 1e-6 || shared < 2) continue;
+        alleyMids.push([(Math.max(t.box.minX, u.box.minX) + Math.min(t.box.maxX, u.box.maxX)) / 2, (t.box.maxZ + u.box.minZ) / 2]);
+      }
+    }
+  }
+  assert.ok(alleyMids.length > 10, `${alleyMids.length} alleys found`);
+  for (const [x, z] of alleyMids) assert.ok(can(x, z), `alley at ${x.toFixed(1)},${z.toFixed(1)} unreachable`);
   // The pool is water behind a railing: solid, not walkable.
   const pool = [(POOL.minX + POOL.maxX) / 2, (POOL.minZ + POOL.maxZ) / 2];
   assert.ok(!can(...pool), "walked into the pool");
   assert.ok(solidAt(...pool, playerConfig.stepHeight), "pool railing is not solid");
-  assert.equal(groundHeightAt(30, 76), 0.6);
-  // No long thin seawall collider remains.
-  assert.ok(!buildingAABBs.some((b) => b.maxX - b.minX > 150 && b.maxZ - b.minZ < 2), "seawall still present");
+  assert.equal(groundHeightAt(MARKET_SPIRE.x, MARKET_SPIRE.z - 1.4), 0.6);
 });
 
 test("walking always ends at real buildings, never an invisible line", () => {

@@ -3,25 +3,26 @@
 // default camera, which looks from +z toward -z.
 
 import { cameraConfig, playerConfig, spaces, stages } from "./config.js";
+import { BLOCKS, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
 
-export const MAP_RADIUS = 100;
+// The map covers every block of the walkable city (the perimeter blocks fall outside it).
+export const MAP_RADIUS = 165;
 export const RECORD_RADIUS = 15;
-export const ROAD_RING = 18.75;
-export const ROAD_WIDTH = 8;
-export const ROAD_ARMS = [
-  [21, 0, 70, 0],
-  [-21, 0, -70, 0],
-  [0, 21, 0, 35.5],
-  [0, -21, 0, -38],
-];
-export const WATER_START_Z = 36;
+export const ROAD_RING = (RECORD_RING[0] + RECORD_RING[1]) / 2;
+export const ROAD_RING_WIDTH = RECORD_RING[1] - RECORD_RING[0];
+
+/** Street, block and park rectangles drawn on the map, straight from cityLayout.js. */
+export const MAP_STREETS = STREETS.map((s) => streetRect(s));
+export const MAP_BLOCKS = BLOCKS.map(({ id, minX, maxX, minZ, maxZ }) => ({ id, minX, maxX, minZ, maxZ }));
+export const MAP_PARKS = PARKS.map(({ id, minX, maxX, minZ, maxZ }) => ({ id, minX, maxX, minZ, maxZ }));
+/** Open reserved lots (plazas, waterway, backstage) shown as quiet ground on the detailed map. */
+export const MAP_RESERVED = RESERVED_SITES.filter((s) => s.kind !== "park" && !s.within).map((s) => ({ id: s.id, kind: s.kind, ...s.rect }));
 
 // Plain names for the detailed map, with the side each label sits on so neighbours don't collide.
 const SPACE_LABELS = {
   rooftop: { name: "Rooftop", side: "below" },
-  "noodle-alley": { name: "Noodle Bar", side: "below" },
+  "noodle-alley": { name: "Noodle Bar", side: "above" },
   "record-shop": { name: "Record Shop", side: "right" },
-  "laundromat-2am": { name: "Laundromat", side: "above" },
   "underground-club": { name: "Club", side: "above" },
   "elevated-train-platform": { name: "Train", side: "above" },
   "rain-soaked-plaza": { name: "Rain Plaza", side: "below" },
@@ -112,7 +113,7 @@ export function currentTargetId(x, z, place) {
   return null;
 }
 
-/** Tower footprints for the map: solid boxes outside every space building and not walls or sea walls. */
+/** Building footprints for the map: solid boxes outside every space building, not long walls or tiny props. */
 export function towerFootprints(boxes, extents) {
   const grow = (b) => ({ minX: b.minX - 1, maxX: b.maxX + 1, minZ: b.minZ - 1, maxZ: b.maxZ + 1 });
   const zones = extents.map(grow);

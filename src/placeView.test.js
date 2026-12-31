@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildingAABBs, groundHeightAt, spaceCeilings, spaceInteriors } from "./world/city.js";
 import { clearOrbit, CAMERA_MIN_GAP } from "./world/cameraClearance.js";
-import { placeStartView } from "./world/placeView.js";
+import { placeEntryDistance, placeStartView } from "./world/placeView.js";
 import { builtSpaces, cameraConfig, playerConfig } from "./config.js";
 
 // Same camera placement as the rig's follow camera.
@@ -18,8 +18,35 @@ function cameraAt(space, view, portrait) {
   return [x + dir[0] * d, Math.max(headY + dir[1] * d, g + cameraConfig.minHeightAbovePlayer), z + dir[2] * d];
 }
 
+test("outdoor spaces (no walls, no ceiling) get a valid start view and entry distance", () => {
+  const { minDistance, placeDistance, minPitch, placePitch } = cameraConfig;
+  // An open-air space on the empty backstage lot, its gate on the North street side.
+  const park = { slug: "test-park", outdoor: true, spawn: [0, -72], entrance: [0, -56] };
+  const valid = (view, where) => {
+    assert.ok([view.yaw, view.pitch, view.dist].every(Number.isFinite), `${where} ${JSON.stringify(view)}`);
+    assert.ok(view.dist >= minDistance && view.dist <= placeDistance, `${where} distance ${view.dist}`);
+    assert.ok(view.pitch >= minPitch && view.pitch <= placePitch, `${where} pitch ${view.pitch}`);
+  };
+  const open = placeStartView(park.slug, { space: park });
+  valid(open, "open lot");
+  // Nothing overhead and no walls: the full place view, looking back at the gate.
+  assert.equal(open.pitch, placePitch);
+  assert.equal(open.dist, placeDistance);
+  assert.ok(Math.abs(open.yaw - Math.atan2(0, -16)) < 1e-9);
+  assert.equal(placeEntryDistance(park.slug, { space: park }), placeDistance);
+
+  // A tree behind the spawn still shortens the view; a missing ceiling never clamps it.
+  const tree = { minX: -1, maxX: 1, minZ: -84, maxZ: -82, height: 9 };
+  const blocked = placeStartView(park.slug, { space: park, colliders: [tree] });
+  valid(blocked, "behind a tree");
+  assert.ok(blocked.dist < placeDistance);
+
+  // Built spaces viewed as roofless (no interior box, no ceiling) never crash either.
+  for (const s of builtSpaces) valid(placeStartView(s.slug, { interior: null, ceiling: null }), `${s.slug} roofless`);
+});
+
 test("deep-link camera starts inside every space, below its roof, across from the doorway", () => {
-  assert.equal(builtSpaces.length, 9);
+  assert.equal(builtSpaces.length, 8);
   for (const space of builtSpaces) {
     const view = placeStartView(space.slug);
     const box = spaceInteriors[space.slug];

@@ -4,12 +4,14 @@ import { buildingAABBs, spaceExtents } from "./world/city.js";
 import { handleModalKey, input, registerCommand, registerEscape, resetInput, worldState } from "./world/input.js";
 import { ESCAPE_PRIORITY } from "./world/keys.js";
 import {
+  MAP_BLOCKS,
+  MAP_PARKS,
   MAP_RADIUS,
+  MAP_RESERVED,
+  MAP_STREETS,
   RECORD_RADIUS,
-  ROAD_ARMS,
   ROAD_RING,
-  ROAD_WIDTH,
-  WATER_START_Z,
+  ROAD_RING_WIDTH,
   currentTargetId,
   facingDegrees,
   mapPercent,
@@ -24,6 +26,8 @@ const stageTargets = mapTargets.filter((t) => t.kind === "stage");
 
 const FIGURE_INTERVAL_MS = 90;
 const FADE_IN_MS = 160;
+// Strokes and the figure marker were sized for a 100-unit map; keep them the same on screen.
+const INK = MAP_RADIUS / 100;
 
 function rectOf(b) {
   return { x: b.minX, y: b.minZ, width: b.maxX - b.minX, height: b.maxZ - b.minZ };
@@ -31,9 +35,9 @@ function rectOf(b) {
 
 // Static city drawing, rendered once per map (mini or detailed) and never re-rendered.
 const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
-  const pad = detail ? 0 : 4;
+  const pad = detail ? 0 : 4 * INK;
   const view = `${-MAP_RADIUS - pad} ${-MAP_RADIUS - pad} ${2 * (MAP_RADIUS + pad)} ${2 * (MAP_RADIUS + pad)}`;
-  const figureScale = detail ? 1.25 : 2.4;
+  const figureScale = (detail ? 1.25 : 2.4) * INK;
   return (
     <svg className="map-sketch" viewBox={view} aria-hidden="true" focusable="false">
       <defs>
@@ -43,31 +47,47 @@ const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
       </defs>
       <g clipPath={`url(#${clipId})`}>
         <circle r={MAP_RADIUS} fill={palette.night} />
-        <rect x={-MAP_RADIUS} y={WATER_START_Z} width={2 * MAP_RADIUS} height={MAP_RADIUS} fill={palette.originTeal} opacity={detail ? 0.28 : 0.35} />
+        <g fill={palette.cream} opacity={detail ? 0.05 : 0.06}>
+          {MAP_BLOCKS.map((b) => (
+            <rect key={b.id} {...rectOf(b)} />
+          ))}
+        </g>
+        {detail && (
+          <g fill={palette.dustyRose} opacity={0.12}>
+            {MAP_RESERVED.map((b) => (
+              <rect key={b.id} {...rectOf(b)} />
+            ))}
+          </g>
+        )}
+        <g fill={palette.originTeal} opacity={detail ? 0.45 : 0.5}>
+          {MAP_PARKS.map((b) => (
+            <rect key={b.id} {...rectOf(b)} />
+          ))}
+        </g>
         <g fill={palette.duskPlum} opacity={detail ? 0.55 : 0.4}>
           {towers.map((b, i) => (
             <rect key={i} {...rectOf(b)} />
           ))}
         </g>
-        <g stroke={palette.cream} strokeOpacity={detail ? 0.14 : 0.2} strokeWidth={ROAD_WIDTH} fill="none" strokeLinecap="butt">
-          <circle r={ROAD_RING} />
-          {ROAD_ARMS.map(([x1, z1, x2, z2], i) => (
-            <line key={i} x1={x1} y1={z1} x2={x2} y2={z2} />
+        <g fill={palette.cream} opacity={detail ? 0.14 : 0.2}>
+          {MAP_STREETS.map((b, i) => (
+            <rect key={i} {...rectOf(b)} />
           ))}
         </g>
+        <circle r={ROAD_RING} stroke={palette.cream} strokeOpacity={detail ? 0.14 : 0.2} strokeWidth={ROAD_RING_WIDTH} fill="none" />
         {detail &&
-          spaceBuildings.map((b, i) => <rect key={i} {...rectOf(b)} fill={palette.night} stroke={palette.dustyRose} strokeOpacity={0.55} strokeWidth={0.8} />)}
-        <circle r={RECORD_RADIUS} fill="#2a1c22" stroke={palette.cream} strokeOpacity={0.7} strokeWidth={detail ? 1 : 2} />
-        <circle r={2.5} fill={palette.coral} />
+          spaceBuildings.map((b, i) => <rect key={i} {...rectOf(b)} fill={palette.night} stroke={palette.dustyRose} strokeOpacity={0.55} strokeWidth={0.8 * INK} />)}
+        <circle r={RECORD_RADIUS} fill="#2a1c22" stroke={palette.cream} strokeOpacity={0.7} strokeWidth={(detail ? 1 : 2) * INK} />
+        <circle r={2.5 * INK} fill={palette.coral} />
         {stageTargets.map((t) => (
           <rect key={t.id} {...rectOf(t.box)} fill={t.color} opacity={0.85} rx={1.5} />
         ))}
         {!detail &&
           spaceTargets.map((t) => (
-            <rect key={t.id} {...rectOf(t.box)} fill={t.color} stroke={palette.cream} strokeWidth={1.6} strokeOpacity={0.75} rx={2} />
+            <rect key={t.id} {...rectOf(t.box)} fill={t.color} stroke={palette.cream} strokeWidth={1.6 * INK} strokeOpacity={0.75} rx={2} />
           ))}
       </g>
-      <circle r={MAP_RADIUS} fill="none" stroke={palette.cream} strokeOpacity={detail ? 0.3 : 0.5} strokeWidth={detail ? 1 : 3} />
+      <circle r={MAP_RADIUS} fill="none" stroke={palette.cream} strokeOpacity={detail ? 0.3 : 0.5} strokeWidth={(detail ? 1 : 3) * INK} />
       <g ref={figureRef}>
         <g transform={`scale(${figureScale})`}>
           <path d="M0 7 L-4.6 -3.2 L0 -1.2 L4.6 -3.2 Z" fill={palette.cream} stroke={palette.night} strokeWidth={1.2} strokeLinejoin="round" />

@@ -1,14 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePlace, placeAt, placeUrl, isInside } from "./places.js";
-import { spaces, builtSpaces } from "./config.js";
+import { parsePlace, placeAt, placeUrl, isInside, RETIRED_PLACES } from "./places.js";
+import { spaces, builtSpaces, playerConfig } from "./config.js";
+import { spaceExtents, spaceInteriors } from "./world/city.js";
+import { shellColliders, SPACE_INTERIORS, SPACE_CEILINGS, SPACE_EXTENTS } from "./world/shells.js";
+import { spaceColliders } from "./world/spaces.js";
+import { mapTargets } from "./mapData.js";
 
 const PLACEHOLDERS = ["rooftop", "noodle-alley", "record-shop"];
 
-test("declares all 9 spaces as built", () => {
-  assert.equal(spaces.length, 9);
-  assert.equal(builtSpaces.length, 9);
+test("declares the 8 current spaces as built", () => {
+  assert.equal(spaces.length, 8);
+  assert.equal(builtSpaces.length, 8);
   assert.equal(spaces.filter((s) => s.status !== "built").length, 0);
+});
+
+test("the laundromat is gone everywhere, and its old link opens the city start", () => {
+  const slug = "laundromat-2am";
+  assert.ok(RETIRED_PLACES.includes(slug));
+  assert.equal(spaces.find((s) => s.slug === slug), undefined);
+  for (const table of [spaceExtents, spaceInteriors, shellColliders, SPACE_INTERIORS, SPACE_CEILINGS, SPACE_EXTENTS, spaceColliders]) {
+    assert.ok(!(slug in table), `${slug} still has an entry`);
+  }
+  assert.equal(mapTargets.find((t) => t.id === slug || t.place === slug), undefined);
+  for (const search of [`?place=${slug}`, `?place=${slug.toUpperCase()}`, `?place=${slug}&time=21:30`]) {
+    assert.deepEqual(parsePlace(search, spaces), { realm: "city", place: null }, search);
+  }
+  // A null place spawns at the city start, outside every space.
+  assert.equal(placeAt(...playerConfig.start, spaces), null);
+  // Shared synth data stays: other spaces still borrow the noodle-alley groove.
+  assert.ok(builtSpaces.some((s) => s.slug !== "noodle-alley" && s.placeholder === "noodle-alley"));
 });
 
 test("every built space has a valid centre, bounds, spawn, slotDir and placeholder", () => {
@@ -61,15 +82,14 @@ test("finds the built space at its centre and spawn", () => {
 
 // World positions after moving every space into its building.
 const EXPECTED = {
-  rooftop: { center: [-61.3, 20], entrance: [-85.9, 20] },
-  "noodle-alley": { center: [-62, -26.5], entrance: [-62, -41.5] },
-  "record-shop": { center: [-85, 0], entrance: [-93.6, 0] },
-  "laundromat-2am": { center: [52, -64], entrance: [52, -72.6] },
-  "underground-club": { center: [-56, -62.5], entrance: [-56, -75.9] },
-  "elevated-train-platform": { center: [0, -58.2], entrance: [12.25, -77.6] },
-  "rain-soaked-plaza": { center: [76, -30], entrance: [90.4, -30] },
-  "pier-lighthouse": { center: [60.5, 19], entrance: [83.5, 19] },
-  "pawn-shop": { center: [52, -38], entrance: [52, -47.6] },
+  rooftop: { center: [-67, 16.6], entrance: [-91.6, 16.6] },
+  "noodle-alley": { center: [-71, -26.5], entrance: [-71, -41.5] },
+  "record-shop": { center: [-81.4, -73], entrance: [-90, -73] },
+  "underground-club": { center: [73, -78], entrance: [73, -91.4] },
+  "elevated-train-platform": { center: [100, -17.7], entrance: [112.25, -37.1] },
+  "rain-soaked-plaza": { center: [125, 27.2], entrance: [125, 41.6] },
+  "pier-lighthouse": { center: [-128, 69.4], entrance: [-128, 92.4] },
+  "pawn-shop": { center: [81.4, 24], entrance: [91, 24] },
 };
 
 test("place detection works at every space's new building position", () => {

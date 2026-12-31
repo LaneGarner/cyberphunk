@@ -1,14 +1,16 @@
 import * as THREE from "three";
 import { brickTexture, concreteTexture } from "./textures.js";
-import { ALLEY, SHOP, LAUNDRY, CLUB, STATION, PIER, PAWN } from "./spaces.js";
+import { ALLEY, SHOP, CLUB, STATION, PIER, PAWN } from "./spaces.js";
 
 // Closed buildings around every space, in each space's design coordinates. Spaces that
-// were already buildings (record shop, laundromat, club, pawn shop) keep their own walls
-// and roof; the open-air ones (rooftop, alley, train platform, plaza, pier) get an outer
-// shell with one doorway and a roof that hides while you are inside.
+// were already buildings (record shop, club, pawn shop) keep their own walls and roof;
+// the open-air ones (rooftop, alley, train platform, plaza, pier) get an outer shell with
+// one doorway and a roof that hides while you are inside.
 //
 // `interior` is where the roof hides, `extent` is the full footprint kept clear of the
-// skyline (walls, stoops, awnings, train tunnels).
+// skyline (walls, stoops, awnings, train tunnels). Outdoor spaces (parks, courts) have no
+// entry in SPACE_INTERIORS / SPACE_CEILINGS: city.js falls back to their design bounds
+// and treats them as roofless.
 
 const box = (minX, maxX, minZ, maxZ) => ({ minX, maxX, minZ, maxZ });
 const inset = (b, t) => box(b.minX + t, b.maxX - t, b.minZ + t, b.maxZ - t);
@@ -32,7 +34,6 @@ export const SPACE_INTERIORS = {
   rooftop: inset(ROOFTOP_SHELL.box, ROOFTOP_SHELL.wall),
   "noodle-alley": box(ALLEY.minX, -21, ALLEY.minZ, ALLEY.maxZ),
   "record-shop": box(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.maxZ),
-  "laundromat-2am": box(LAUNDRY.minX, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.maxZ),
   "underground-club": box(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.maxZ),
   "elevated-train-platform": inset(STATION_SHELL.box, STATION_SHELL.wall),
   "rain-soaked-plaza": inset(PLAZA_SHELL.box, PLAZA_SHELL.wall),
@@ -45,7 +46,6 @@ export const SPACE_CEILINGS = {
   rooftop: ROOFTOP_SHELL.height,
   "noodle-alley": 8,
   "record-shop": SHOP.height,
-  "laundromat-2am": LAUNDRY.height,
   "underground-club": CLUB.height,
   "elevated-train-platform": STATION_SHELL.height,
   "rain-soaked-plaza": PLAZA_SHELL.height,
@@ -57,7 +57,6 @@ export const SPACE_EXTENTS = {
   rooftop: [ROOFTOP_SHELL.box],
   "noodle-alley": [box(-41, -15, 4.6, 32.4)],
   "record-shop": [box(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.maxZ + 1.6)],
-  "laundromat-2am": [box(LAUNDRY.minX, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.maxZ + 0.6)],
   "underground-club": [box(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.entryMaxZ)],
   "elevated-train-platform": [
     STATION_SHELL.box,

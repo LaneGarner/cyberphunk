@@ -4,7 +4,7 @@ import { woodTexture, brickTexture, cobbleTexture, sleeveAtlasTexture, glowTextu
 import { getInstrumentMaterials, buildStratStyleGuitar, buildPBassStyleBass, buildComboAmp } from "./instruments.js";
 import { buildPhase2Spaces, phase2Colliders, phase2Ground } from "./spaces-phase2.js";
 
-export { LAUNDRY, CLUB, STATION, PLAZA, PIER, PAWN, trainZAt } from "./spaces-phase2.js";
+export { CLUB, STATION, PLAZA, PIER, PAWN, trainZAt } from "./spaces-phase2.js";
 
 // The three Phase-1 walkable spaces, built in their design coordinates (Phase-2 spaces
 // live in spaces-phase2.js and are combined here). city.js moves each one into its

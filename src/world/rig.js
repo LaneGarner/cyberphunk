@@ -34,10 +34,13 @@ import {
   zoomStep,
 } from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
+import { RETIRED_PLACES } from "../places.js";
 
 const clamp = THREE.MathUtils.clamp;
 
 const MEMORY_STORAGE_KEY = "cyberphunk:cameraMemory";
+// Views saved for spaces that no longer exist are dropped on load (and so on the next save).
+const RETIRED_MEMORY_KEYS = new Set(RETIRED_PLACES);
 
 export const cameraMemory = new Map();
 
@@ -48,6 +51,7 @@ function hydrateCameraMemory() {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       for (const [k, v] of Object.entries(parsed)) {
+        if (RETIRED_MEMORY_KEYS.has(k)) continue;
         if (v && Number.isFinite(v.dist) && Number.isFinite(v.yaw) && Number.isFinite(v.pitch)) {
           cameraMemory.set(k, { dist: v.dist, yaw: v.yaw, pitch: v.pitch });
         }

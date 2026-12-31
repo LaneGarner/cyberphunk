@@ -13,13 +13,11 @@ import {
   buildDrumKit,
 } from "./instruments.js";
 
-// The six Phase-2 walkable spaces, built in their design coordinates (city.js moves
+// The five Phase-2 walkable spaces, built in their design coordinates (city.js moves
 // each into its building). Repeated props are
 // instanced (one draw call per geometry + material pair) and every geometry, material
 // and canvas texture lives on a mesh under the returned group, so disposeObject()
 // frees all of it on realm switches.
-
-export const LAUNDRY = { minX: -64, maxX: -50, minZ: -21, maxZ: -7, wall: 0.35, height: 4.6, doorMinX: -59.5, doorMaxX: -54.5 };
 
 export const CLUB = {
   minX: -61,
@@ -73,7 +71,6 @@ function aabb(minX, maxX, minZ, maxZ, height) {
 }
 
 // ---------- collision ----------
-const LT = LAUNDRY.wall;
 const CT = CLUB.wall;
 const PT = PAWN.wall;
 const D = STATION.deck;
@@ -89,20 +86,6 @@ const ARCADE_BENCH_Z = [-58, -50, -42];
 const PLAZA_LAMPS = [[-9.5, -60.5], [9.5, -60.5], [-9.5, -39.5], [9.5, -39.5]];
 
 export const phase2Colliders = {
-  // Laundromat shell (wide entrance left open), washer banks, folding tables, chairs, dispenser
-  "laundromat-2am": [
-    aabb(LAUNDRY.minX, LAUNDRY.doorMinX, LAUNDRY.maxZ - LT, LAUNDRY.maxZ, LAUNDRY.height),
-    aabb(LAUNDRY.doorMaxX, LAUNDRY.maxX, LAUNDRY.maxZ - LT, LAUNDRY.maxZ, LAUNDRY.height),
-    aabb(LAUNDRY.minX, LAUNDRY.minX + LT, LAUNDRY.minZ, LAUNDRY.maxZ, LAUNDRY.height),
-    aabb(LAUNDRY.maxX - LT, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.maxZ, LAUNDRY.height),
-    aabb(LAUNDRY.minX, LAUNDRY.maxX, LAUNDRY.minZ, LAUNDRY.minZ + LT, LAUNDRY.height),
-    aabb(-63.65, -62.6, -19.2, -8.8, 2.2),
-    aabb(-62.5, -50.95, -20.65, -19.6, 2.5),
-    aabb(-60.2, -54.8, -15.8, -14.6, 1.0),
-    aabb(-51.1, -50.35, -16.9, -9.6, 1.0),
-    aabb(-51.25, -50.35, -19.3, -17.8, 2.0),
-  ],
-
   // Underground club shell, columns, ramp rails, DJ booth, speaker stacks, banquettes
   "underground-club": [
     aabb(CLUB.minX, CLUB.doorMinX, CLUB.maxZ - CT, CLUB.maxZ, CLUB.height),
@@ -123,8 +106,8 @@ export const phase2Colliders = {
     aabb(-45.7, CLUB.maxX - CT, -55.2, -43.8, 1.2),
   ],
 
-  // Elevated platform: ticket hall under the north deck, deck + track piers (the East
-  // avenue stays open underneath), canopy columns standing on the deck piers
+  // Elevated platform: ticket hall under the north deck, deck + track piers (the hall
+  // floor stays open underneath), canopy columns standing on the deck piers
   "elevated-train-platform": [
     aabb(D.minX, D.maxX, STATION.hall.minZ, STATION.hall.maxZ, D.y),
     ...DECK_BENTS.flatMap((z) => [column(53, z, 0.4, STATION.canopyY), column(59, z, 0.4, D.y), column(STATION.trackX, z, 0.5, 4.2)]),
@@ -424,221 +407,6 @@ function fabricStripes(colors, stripes = 8) {
   });
 }
 
-// ---------- 1. Laundromat at 2AM ----------
-function terrazzoTiles() {
-  return canvasTexture(256, 256, (g, w) => {
-    const r = rng(303);
-    const n = 4;
-    const s = w / n;
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n; j++) {
-        g.fillStyle = (i + j) % 2 ? "#d9cbb2" : "#7fa49c";
-        g.fillRect(i * s, j * s, s, s);
-        for (let k = 0; k < 40; k++) {
-          g.fillStyle = `rgba(${(i + j) % 2 ? "70,60,52" : "235,225,205"},${0.12 + r() * 0.18})`;
-          g.fillRect(i * s + r() * s, j * s + r() * s, 2 + r() * 3, 2 + r() * 3);
-        }
-      }
-    }
-    g.strokeStyle = "#4a4240";
-    g.lineWidth = 3;
-    for (let i = 0; i <= n; i++) {
-      g.beginPath();
-      g.moveTo(i * s, 0);
-      g.lineTo(i * s, w);
-      g.moveTo(0, i * s);
-      g.lineTo(w, i * s);
-      g.stroke();
-    }
-  }, [5, 5]);
-}
-
-function buildLaundromat(K) {
-  const grp = new THREE.Group();
-  grp.name = "space-laundromat-2am";
-  const L = LAUNDRY;
-  const T = L.wall;
-  const H = L.height;
-  const B = makeBatcher();
-  const cx = (L.minX + L.maxX) / 2;
-  const cz = (L.minZ + L.maxZ) / 2;
-
-  const floor = std({ map: terrazzoTiles(), roughness: 0.32, metalness: 0.05 });
-  addMesh(grp, new THREE.PlaneGeometry(L.maxX - L.minX - 2 * T, L.maxZ - L.minZ - 2 * T), floor, [cx, 0.02, cz], [-Math.PI / 2, 0, 0]);
-
-  const stucco = std({ color: "#a98d7f", roughness: 0.92 });
-  const interior = std({ color: "#dccfb9", roughness: 0.88 });
-  boxBetween(grp, stucco, L.minX, L.minX + T, 0, H, L.minZ, L.maxZ, true);
-  boxBetween(grp, stucco, L.maxX - T, L.maxX, 0, H, L.minZ, L.maxZ, true);
-  boxBetween(grp, stucco, L.minX, L.maxX, 0, H, L.minZ, L.minZ + T, true);
-  const skinGeoZ = new THREE.PlaneGeometry(L.maxZ - L.minZ - 2 * T, H);
-  addMesh(grp, skinGeoZ, interior, [L.minX + T + 0.01, H / 2, cz], [0, Math.PI / 2, 0]);
-  addMesh(grp, skinGeoZ, interior, [L.maxX - T - 0.01, H / 2, cz], [0, -Math.PI / 2, 0]);
-  addMesh(grp, new THREE.PlaneGeometry(L.maxX - L.minX - 2 * T, H), interior, [cx, H / 2, L.minZ + T + 0.01]);
-  // Seafoam tiled wainscot band on the east wall
-  const wainscot = std({ color: "#6f9c93", roughness: 0.4 });
-  boxBetween(grp, wainscot, L.maxX - T - 0.04, L.maxX - T, 0, 1.15, L.minZ + T, L.maxZ - T);
-
-  // Glass storefront with dark mullions either side of a wide open entrance
-  const fz0 = L.maxZ - T;
-  for (const [x0, x1] of [[L.minX, L.doorMinX], [L.doorMaxX, L.maxX]]) {
-    boxBetween(grp, stucco, x0, x1, 0, 0.6, fz0, L.maxZ);
-    addMesh(grp, new THREE.PlaneGeometry(x1 - x0 - 0.1, 2.9), K.storeGlass, [(x0 + x1) / 2, 2.05, L.maxZ - T / 2]);
-    const xs = [x0 + 0.06, (x0 + x1) / 2, x1 - 0.06];
-    for (const x of xs) B.add(K.mullionGeo, K.darkSteel, null, [x, 2.05, L.maxZ - T / 2], [0, 0, 0], [1, 2.95, 1]);
-    boxBetween(grp, K.darkSteel, x0, x1, 3.5, 3.6, fz0, L.maxZ);
-  }
-  boxBetween(grp, stucco, L.minX, L.maxX, 3.6, H, fz0, L.maxZ, true);
-  const fascia = std({ color: palette.seafoam, roughness: 0.6 });
-  boxBetween(grp, fascia, L.minX + 0.2, L.maxX - 0.2, 3.72, 4.3, L.maxZ, L.maxZ + 0.1);
-  // Abstract porthole emblem (no text)
-  addMesh(grp, new THREE.TorusGeometry(0.22, 0.035, 8, 32), glowMat(palette.cream, 1.0), [cx, 4.01, L.maxZ + 0.12]);
-  addMesh(grp, new THREE.CircleGeometry(0.16, 24), glowMat("#9fd0c6", 0.7), [cx, 4.01, L.maxZ + 0.11]);
-  for (const x of [L.doorMinX, L.doorMaxX]) boxBetween(grp, K.darkSteel, x - 0.07, x + 0.07, 0, 3.55, fz0 - 0.02, L.maxZ + 0.02);
-  halo(grp, haloMat("#cfe6dc", 0.22), [(L.doorMinX + L.doorMaxX) / 2, 2, L.maxZ + 0.4], 7, 4.5);
-
-  // Roof + ceiling (quiet cream / seafoam / cream light strips) hide together while inside
-  const roof = new THREE.Group();
-  roof.name = "laundromat-roof";
-  boxBetween(roof, K.roof, L.minX - 0.15, L.maxX + 0.15, H, H + 0.3, L.minZ - 0.15, L.maxZ + 0.15, true);
-  const ceiling = makeBatcher();
-  const housing = std({ color: "#3a3234", roughness: 0.6 });
-  const strip = new THREE.BoxGeometry(10.5, 0.05, 0.22);
-  const stripHouse = new THREE.BoxGeometry(10.7, 0.1, 0.34);
-  [[-18, K.creamGlow], [-14, glowMat("#a9d6cb", 0.75)], [-10, K.creamGlow]].forEach(([z, mat]) => {
-    ceiling.add(stripHouse, housing, null, [cx + 0.4, H - 0.08, z]);
-    ceiling.add(strip, mat, null, [cx + 0.4, H - 0.15, z]);
-  });
-  ceiling.flush(roof);
-  grp.add(roof);
-
-  // Front-loading washers (west row + north row) with stacked dryers on the north wall
-  const W = {
-    body: new THREE.BoxGeometry(1.06, 1.15, 0.95),
-    panel: new THREE.BoxGeometry(1.0, 0.18, 0.04),
-    drawer: new THREE.BoxGeometry(0.3, 0.1, 0.04),
-    knob: new THREE.CylinderGeometry(0.04, 0.04, 0.04, 14),
-    led: new THREE.PlaneGeometry(0.12, 0.035),
-    bezel: new THREE.TorusGeometry(0.33, 0.045, 10, 36),
-    glass: new THREE.CircleGeometry(0.31, 32),
-    drum: new THREE.CircleGeometry(0.3, 28),
-    baffle: new THREE.BoxGeometry(0.05, 0.16, 0.02),
-  };
-  const WM = {
-    body: std({ color: "#c9c1b7", metalness: 0.72, roughness: 0.34 }),
-    panel: std({ color: "#2b2528", roughness: 0.45, metalness: 0.3 }),
-    drawer: std({ color: "#d9d2c8", metalness: 0.8, roughness: 0.22 }),
-    bezel: std({ color: "#e2ddd6", metalness: 0.92, roughness: 0.18 }),
-    glass: new THREE.MeshPhysicalMaterial({ color: "#1d1a1f", roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.5, depthWrite: false }),
-    drum: glowMat("#f1c48e", 0.5),
-    baffle: std({ color: "#6a625c", metalness: 0.6, roughness: 0.4 }),
-    led: glowMat(palette.seafoam, 1.1),
-  };
-  const drums = [];
-  const r = rng(17);
-  const washer = (x, y, z, rotY, dryer) => {
-    const base = frame(x, y, z, rotY);
-    B.add(W.body, WM.body, base, [0, 0.575, 0]);
-    B.add(W.panel, WM.panel, base, [0, 1.03, 0.49]);
-    if (!dryer) B.add(W.drawer, WM.drawer, base, [-0.3, 1.03, 0.515]);
-    B.add(W.knob, WM.bezel, base, [0.3, 1.03, 0.52], [Math.PI / 2, 0, 0]);
-    B.add(W.led, WM.led, base, [0.06, 1.03, 0.512]);
-    B.add(W.bezel, WM.bezel, base, [0, 0.52, 0.49]);
-    B.add(W.glass, WM.glass, base, [0, 0.52, 0.505]);
-    const holder = new THREE.Group();
-    holder.position.set(0, 0.52, 0.47).applyMatrix4(base);
-    holder.rotation.y = rotY;
-    const spin = new THREE.Group();
-    addMesh(spin, W.drum, WM.drum);
-    for (let k = 0; k < 3; k++) {
-      const a = (k / 3) * Math.PI * 2;
-      addMesh(spin, W.baffle, WM.baffle, [Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0.01], [0, 0, a + Math.PI / 2]);
-    }
-    spin.rotation.z = r() * Math.PI * 2;
-    spin.userData.speed = (dryer ? 1.1 : 0.7) + r() * 0.6;
-    holder.add(spin);
-    grp.add(holder);
-    drums.push(spin);
-  };
-  for (let i = 0; i < 9; i++) washer(L.minX + T + 0.5, 0, -18.6 + i * 1.15, Math.PI / 2, false);
-  for (let i = 0; i < 10; i++) {
-    washer(-61.9 + i * 1.15, 0, L.minZ + T + 0.5, 0, false);
-    washer(-61.9 + i * 1.15, 1.17, L.minZ + T + 0.5, 0, true);
-  }
-
-  // Detergent shelf above the west row
-  const shelfWood = std({ map: woodTexture({ light: "#a6744a", dark: "#5b3a22", seed: 141 }), roughness: 0.55 });
-  boxBetween(grp, shelfWood, L.minX + T, L.minX + T + 0.45, 2.05, 2.11, -19.2, -8.8);
-  const bottle = new THREE.CylinderGeometry(0.09, 0.1, 0.32, 12);
-  const cap = new THREE.CylinderGeometry(0.05, 0.05, 0.06, 10);
-  const bottleMats = [std({ color: palette.terracotta, roughness: 0.4 }), std({ color: palette.cream, roughness: 0.4 }), std({ color: palette.seafoam, roughness: 0.4 })];
-  for (let z = -18.8; z < -9; z += 0.42) {
-    if (r() < 0.25) continue;
-    const m = bottleMats[Math.floor(r() * 3)];
-    const x = L.minX + T + 0.2 + (r() - 0.5) * 0.08;
-    B.add(bottle, m, null, [x, 2.27, z]);
-    B.add(cap, WM.panel, null, [x, 2.46, z]);
-  }
-
-  // Wooden folding tables with neat stacks of folded laundry
-  const tableTop = std({ map: woodTexture({ light: "#c08a5a", dark: "#6e4528", seed: 151, repeat: [2, 1] }), roughness: 0.5 });
-  const topGeo = new THREE.BoxGeometry(2.6, 0.06, 1.2);
-  const legGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.9, 8);
-  const towel = new THREE.BoxGeometry(0.42, 0.07, 0.32);
-  const fabrics = [std({ color: palette.cream, roughness: 0.95 }), std({ color: palette.terracotta, roughness: 0.95 }), std({ color: palette.seafoam, roughness: 0.95 }), std({ color: palette.dustyRose, roughness: 0.95 })];
-  for (const tx of [-58.9, -56.1]) {
-    B.add(topGeo, tableTop, null, [tx, 0.94, -15.2]);
-    for (const sx of [-1.2, 1.2]) for (const sz of [-0.52, 0.52]) B.add(legGeo, K.darkSteel, null, [tx + sx, 0.45, -15.2 + sz]);
-    for (let s = 0; s < 3; s++) {
-      const n = 2 + Math.floor(r() * 4);
-      const px = tx - 0.8 + s * 0.8 + (r() - 0.5) * 0.1;
-      const pz = -15.2 + (r() - 0.5) * 0.4;
-      for (let k = 0; k < n; k++) B.add(towel, fabrics[(s + k + (tx > -57 ? 1 : 0)) % 4], null, [px, 1.005 + k * 0.072, pz], [0, (r() - 0.5) * 0.12, 0]);
-    }
-  }
-  // Wire laundry basket
-  addMesh(grp, new THREE.CylinderGeometry(0.32, 0.26, 0.42, 16, 1, true), std({ color: "#c9c1b7", metalness: 0.8, roughness: 0.4, wireframe: true }), [-54.3, 0.21, -13.6]);
-
-  // Molded waiting chairs along the east wall
-  const seat = new THREE.BoxGeometry(0.5, 0.06, 0.46);
-  const back = new THREE.BoxGeometry(0.5, 0.42, 0.05);
-  const chairLeg = new THREE.BoxGeometry(0.04, 0.44, 0.04);
-  const plastic = std({ color: "#d39b74", roughness: 0.45 });
-  const rail = new THREE.BoxGeometry(0.05, 0.05, 7.1);
-  B.add(rail, K.darkSteel, null, [-50.8, 0.38, -13.25]);
-  for (let i = 0; i < 7; i++) {
-    const base = frame(-50.78, 0, -16.3 + i * 1.0, -Math.PI / 2);
-    B.add(seat, plastic, base, [0, 0.46, 0]);
-    B.add(back, plastic, base, [0, 0.72, -0.24], [-0.12, 0, 0]);
-    for (const sx of [-0.2, 0.2]) B.add(chairLeg, K.darkSteel, base, [sx, 0.22, 0]);
-  }
-
-  // Soap / change dispenser cabinet
-  const cabinet = std({ color: "#3f625d", roughness: 0.5, metalness: 0.35 });
-  boxBetween(grp, cabinet, -51.25, L.maxX - T, 0, 1.95, -19.3, -17.8);
-  addMesh(grp, new THREE.PlaneGeometry(1.1, 0.8), glowMat("#f2dcb8", 0.75), [-51.26, 1.35, -18.55], [0, -Math.PI / 2, 0]);
-  const btn = new THREE.BoxGeometry(0.04, 0.08, 0.14);
-  for (let i = 0; i < 4; i++) B.add(btn, WM.drawer, null, [-51.27, 0.78, -19.0 + i * 0.3]);
-  addMesh(grp, new THREE.BoxGeometry(0.06, 0.25, 0.9), WM.panel, [-51.27, 0.35, -18.55]);
-
-  // Wall clock (no numerals) above the chairs
-  const clock = new THREE.Group();
-  clock.position.set(L.maxX - T - 0.03, 3.0, -13);
-  clock.rotation.y = -Math.PI / 2;
-  addMesh(clock, new THREE.CircleGeometry(0.34, 32), std({ color: palette.cream, roughness: 0.5 }));
-  addMesh(clock, new THREE.TorusGeometry(0.35, 0.03, 8, 32), WM.bezel);
-  addMesh(clock, new THREE.BoxGeometry(0.025, 0.22, 0.01), WM.panel, [0.04, 0.09, 0.01], [0, 0, -0.42]);
-  addMesh(clock, new THREE.BoxGeometry(0.02, 0.3, 0.01), WM.panel, [0, -0.13, 0.015], [0, 0, 0.1]);
-  grp.add(clock);
-
-  const light = new THREE.PointLight("#ffe2c6", 22, 15, 1.6);
-  light.position.set(cx, 3.9, -14);
-  grp.add(light);
-
-  B.flush(grp);
-  return { group: grp, roof, drums };
-}
-
 // ---------- 2. Underground Club ----------
 function buildClub(K) {
   const grp = new THREE.Group();
@@ -934,7 +702,7 @@ function buildStation(K) {
   for (const x of [53.6, 56, 58.4]) B.add(hallWin, hallGlow, null, [x, 1.7, S.hall.maxZ + 0.01]);
   for (const x of [53.6, 56, 58.4]) B.add(hallWin, hallGlow, null, [x, 1.7, S.hall.minZ - 0.01], [0, Math.PI, 0]);
 
-  // Ramp up from the street (north side of the East avenue)
+  // Ramp up from the hall floor to the deck
   sloped(grp, concrete, R.maxZ - R.minZ, R.minX, 0, R.maxX, D.y, R.minZ, R.maxZ, 0.3);
   const rampDeck = sloped(grp, paving, R.maxZ - R.minZ, R.minX, 0.01, R.maxX, D.y + 0.01, R.minZ + 0.1, R.maxZ - 0.1, 0.05);
   rampDeck.position.y += 0.03;
@@ -1572,7 +1340,6 @@ export function buildPhase2Spaces() {
     mullionGeo: new THREE.BoxGeometry(0.1, 1, 0.12),
     postGeo: new THREE.CylinderGeometry(0.04, 0.05, 1.0, 6),
   };
-  const laundry = buildLaundromat(K);
   const club = buildClub(K);
   const station = buildStation(K);
   const plaza = buildPlaza(K);
@@ -1580,15 +1347,13 @@ export function buildPhase2Spaces() {
   const pawn = buildPawnShop(K, M);
   return {
     groups: {
-      "laundromat-2am": laundry.group,
       "underground-club": club.group,
       "elevated-train-platform": station.group,
       "rain-soaked-plaza": plaza.group,
       "pier-lighthouse": pier.group,
       "pawn-shop": pawn.group,
     },
-    roofs: { "laundromat-2am": [laundry.roof], "underground-club": [club.roof], "pawn-shop": [pawn.roof] },
-    washerDrums: laundry.drums,
+    roofs: { "underground-club": [club.roof], "pawn-shop": [pawn.roof] },
     clubLights: club.lights,
     stationCanopy: station.canopy,
     trainGroup: station.train,

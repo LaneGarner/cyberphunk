@@ -13,10 +13,19 @@ function distanceToBoxEdge(box, x, z, dx, dz) {
   return Math.min(tx, tz);
 }
 
+// Walls and roof of a space, or nulls for an outdoor space (no walls to stay inside, open sky).
+function enclosure(slug, space, { interior, ceiling } = {}) {
+  const outdoor = Boolean(space?.outdoor);
+  const box = interior !== undefined ? interior : outdoor ? null : spaceInteriors[slug] ?? null;
+  const roof = ceiling !== undefined ? ceiling : outdoor ? null : spaceCeilings[slug] ?? null;
+  return { box, roof: Number.isFinite(roof) ? roof : null };
+}
+
 /** Comfortable camera distance for walking into a space from a wider city view. */
-export function placeEntryDistance(slug) {
-  const box = spaceInteriors[slug];
+export function placeEntryDistance(slug, options = {}) {
   const { minDistance, placeDistance } = cameraConfig;
+  const { box } = enclosure(slug, options.space ?? getSpace(slug), options);
+  if (!box) return placeDistance;
   const roomy = (box.maxX - box.minX + box.maxZ - box.minZ) / 4 - WALL_MARGIN;
   return Math.min(placeDistance, Math.max(minDistance, roomy));
 }
@@ -24,22 +33,23 @@ export function placeEntryDistance(slug) {
 /**
  * Starting camera for a ?place= deep link: behind the spawn on the far side from the
  * doorway, looking back toward it, with distance and pitch kept inside the walls and
- * below the roof (on any screen shape) and short of any interior collider.
+ * below the roof (on any screen shape) and short of any collider. Outdoor spaces have no
+ * walls or roof, so only colliders shorten the view.
  */
-export function placeStartView(slug, { colliders = buildingAABBs, groundAt = groundHeightAt } = {}) {
-  const space = getSpace(slug);
+export function placeStartView(slug, { colliders = buildingAABBs, groundAt = groundHeightAt, space = getSpace(slug), interior, ceiling } = {}) {
   const [sx, sz] = space.spawn;
   const [ex, ez] = space.entrance;
   const yaw = Math.atan2(sx - ex, sz - ez);
   const dx = Math.sin(yaw);
   const dz = Math.cos(yaw);
+  const { box, roof } = enclosure(slug, space, { interior, ceiling });
 
   const headY = groundAt(sx, sz) + 1.2 * playerConfig.scale;
-  const reach = (distanceToBoxEdge(spaceInteriors[slug], sx, sz, dx, dz) - WALL_MARGIN) / PORTRAIT_REACH;
-  const rise = (spaceCeilings[slug] - WALL_MARGIN - headY) / PORTRAIT_REACH;
-
   const { placeDistance, placePitch, minDistance, minPitch } = cameraConfig;
-  const pitch = Math.min(placePitch, Math.max(minPitch, Math.atan2(rise, reach)));
+  const reach = box ? (distanceToBoxEdge(box, sx, sz, dx, dz) - WALL_MARGIN) / PORTRAIT_REACH : Infinity;
+  const rise = roof !== null ? (roof - WALL_MARGIN - headY) / PORTRAIT_REACH : Infinity;
+
+  const pitch = Number.isFinite(reach) || Number.isFinite(rise) ? Math.min(placePitch, Math.max(minPitch, Math.atan2(rise, reach))) : placePitch;
   let dist = Math.min(placeDistance, reach / Math.cos(pitch), rise / Math.sin(pitch));
 
   const cp = Math.cos(pitch);
