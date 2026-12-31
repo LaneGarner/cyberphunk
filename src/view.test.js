@@ -36,6 +36,8 @@ const {
   setFollowCamera,
   yawForFacing,
   stepFollowYaw,
+  effectiveMaxPitch,
+  cameraClipPlanes,
 } = view;
 
 const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ""} ${a} vs ${b}`);
@@ -155,4 +157,14 @@ test("follow camera: defaults to on, persists off/on, and smoothly follows figur
   assert.equal(stepFollowYaw(0.6, Math.PI, 1 / 60, { active: true, dragging: true }), 0.6);
   assert.equal(stepFollowYaw(0.6, Math.PI, 1 / 60, { active: true, movingBack: true }), 0.6);
   close(stepFollowYaw(0.6, Math.PI, 1 / 60, { active: true, reducedMotion: true }), 0);
+});
+
+test("Phase 1b: zoom-all-the-way-out limits, pitch loosening, and dynamic near/far clip planes", () => {
+  assert.ok(cameraConfig.maxDistance >= 3000, `maxDistance ${cameraConfig.maxDistance} should allow full island view`);
+  assert.equal(effectiveMaxPitch(80, cameraConfig.maxPitch), cameraConfig.maxPitch);
+  assert.ok(effectiveMaxPitch(1000, cameraConfig.maxPitch) > 1.45, "loosens pitch far out");
+  const nearClips = cameraClipPlanes(40, cameraConfig.far);
+  assert.equal(nearClips.near, 0.1);
+  const farClips = cameraClipPlanes(3000, cameraConfig.far);
+  assert.ok(farClips.near >= 1 && farClips.far >= 20000, `far clips: ${JSON.stringify(farClips)}`);
 });

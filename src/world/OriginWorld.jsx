@@ -65,7 +65,7 @@ export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
     scale: 1,
     walkSpeed: 3.5,
     runSpeed: 7.5,
-    maxDistance: 45,
+    maxDistance: 1500,
     wideLift: false,
     reducedMotion,
     onTap,

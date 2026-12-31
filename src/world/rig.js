@@ -34,6 +34,8 @@ import {
   stepViewBlend,
   zoomHold,
   zoomStep,
+  effectiveMaxPitch,
+  cameraClipPlanes,
 } from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
 import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
@@ -236,7 +238,7 @@ export function usePlayerRig({
         state.tLook = clampLook(state.tLook - (e.clientY - drag.ly) * 0.0045);
       } else if (drag.moved) {
         state.tYaw -= (e.clientX - drag.lx) * 0.0065;
-        state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, minPitch, maxPitch);
+        state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, minPitch, effectiveMaxPitch(state.tDist, maxPitch));
       }
       drag.lx = e.clientX;
       drag.ly = e.clientY;
@@ -572,40 +574,52 @@ export function usePlayerRig({
     const dist = flight ? flight.dist : state.dist;
 
     const portrait = size.width / size.height < 0.9;
-    const wide = wideLift ? clamp((state.dist - 20) / (maxDistance - 20), 0, 1) : 0;
+    const farFade = 1 - clamp((state.dist - 160) / 140, 0, 1);
+    const wide = wideLift ? clamp((state.dist - 20) / 105, 0, 1) * farFade : 0;
     const headY = p.y + 1.2 * scale;
     const want = Math.max(CAMERA_MIN_GAP, dist * (portrait ? 1.18 : 1));
     const cp = Math.cos(pitch);
     const dirX = Math.sin(yaw) * cp;
     const dirY = Math.sin(pitch);
     const dirZ = Math.cos(yaw) * cp;
-    const head = [p.x, headY, p.z];
-    const dir = [dirX, dirY, dirZ];
-    const arm = springArmTarget({
-      head,
-      dir,
-      want,
-      boxes: cameraColliders,
-      minGap: SPRING_MIN_GAP,
-      prevTarget: state.armTarget ?? null,
-      ignoreBox: ignoreCameraBoxRef.current,
-    });
-    state.armTarget = arm.dist;
-    let camDist = stepSpringArm(state.armDist ?? want, arm.dist, dt, { reducedMotion });
-    // Never let smoothed camera sit inside a solid wall/building even mid-ease.
-    const cx = p.x + dirX * camDist;
-    const cy = allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer);
-    const cz = p.z + dirZ * camDist;
-    const insideBox = boxAt(cx, cy, cz, cameraColliders);
-    if (insideBox && !(ignoreCameraBoxRef.current && ignoreCameraBoxRef.current(insideBox))) {
-      camDist = Math.min(camDist, arm.dist);
+    const farOut = want > 140;
+    let camDist;
+    if (farOut) {
+      // Far above the city: drop spring-arm and height clamps so the island floats cleanly.
+      camDist = want;
+      state.armTarget = want;
+      state.armDist = want;
+    } else {
+      const head = [p.x, headY, p.z];
+      const dir = [dirX, dirY, dirZ];
+      const arm = springArmTarget({
+        head,
+        dir,
+        want,
+        boxes: cameraColliders,
+        minGap: SPRING_MIN_GAP,
+        prevTarget: state.armTarget ?? null,
+        ignoreBox: ignoreCameraBoxRef.current,
+      });
+      state.armTarget = arm.dist;
+      camDist = stepSpringArm(state.armDist ?? want, arm.dist, dt, { reducedMotion });
+      const cx = p.x + dirX * camDist;
+      const cy = allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer);
+      const cz = p.z + dirZ * camDist;
+      const insideBox = boxAt(cx, cy, cz, cameraColliders);
+      if (insideBox && !(ignoreCameraBoxRef.current && ignoreCameraBoxRef.current(insideBox))) {
+        camDist = Math.min(camDist, arm.dist);
+      }
+      state.armDist = camDist;
     }
-    state.armDist = camDist;
 
+    const clips = cameraClipPlanes(camDist, cameraConfig.far);
+    camera.near = clips.near;
+    camera.far = clips.far;
     camera.fov = portrait ? 54 : 44;
     camera.position.set(
       p.x + dirX * camDist,
-      allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer),
+      allowUnderground || farOut ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer),
       p.z + dirZ * camDist
     );
     // Zoomed out, look a little ahead and up so the skyline frames the plaza.

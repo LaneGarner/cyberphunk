@@ -642,8 +642,16 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     const a = anim.current;
     a.time += dt;
 
-    // Sky dome + stars stay centred on the camera (after the rig has placed it).
+    // Sky dome + stars stay centred on the camera and scale out when zoomed far away
+    // so the sky dome never sits in front of the city island; fog fades out at high altitude.
     world.skyRig.position.copy(camera.position);
+    const camDistNow = rig.state.dist || 0;
+    const skyScale = Math.max(1, camDistNow / 240);
+    world.skyRig.scale.setScalar(skyScale);
+    if (fogRef.current) {
+      const fogKeep = 1 - Math.max(0, Math.min(1, (camDistNow - 140) / 240));
+      fogRef.current.density = FOG_DENSITY * fogKeep;
+    }
     if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
     const p = rig.state.pos;
     // Shots and the pre-launch view never trigger walk-on interactions.

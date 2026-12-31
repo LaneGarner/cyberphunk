@@ -85,7 +85,23 @@ export function zoomStep(dist, dir, minDistance, maxDistance, log = ZOOM.mouseSt
 
 /** Continuous zoom while a key or button is held, at ZOOM.holdRate per second. */
 export function zoomHold(dist, dir, dt, minDistance, maxDistance) {
-  return zoomStep(dist, dir, minDistance, maxDistance, ZOOM.holdRate * dt);
+  const rate = dist > 140 ? ZOOM.holdRate * 3.2 : ZOOM.holdRate;
+  return zoomStep(dist, dir, minDistance, maxDistance, rate * dt);
+}
+
+/** Loosens max pitch when zoomed far out so you can look straight down on the whole city island. */
+export function effectiveMaxPitch(dist, maxPitch) {
+  if (dist <= 125) return maxPitch;
+  const t = Math.min(1, (dist - 125) / 220);
+  const farMax = Math.max(maxPitch, 1.52);
+  return maxPitch + (farMax - maxPitch) * t;
+}
+
+/** Dynamic near/far planes to avoid z-fighting and clipping when zoomed thousands of units out. */
+export function cameraClipPlanes(dist, baseFar = 14000) {
+  const near = dist > 250 ? Math.min(2.5, dist * 0.0025) : 0.1;
+  const far = Math.max(baseFar, dist * 6 + 2500);
+  return { near, far };
 }
 
 // ---------- Movement and the first-person eye ----------

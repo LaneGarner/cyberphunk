@@ -226,38 +226,38 @@ test("hop: short arc, lands, no double hop", () => {
   assert.ok(startHop(hop, speed, 0, 0), "can hop again after landing");
 });
 
-test("wheel zoom: trackpad swipes cover widest to closest in one or two swipes", () => {
+test("wheel zoom: trackpad swipes cover city and full zoom-out range smoothly", () => {
   const { maxDistance, minDistance } = cameraConfig;
-  assert.equal(maxDistance, 125);
+  assert.ok(maxDistance >= 3000, `maxDistance ${maxDistance} allows zooming all the way out`);
   assert.equal(minDistance, 7.5);
   // A typical two-finger swipe: ~60 small pixel events of ~8px, clamped like the rig does.
   const swipe = (dist, sign) => {
     for (let i = 0; i < 60; i++) dist = Math.min(maxDistance, Math.max(minDistance, dist * Math.exp(wheelZoomLog({ deltaY: sign * 8.4, deltaMode: 0 }))));
     return dist;
   };
-  const span = Math.log(maxDistance / minDistance);
-  const perSwipe = -Math.log(swipe(maxDistance, -1) / maxDistance);
-  assert.ok(perSwipe >= span / 2, `one swipe covers ${((perSwipe / span) * 100).toFixed(0)}% of the range`);
+  const citySpan = Math.log(125 / minDistance);
+  const perSwipe = -Math.log(swipe(125, -1) / 125);
+  assert.ok(perSwipe >= citySpan / 2, `one swipe covers ${((perSwipe / citySpan) * 100).toFixed(0)}% of city range`);
 
   let dist = maxDistance;
   let swipes = 0;
-  while (dist > minDistance && swipes < 5) {
+  while (dist > minDistance && swipes < 6) {
     dist = swipe(dist, -1);
     swipes++;
   }
   assert.equal(dist, minDistance, "reaches the closest view");
-  assert.ok(swipes >= 1 && swipes <= 2, `zoom in took ${swipes} swipes`);
+  assert.ok(swipes >= 2 && swipes <= 4, `full zoom in took ${swipes} swipes`);
 
   swipes = 0;
-  while (dist < maxDistance && swipes < 5) {
+  while (dist < maxDistance && swipes < 6) {
     dist = swipe(dist, 1);
     swipes++;
   }
-  assert.ok(swipes >= 1 && swipes <= 2, `zoom out took ${swipes} swipes`);
+  assert.ok(swipes >= 2 && swipes <= 4, `full zoom out took ${swipes} swipes`);
 
-  // Mouse notches stay moderate: well over a dozen notches across the full range.
-  const notches = span / wheelZoomLog({ deltaY: 100, deltaMode: 0 });
-  assert.ok(notches >= 12 && notches <= 30, `notches ${notches}`);
+  // Mouse notches stay moderate across the full zoom range.
+  const notches = Math.log(maxDistance / minDistance) / wheelZoomLog({ deltaY: 100, deltaMode: 0 });
+  assert.ok(notches >= 12 && notches <= 50, `notches ${notches}`);
 });
 
 test("wheel zoom: discrete mouse notches stay moderate; modes are normalized", () => {
