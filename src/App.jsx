@@ -530,10 +530,10 @@ export default function App() {
             </button>
           )}
           {realm === "city" && !playState && playPrompt && (
-            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "calc(184px + var(--dev-bottom-inset, 0px))", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{playPrompt} (E)</button>
+            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "calc(184px + var(--dev-bottom-inset, 0px))", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{typeof playPrompt === "string" ? `${playPrompt} (e)` : `${playPrompt.text} (${playPrompt.key})`}</button>
           )}
           {realm === "city" && playState && (
-            <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onRelease={(g, i) => window.__cyberphunkTriggerPadUp?.(g, i)} onExit={() => window.__cyberphunkExitPlay?.()} />
+            <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onRelease={(g, i) => window.__cyberphunkTriggerPadUp?.(g, i)} onOctave={(d) => window.__cyberphunkShiftOctave?.(d)} onExit={() => window.__cyberphunkExitPlay?.()} />
           )}
           {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
         </>

@@ -1139,8 +1139,16 @@ export function audioSnapshot() {
 }
 
 
-import { liveTriggerTime } from "./playMode.js";
+import { liveTriggerTime, createDrumVoicePool } from "./playMode.js";
 let playRack = null;
+function makeDrumVoices(count, factory) {
+  return Array.from({ length: count }, () => ({ synth: factory(), lastTime: -Infinity }));
+}
+function nextVoiceTime(voice, t) {
+  const safe = Math.max(t, voice.lastTime + 0.0005);
+  voice.lastTime = safe;
+  return safe;
+}
 function ensurePlayRack() {
   if (!engine) return null;
   if (playRack) return playRack;
@@ -1153,17 +1161,44 @@ function ensurePlayRack() {
   const bass = new Tone.PolySynth(Tone.MonoSynth, { maxPolyphony: 6, oscillator: { type: "triangle" }, filter: { Q: 1.5, type: "lowpass", rolloff: -24 }, envelope: { attack: 0.003, decay: 0.16, sustain: 0.74, release: 0.16 }, filterEnvelope: { attack: 0.003, decay: 0.18, sustain: 0.35, baseFrequency: 110, octaves: 2.2 } });
   bass.volume.value = -7;
   bass.connect(engine.master);
-  const kick = new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.002, decay: 0.26, sustain: 0, release: 0.1 } });
-  kick.volume.value = -5; kick.connect(engine.master);
-  const tom = new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.003, decay: 0.2, sustain: 0, release: 0.1 } });
-  tom.volume.value = -8; tom.connect(engine.master);
-  const snare = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.002, decay: 0.15, sustain: 0, release: 0.06 } });
-  snare.volume.value = -9; snare.connect(engine.master);
-  const hat = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.001, decay: 0.045, sustain: 0, release: 0.02 } });
-  hat.volume.value = -13; hat.connect(engine.master);
-  const openHat = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.002, decay: 0.22, sustain: 0, release: 0.08 } });
-  openHat.volume.value = -12; openHat.connect(engine.master);
-  playRack = { guitar, keys, bass, kick, tom, snare, hat, openHat };
+
+  const DRUM_VOICES = 4;
+  const connectVol = (synth, db) => { synth.volume.value = db; synth.connect(engine.master); return synth; };
+  const drumVoices = {
+    kick: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.002, decay: 0.26, sustain: 0, release: 0.1 } }), -5)),
+    lowTom: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.003, decay: 0.22, sustain: 0, release: 0.1 } }), -8)),
+    midTom: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.003, decay: 0.19, sustain: 0, release: 0.09 } }), -8)),
+    rim: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.015, octaves: 2, envelope: { attack: 0.001, decay: 0.055, sustain: 0, release: 0.03 } }), -9)),
+    snare: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.002, decay: 0.15, sustain: 0, release: 0.06 } }), -9)),
+    clap: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.004, decay: 0.13, sustain: 0, release: 0.05 } }), -9)),
+    hat: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.001, decay: 0.045, sustain: 0, release: 0.02 } }), -13)),
+    openHat: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.002, decay: 0.28, sustain: 0, release: 0.09 } }), -12)),
+    crash: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.003, decay: 0.48, sustain: 0, release: 0.18 } }), -11)),
+  };
+  const drumPool = createDrumVoicePool({
+    voicesPerPiece: DRUM_VOICES,
+    onVoiceTrigger(piece, idx, t) {
+      const v = drumVoices[piece]?.[idx];
+      if (!v) return;
+      const safeT = nextVoiceTime(v, t);
+      if (piece === "kick") v.synth.triggerAttackRelease("C1", "8n", safeT);
+      else if (piece === "lowTom") v.synth.triggerAttackRelease("G2", "8n", safeT);
+      else if (piece === "midTom") v.synth.triggerAttackRelease("C3", "8n", safeT);
+      else if (piece === "rim") v.synth.triggerAttackRelease("E4", "32n", safeT);
+      else if (piece === "snare") v.synth.triggerAttackRelease("16n", safeT);
+      else if (piece === "clap") v.synth.triggerAttackRelease("16n", safeT);
+      else if (piece === "openHat") v.synth.triggerAttackRelease("4n", safeT);
+      else if (piece === "crash") v.synth.triggerAttackRelease("2n", safeT);
+      else v.synth.triggerAttackRelease("32n", safeT);
+    },
+    onVoiceStop(piece, idx, t) {
+      const v = drumVoices[piece]?.[idx];
+      if (!v) return;
+      const safeT = nextVoiceTime(v, t);
+      try { v.synth.triggerRelease(safeT); } catch {}
+    },
+  });
+  playRack = { guitar, keys, bass, drumVoices, drumPool };
   return playRack;
 }
 export function preloadPlayRack() {
@@ -1174,15 +1209,7 @@ export function triggerPlayDown(stageId, pad) {
   if (!rack || !pad) return;
   const t = liveTriggerTime(Tone.immediate());
   if (stageId === "drums" && pad.kit) {
-    for (const piece of pad.kit) {
-      if (piece === "kick") rack.kick.triggerAttackRelease("C1", "8n", t);
-      else if (piece === "lowTom") rack.tom.triggerAttackRelease("G2", "8n", t);
-      else if (piece === "midTom") rack.tom.triggerAttackRelease("C3", "8n", t);
-      else if (piece === "rim") rack.tom.triggerAttackRelease("E4", "32n", t);
-      else if (piece === "snare" || piece === "clap") rack.snare.triggerAttackRelease("16n", t);
-      else if (piece === "openHat" || piece === "crash") rack.openHat.triggerAttackRelease("8n", t);
-      else rack.hat.triggerAttackRelease("32n", t);
-    }
+    rack.drumPool.triggerMany(pad.kit, t);
     return;
   }
   if (!pad.notes?.length) return;

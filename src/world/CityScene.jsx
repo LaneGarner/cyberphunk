@@ -27,8 +27,7 @@ import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
 import { createSpaceInteractions } from "./spaceInteractions.js";
 import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes } from "../audio/engine.js";
-import { setPlayKeyIntercept, resetInput, registerEscape } from "./input.js";
-import { registerContextAction } from "./input.js";
+import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
@@ -691,34 +690,38 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
   }, [bball, rig, playMode]);
   useEffect(() => {
-    const enterNearby = () => {
+    const findInstrumentTarget = () => {
       const p = rig.state.pos;
       const st = findNearbyStage(p.x, p.z, stages);
-      if (st) {
-        resetInput();
-        playMode.enter(st);
-        return true;
-      }
+      if (st) return st;
+      const spaceInst = spaceInteractions.instrumentFor(anim.current.place);
+      if (spaceInst) return { id: spaceInst.id, name: spaceInst.name };
+      return null;
+    };
+    const enterInstrument = () => {
+      const target = findInstrumentTarget();
+      if (!target) return false;
+      resetInput();
+      playMode.enter(target);
+      return true;
+    };
+    const runInteract = () => {
       const pl = anim.current.place;
-      const spaceInst = spaceInteractions.instrumentFor(pl);
-      if (spaceInst) {
-        resetInput();
-        playMode.enter({ id: spaceInst.id, name: spaceInst.name });
-        return true;
-      }
       const act = spaceInteractions.interact(pl);
       if (act) {
         const notes = act.kind === "vinyl" ? act.record.notes : act.notes;
         const pad = { notes, kind: "chord" };
         triggerPlayDown("keys", pad);
         window.setTimeout(() => triggerPlayUp("keys", pad), act.kind === "vinyl" ? 650 : 260);
-        const nextP = spaceInteractions.promptFor(pl);
-        lastPlayPromptRef.current = nextP;
+        const nextText = spaceInteractions.promptFor(pl);
+        const nextP = nextText ? { text: nextText, key: spaceInteractions.instrumentFor(pl) ? "p" : "e" } : null;
+        lastPlayPromptRef.current = nextP ? `${nextP.text}:${nextP.key}` : null;
         onPlayPrompt?.(nextP);
         return true;
       }
       return false;
     };
+    const enterNearby = () => enterInstrument() || runInteract();
     const exitPlay = () => {
       playMode.exit();
       resetInput();
@@ -727,6 +730,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     window.__cyberphunkExitPlay = exitPlay;
     window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPadDown(group, idx);
     window.__cyberphunkTriggerPadUp = (group, idx) => playMode.triggerPadUp(group, idx);
+    window.__cyberphunkShiftOctave = (delta) => playMode.shiftOctave(delta);
     const onPlayKeyUp = (e) => {
       if (playMode.isActive() || playMode.heldCount() > 0) playMode.handleKeyUp(e.code);
     };
@@ -741,14 +745,15 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       if (res.exited) resetInput();
       return res.handled;
     });
-    const unregPlay = registerContextAction({
+    const unregPlayCmd = registerCommand("play", () => {
+      if (playMode.isActive()) return true;
+      return enterInstrument();
+    });
+    const unregInteract = registerContextAction({
       id: "play",
       priority: CONTEXT_PRIORITY.play,
-      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)) || Boolean(spaceInteractions.promptFor(anim.current.place)),
-      run: () => {
-        if (playMode.isActive()) exitPlay();
-        else enterNearby();
-      },
+      available: () => !playMode.isActive() && !spaceInteractions.instrumentFor(anim.current.place) && Boolean(spaceInteractions.promptFor(anim.current.place)),
+      run: () => runInteract(),
     });
     const unregEsc = registerEscape({
       id: "play",
@@ -758,10 +763,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     });
     return () => {
       setPlayKeyIntercept(null);
-      unregPlay();
+      unregPlayCmd();
+      unregInteract();
       unregEsc();
       delete window.__cyberphunkEnterPlay;
       delete window.__cyberphunkExitPlay;
+      delete window.__cyberphunkShiftOctave;
       window.removeEventListener("keyup", onPlayKeyUp);
       window.removeEventListener("blur", onPlayBlur);
       document.removeEventListener("visibilitychange", onPlayVis);
@@ -1206,13 +1213,27 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       onBallState?.(bball.held ? { held: true, charge: bball.charge, charging: bball.charging } : null);
     }
     playMode.step(dt);
-    const nearStage = playMode.isActive() ? null : findNearbyStage(p.x, p.z, stages);
-    const playPrompt = playMode.isActive()
+    const nearStage = findNearbyStage(p.x, p.z, stages);
+    const nearSpaceInst = spaceInteractions.instrumentFor(a.place);
+    if (playMode.isActive()) {
+      const target = nearStage ?? (nearSpaceInst ? { id: nearSpaceInst.id, name: nearSpaceInst.name } : null);
+      const cur = playMode.activeStage();
+      if (target && cur && (target.id !== cur.id || target.name !== cur.name)) {
+        playMode.enter(target);
+      }
+    }
+    const promptObj = playMode.isActive()
       ? null
       : nearStage
-        ? `Play ${nearStage.name}`
-        : spaceInteractions.promptFor(a.place);
-    if (playPrompt !== lastPlayPromptRef.current) { lastPlayPromptRef.current = playPrompt; onPlayPrompt?.(playPrompt); }
+        ? { text: `play ${nearStage.name.toLowerCase()}`, key: "p" }
+        : nearSpaceInst
+          ? { text: nearSpaceInst.prompt.toLowerCase(), key: "p" }
+          : (() => {
+              const t = spaceInteractions.promptFor(a.place);
+              return t ? { text: t.toLowerCase(), key: "e" } : null;
+            })();
+    const promptKey = promptObj ? `${promptObj.text}:${promptObj.key}` : null;
+    if (promptKey !== lastPlayPromptRef.current) { lastPlayPromptRef.current = promptKey; onPlayPrompt?.(promptObj); }
     const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
     world.setStageGlow(playMode.applyGlowBoost(baseGlow));
 

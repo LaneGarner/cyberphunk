@@ -1,21 +1,32 @@
-import { useState } from "react";
+import React, { useState } from "react";
 
-// Touch & click pad strip shown ONLY while play mode is active.
-export default function PlayPads({ playState, onTrigger, onRelease, onExit }) {
+export default function PlayPads({ playState, onTrigger, onRelease, onOctave, onExit }) {
   const [activeIds, setActiveIds] = useState(() => new Set());
   if (!playState) return null;
+  const { stageName, pads, octave = 0, octaveMin = 0, octaveMax = 0, octaveSeq = 0 } = playState;
+  const hasOctave = octaveMax > octaveMin;
+  const octaveLabel = octave > 0 ? `+${octave}` : String(octave);
 
-  const { stageName, pads } = playState;
   const down = (e, group, idx) => {
     e.preventDefault();
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
     const id = `${group}-${idx}`;
-    setActiveIds((prev) => { const next = new Set(prev); next.add(id); return next; });
-    onTrigger(group, idx);
+    setActiveIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    onTrigger?.(group, idx);
   };
+
   const up = (group, idx) => {
     const id = `${group}-${idx}`;
-    setActiveIds((prev) => { if (!prev.has(id)) return prev; const next = new Set(prev); next.delete(id); return next; });
+    setActiveIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     onRelease?.(group, idx);
   };
 
@@ -27,39 +38,91 @@ export default function PlayPads({ playState, onTrigger, onRelease, onExit }) {
       style={{
         position: "fixed",
         left: "50%",
-        bottom: "calc(18px + var(--dev-bottom-inset, 0px))",
+        bottom: "calc(16px + var(--dev-bottom-inset, 0px))",
         transform: "translateX(-50%)",
         zIndex: 30,
-        width: "min(680px, calc(100vw - 24px))",
-        padding: "10px 12px",
-        borderRadius: "16px",
-        border: "1px solid rgba(255, 224, 188, 0.35)",
-        background: "rgba(18, 13, 24, 0.88)",
+        width: "min(94vw, 660px)",
+        padding: "12px 14px",
+        borderRadius: "14px",
+        background: "rgba(18, 12, 24, 0.86)",
+        border: "1px solid rgba(255, 224, 196, 0.28)",
         backdropFilter: "blur(10px)",
         color: "#fff5e8",
         display: "flex",
         flexDirection: "column",
         gap: "8px",
+        userSelect: "none",
+        touchAction: "none",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "13px" }}>
-        <strong style={{ letterSpacing: "0.04em" }}>{stageName} · Play mode (A–K / 1–8)</strong>
-        <button
-          type="button"
-          onClick={onExit}
-          style={{
-            padding: "4px 12px",
-            borderRadius: "999px",
-            border: "1px solid rgba(255, 224, 188, 0.4)",
-            background: "rgba(255, 224, 188, 0.14)",
-            color: "#fff5e8",
-            fontSize: "12px",
-            fontWeight: 600,
-            cursor: "pointer",
-          }}
-        >
-          Exit (E / Esc)
-        </button>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+        <div style={{ fontSize: "13px", fontWeight: 600, letterSpacing: "0.02em" }}>
+          playing: {stageName} · notes a s d f j k l ; · chords q w e r u i o p
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          {hasOctave && (
+            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+              <button
+                type="button"
+                aria-label="octave down"
+                disabled={octave <= octaveMin}
+                onClick={() => onOctave?.(-1)}
+                style={{
+                  padding: "3px 8px",
+                  borderRadius: "999px",
+                  border: "1px solid rgba(255, 224, 196, 0.35)",
+                  background: "rgba(255, 255, 255, 0.08)",
+                  color: "#fff5e8",
+                  fontSize: "12px",
+                  cursor: octave <= octaveMin ? "default" : "pointer",
+                  opacity: octave <= octaveMin ? 0.45 : 1,
+                }}
+              >
+                z −
+              </button>
+              <span style={{ fontSize: "12px", minWidth: "46px", textAlign: "center", opacity: 0.9 }}>
+                oct {octaveLabel}
+              </span>
+              <button
+                type="button"
+                aria-label="octave up"
+                disabled={octave >= octaveMax}
+                onClick={() => onOctave?.(1)}
+                style={{
+                  padding: "3px 8px",
+                  borderRadius: "999px",
+                  border: "1px solid rgba(255, 224, 196, 0.35)",
+                  background: "rgba(255, 255, 255, 0.08)",
+                  color: "#fff5e8",
+                  fontSize: "12px",
+                  cursor: octave >= octaveMax ? "default" : "pointer",
+                  opacity: octave >= octaveMax ? 0.45 : 1,
+                }}
+              >
+                x +
+              </button>
+              <span key={octaveSeq} role="status" aria-live="polite" className="sr-only">
+                {octaveSeq > 0 ? `octave ${octaveLabel}` : ""}
+              </span>
+            </div>
+          )}
+          <span style={{ fontSize: "12px", opacity: 0.78 }}>esc to exit</span>
+          <button
+            type="button"
+            onClick={onExit}
+            style={{
+              padding: "4px 10px",
+              borderRadius: "999px",
+              border: "1px solid rgba(255, 224, 196, 0.38)",
+              background: "rgba(255, 255, 255, 0.1)",
+              color: "#fff5e8",
+              fontSize: "12px",
+              cursor: "pointer",
+            }}
+          >
+            done (esc)
+          </button>
+        </div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: "6px" }}>
         {pads.chords.map((p, i) => {
@@ -74,7 +137,7 @@ export default function PlayPads({ playState, onTrigger, onRelease, onExit }) {
               style={{
                 padding: "7px 4px",
                 borderRadius: "9px",
-                border: "1px solid rgba(255, 210, 160, 0.32)",
+                border: "1px solid rgba(242, 184, 128, 0.35)",
                 background: active ? "rgba(232, 148, 92, 0.85)" : "rgba(255, 255, 255, 0.08)",
                 color: "#fff5e8",
                 fontSize: "11px",
@@ -124,4 +187,3 @@ export default function PlayPads({ playState, onTrigger, onRelease, onExit }) {
     </div>
   );
 }
-
