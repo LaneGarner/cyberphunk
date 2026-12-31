@@ -27,24 +27,24 @@ export const MAP_COURT = { ...COURT.surface };
 
 // Plain names for the detailed map, with the side each label sits on so neighbours don't collide.
 const SPACE_LABELS = {
-  rooftop: { name: "Rooftop", side: "below" },
-  pizzeria: { name: "Pizzeria", side: "above" },
-  "record-shop": { name: "Record Shop", side: "right" },
-  "underground-club": { name: "Club", side: "above" },
-  "elevated-train-platform": { name: "Train", side: "above" },
-  "pier-lighthouse": { name: "Pier", side: "below" },
-  "music-store": { name: "Music Store", side: "left" },
-  "recording-studio": { name: "Recording Studio", side: "right" },
+  rooftop: { name: "rooftop", side: "below" },
+  pizzeria: { name: "pizzeria", side: "above" },
+  "record-shop": { name: "record shop", side: "right" },
+  "underground-club": { name: "club", side: "above" },
+  "elevated-train-platform": { name: "train", side: "above" },
+  "pier-lighthouse": { name: "pier", side: "below" },
+  "music-store": { name: "music store", side: "left" },
+  "recording-studio": { name: "recording studio", side: "right" },
   hall: { name: "hall", side: "left" },
-  "coffee-shop": { name: "Coffee Shop", side: "right" },
-  gym: { name: "Gym", side: "below" },
-  library: { name: "Library", side: "below" },
-  "juice-bar": { name: "Juice Bar", side: "left" },
-  "farmers-market": { name: "Market", side: "below" },
-  "vegetable-garden": { name: "Garden", side: "left" },
-  "rooftop-pool": { name: "Roof Pool", side: "right" },
+  "coffee-shop": { name: "coffee shop", side: "right" },
+  gym: { name: "gym", side: "below" },
+  library: { name: "library", side: "below" },
+  "juice-bar": { name: "juice bar", side: "left" },
+  "farmers-market": { name: "market", side: "below" },
+  "vegetable-garden": { name: "garden", side: "left" },
+  "rooftop-pool": { name: "roof pool", side: "right" },
   "the-boardwalk": { name: "the boardwalk", side: "below" },
-  greenbelt: { name: "Greenbelt", side: "above" },
+  greenbelt: { name: "greenbelt", side: "above" },
 };
 
 // Map jumps keep their own raised view of the record, apart from the low follow angle.
@@ -112,7 +112,7 @@ function spaceTarget(s) {
 const record = {
   id: "record",
   kind: "record",
-  name: "Record",
+  name: "record",
   color: null,
   at: [0, 0],
   box: null,
@@ -153,7 +153,7 @@ function landmark({ id, name, color, box, side, entrance, land, feature, view })
 
 const backstage = landmark({
   id: "backstage",
-  name: "Backstage",
+  name: "backstage",
   color: "#ffd166",
   box: BACKSTAGE,
   side: "above",
@@ -245,49 +245,63 @@ export function mapPercent(x, z) {
 export function resolveMapLabels(targets, { zoom = 1, currentId = null, mapPx = 560 } = {}) {
   const z = Math.max(0.75, zoom);
   const px = Math.max(240, mapPx);
+  const normSide = (s) => (s === "above" ? "top" : s === "below" ? "bottom" : s || "right");
   const priority = (t) => (t.id === currentId ? 0 : t.kind === "record" ? 1 : t.kind === "stage" ? 2 : 3);
   const ordered = [...targets].sort((a, b) => priority(a) - priority(b));
   const placed = [];
   const result = {};
-  const pad = (2.5 / px) * 100 / z;
-  const dotR = Math.max(1.15, (6.5 / px) * 100 / z);
-  const gap = Math.max(dotR + 0.55, (9.5 / px) * 100 / z);
+  const pad = (3.5 / px) * 100 / z;
+  const dotR = Math.max(1.2, (7.0 / px) * 100 / z);
+  const gap = Math.max(dotR + 0.6, (10.5 / px) * 100 / z);
 
-  // Every target dot is an obstacle so labels never overlap any dot on the map.
   const dotBoxes = targets.map((t) => {
     const [lx, ly] = mapPercent(t.at[0], t.at[1]);
     return { id: t.id, x0: lx - dotR, x1: lx + dotR, y0: ly - dotR, y1: ly + dotR };
   });
 
-  const boxFor = (left, top, w, h, side) => {
-    if (side === "left") return { x0: left - gap - w, x1: left - gap, y0: top - h / 2, y1: top + h / 2 };
-    if (side === "right") return { x0: left + gap, x1: left + gap + w, y0: top - h / 2, y1: top + h / 2 };
-    if (side === "top") return { x0: left - w / 2, x1: left + w / 2, y0: top - gap - h, y1: top - gap };
-    return { x0: left - w / 2, x1: left + w / 2, y0: top + gap, y1: top + gap + h };
+  const boxFor = (left, top, w, h, side, dx = 0, dy = 0) => {
+    const l = left + dx;
+    const tp = top + dy;
+    if (side === "left") return { x0: l - gap - w, x1: l - gap, y0: tp - h / 2, y1: tp + h / 2 };
+    if (side === "right") return { x0: l + gap, x1: l + gap + w, y0: tp - h / 2, y1: tp + h / 2 };
+    if (side === "top") return { x0: l - w / 2, x1: l + w / 2, y0: tp - gap - h, y1: tp - gap };
+    return { x0: l - w / 2, x1: l + w / 2, y0: tp + gap, y1: tp + gap + h };
   };
   const hits = (a, b, extra = pad) => a.x0 - extra < b.x1 && a.x1 + extra > b.x0 && a.y0 - extra < b.y1 && a.y1 + extra > b.y0;
   const opp = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
   for (const t of ordered) {
     const [left, top] = mapPercent(t.at[0], t.at[1]);
-    const text = t.label ?? t.name;
-    const w = Math.min(28, ((text.length * 6.5 + 14) / px) * 100 / z);
-    const h = (18 / px) * 100 / z;
-    const sides = [t.side || "right", opp[t.side] || "left", "top", "bottom"];
+    const text = (t.label ?? t.name).toLowerCase();
+    const w = Math.min(34, ((text.length * 7.6 + 18) / px) * 100 / z);
+    const h = (20 / px) * 100 / z;
+    const pref = normSide(t.side);
+    const sides = [...new Set([pref, opp[pref], "top", "bottom", "right", "left"])];
+    const nudges = [
+      [0, 0],
+      [0, -h * 0.9],
+      [0, h * 0.9],
+      [-w * 0.35, -h * 0.9],
+      [w * 0.35, -h * 0.9],
+      [-w * 0.35, h * 0.9],
+      [w * 0.35, h * 0.9],
+    ];
     let chosen = null;
-    for (const s of sides) {
-      const box = boxFor(left, top, w, h, s);
-      if (box.x0 < 1 || box.x1 > 99 || box.y0 < 1 || box.y1 > 99) continue;
-      if (placed.some((p) => hits(box, p, pad))) continue;
-      if (dotBoxes.some((d) => hits(box, d, 0.15))) continue;
-      chosen = { side: s, box, hidden: false };
-      break;
+    outer: for (const [dx, dy] of nudges) {
+      for (const s of sides) {
+        const box = boxFor(left, top, w, h, s, dx, dy);
+        if (box.x0 < 1 || box.x1 > 99 || box.y0 < 1 || box.y1 > 99) continue;
+        if (placed.some((p) => hits(box, p, pad))) continue;
+        if (dotBoxes.some((d) => hits(box, d, 0.25))) continue;
+        chosen = { side: s, box, dx, dy, hidden: false };
+        break outer;
+      }
     }
     if (chosen) {
       placed.push(chosen.box);
-      result[t.id] = { side: chosen.side, hidden: false, box: chosen.box };
+      result[t.id] = { side: chosen.side, dx: chosen.dx, dy: chosen.dy, hidden: false, box: chosen.box };
     } else {
-      result[t.id] = { side: t.side || "right", hidden: true, box: null };
+      result[t.id] = { side: pref, dx: 0, dy: 0, hidden: true, box: null };
     }
   }
   return result;

@@ -494,6 +494,9 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const bballVis = useMemo(() => buildBasketballVisuals(), []);
   const lastBallHeldRef = useRef(false);
   const lastPlayPromptRef = useRef(null);
+  const autopilotRef = useRef(null);
+  const skyProjVec = useMemo(() => new THREE.Vector3(), []);
+  const skyTimerRef = useRef(0);
   const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayDown(id, pad), onRelease: (id, pad) => triggerPlayUp(id, pad), onReleaseAll: () => releaseAllPlayNotes(), onStateChange: (st) => onPlayState?.(st) }), []);
   const spaceInteractions = useMemo(() => createSpaceInteractions(), []);
   const fadeElRef = useRef(null);
@@ -721,6 +724,64 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const toggleRide = useCallback(() => {
     if (playMode.isActive()) return;
     const p = rig.state.pos;
+    // Item 63: Smooth autopilot flight to sky-marker target (canceled immediately by movement or Esc)
+    const ap = autopilotRef.current;
+    if (ap) {
+      const moved = input.forward || input.backward || input.left || input.right || input.jump;
+      if (moved) {
+        autopilotRef.current = null;
+      } else {
+        const dx = ap.x - p.x;
+        const dz = ap.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        const targetY = dist > 6 ? Math.max(ap.y + 4, p.y - dt * 12) : ap.y;
+        const step = Math.min(dist, dt * 36);
+        if (dist > 0.6) {
+          p.x += (dx / dist) * step;
+          p.z += (dz / dist) * step;
+          p.y += (targetY - p.y) * Math.min(1, dt * 5);
+          rig.state.facing = Math.atan2(dx, dz);
+          rig.state.jump.air = p.y > ap.y + 0.15;
+          rig.state.jump.vy = 0;
+        } else {
+          p.x = ap.x;
+          p.z = ap.z;
+          p.y = ap.y;
+          rig.state.facing = ap.facing;
+          rig.state.jump.air = false;
+          rig.state.jump.vy = 0;
+          autopilotRef.current = null;
+        }
+      }
+    }
+    skyTimerRef.current += dt;
+    if (skyTimerRef.current >= 0.1) {
+      skyTimerRef.current = 0;
+      if (p.y >= SKY_MARKER_ALTITUDE && active) {
+        const out = [];
+        for (const s of spaces) {
+          const [ex, ez] = s.entrance;
+          const sy = (s.bounds?.minY ?? 0) + 2.5;
+          skyProjVec.set(ex, sy, ez).project(camera);
+          if (skyProjVec.z >= -1 && skyProjVec.z <= 1) {
+            const sx = (skyProjVec.x * 0.5 + 0.5) * 100;
+            const syPct = (-skyProjVec.y * 0.5 + 0.5) * 100;
+            if (sx >= 6 && sx <= 94 && syPct >= 8 && syPct <= 90) {
+              out.push({
+                id: s.slug,
+                name: (s.name || s.slug).toLowerCase(),
+                x: Number(sx.toFixed(1)),
+                y: Number(syPct.toFixed(1)),
+                landing: { x: ex, y: s.bounds?.minY ?? 0, z: ez, facing: Math.atan2(s.center[0] - ex, s.center[1] - ez) },
+              });
+            }
+          }
+        }
+        window.__cyberphunkSkyMarkers = out;
+      } else if (window.__cyberphunkSkyMarkers?.length) {
+        window.__cyberphunkSkyMarkers = [];
+      }
+    }
     // Check elevated loop train boarding/alighting first (at stations when stopped)
     const tr = trainStateAt(trainClockRef.current);
     const tRes = stepTrainBoarding({ riding: trainRidingRef.current, wantToggle: true, pos: p, train: tr });

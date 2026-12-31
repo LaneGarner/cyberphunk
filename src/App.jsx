@@ -13,7 +13,7 @@ import { IntroSky } from "./world/IntroSky.jsx";
 import { FrameBudget } from "./world/FrameBudget.jsx";
 import { cappedPixelRatio, isCoarsePointer } from "./world/frameBudget.js";
 import { beginFlight, resetIntro } from "./world/intro.js";
-import { input, registerEscape, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
+import { input, registerContextAction, registerEscape, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
 import { ESCAPE_PRIORITY } from "./world/keys.js";
 import { fadeRealmAudio, loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, dropNeedle, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
@@ -167,6 +167,9 @@ export default function App() {
   const [playPrompt, setPlayPrompt] = useState(null);
   const [holdingRecord, setHoldingRecord] = useState(null);
   const [creditsOpen, setCreditsOpen] = useState(false);
+  const creditsCloseRef = useRef(null);
+  const creditsReturnFocusRef = useRef(null);
+  const [skyMarkers, setSkyMarkers] = useState([]);
   useEffect(() => {
     probeWebGPUSupport().catch(() => {});
     const preloader = createSmartPreloader({
@@ -184,8 +187,26 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!creditsOpen) return;
-    return registerEscape({ id: "dialog", priority: ESCAPE_PRIORITY.dialog, available: () => true, run: () => setCreditsOpen(false) });
+    creditsReturnFocusRef.current = document.activeElement;
+    requestAnimationFrame(() => creditsCloseRef.current?.focus());
+    const unregCtx = registerContextAction({ id: "credits-close", priority: 100, available: () => true, run: () => setCreditsOpen(false) });
+    const unregEsc = registerEscape({ id: "dialog", priority: ESCAPE_PRIORITY.dialog, available: () => true, run: () => setCreditsOpen(false) });
+    return () => {
+      unregCtx();
+      unregEsc();
+      const prev = creditsReturnFocusRef.current;
+      if (prev && typeof prev.focus === "function") prev.focus();
+    };
   }, [creditsOpen]);
+
+  useEffect(() => {
+    if (!unlocked || realm !== "city") return;
+    const id = setInterval(() => {
+      const m = window.__cyberphunkSkyMarkers;
+      if (Array.isArray(m)) setSkyMarkers(m);
+    }, 120);
+    return () => clearInterval(id);
+  }, [unlocked, realm]);
   const hintAnchorRef = useRef(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [cityKept] = useState(true);
@@ -580,27 +601,53 @@ export default function App() {
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
           {creditsOpen && (
-            <div className="map-backdrop" role="dialog" aria-modal="true" aria-label="cyberphunk credits" onClick={() => setCreditsOpen(false)}>
-              <div className="map-panel" style={{ maxWidth: "520px", padding: "24px 28px", textAlign: "left" }} onClick={(e) => e.stopPropagation()}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
-                  <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 500, letterSpacing: "0.04em" }}>{CREDITS.title}</h2>
-                  <button type="button" className="map-close" onClick={() => setCreditsOpen(false)} aria-label="close credits">close</button>
-                </div>
-                <p style={{ margin: "0 0 18px", opacity: 0.75, fontSize: "13px" }}>{CREDITS.subtitle}</p>
+            <div className="credits-backdrop" role="dialog" aria-modal="true" aria-label="cyberphunk credits" onClick={() => setCreditsOpen(false)}>
+              <div className="credits-panel" onClick={(e) => e.stopPropagation()}>
+                <header className="credits-header">
+                  <button ref={creditsCloseRef} type="button" className="map-close" onClick={() => setCreditsOpen(false)} aria-label="close credits">
+                    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                      <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                  <h2 className="credits-title">{CREDITS.title}</h2>
+                </header>
+                <p className="credits-subtitle">{CREDITS.subtitle}</p>
                 {CREDITS.sections.map((sec) => (
-                  <div key={sec.heading} style={{ marginBottom: "16px" }}>
-                    <h3 style={{ margin: "0 0 8px", fontSize: "12px", opacity: 0.6, letterSpacing: "0.08em" }}>{sec.heading}</h3>
-                    <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "6px" }}>
+                  <div key={sec.heading} className="credits-section">
+                    <h3 className="credits-heading">{sec.heading}</h3>
+                    <ul className="credits-list">
                       {sec.items.map((item) => (
-                        <li key={item.name} style={{ display: "flex", justifyContent: "space-between", gap: "12px", fontSize: "13px" }}>
-                          <span style={{ fontWeight: 500 }}>{item.name}</span>
-                          <span style={{ opacity: 0.72, textAlign: "right" }}>{item.role}</span>
+                        <li key={item.name} className="credits-item">
+                          <span className="credits-name">{item.name}</span>
+                          <span className="credits-role">{item.role}</span>
                         </li>
                       ))}
                     </ul>
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+          {realm === "city" && skyMarkers.length > 0 && (
+            <div className="sky-markers" aria-label="places below">
+              {skyMarkers.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="sky-marker"
+                  style={{ left: `${m.x}%`, top: `${m.y}%` }}
+                  onClick={() => {
+                    if (reducedMotion) {
+                      jumpTo({ id: m.id, name: m.name, landing: m.landing });
+                    } else {
+                      window.__cyberphunkFlyTo?.(m);
+                    }
+                  }}
+                >
+                  <span className="sky-marker-dot" aria-hidden="true" />
+                  <span className="sky-marker-label">{m.name}</span>
+                </button>
+              ))}
             </div>
           )}
           {realm === "city" && holdingRecord && (
