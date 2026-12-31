@@ -11,6 +11,7 @@ import { startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, au
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
 import { CityMap } from "./CityMap.jsx";
+import { ControlsMenu } from "./ControlsMenu.jsx";
 import { cameraMemory } from "./world/rig.js";
 import { placeStartView } from "./world/placeView.js";
 
@@ -113,16 +114,6 @@ function TouchStick() {
     >
       <div ref={knob} className="knob" />
     </div>
-  );
-}
-
-function PlaybackButton({ paused, onToggle }) {
-  return (
-    <button type="button" className="playback-button" aria-label={paused ? "Play" : "Pause"} aria-pressed={paused} onClick={onToggle}>
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
-        {paused ? <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /> : <path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor" />}
-      </svg>
-    </button>
   );
 }
 
@@ -287,7 +278,7 @@ export default function App() {
 
       {unlocked && (
         <>
-          <PlaybackButton paused={paused} onToggle={togglePlayback} />
+          <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
           {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
         </>

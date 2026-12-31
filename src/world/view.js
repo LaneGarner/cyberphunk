@@ -1,5 +1,7 @@
-// View preference (first / third person, saved across reloads) and the live zoom limits,
-// shared between the rig inside the Canvas and the on-screen controls.
+// View preference (first / third person, saved across reloads), the live zoom limits
+// shared between the rig inside the Canvas and the on-screen controls, and the pure
+// camera math both views use.
+import { ZOOM } from "./motion.js";
 
 const STORAGE_KEY = "cyberphunk:view";
 
@@ -44,4 +46,80 @@ export const toggleFirstPerson = () => setFirstPerson(!snapshot.firstPerson);
 
 export function reportZoomLimits(canZoomIn, canZoomOut) {
   update({ canZoomIn, canZoomOut });
+}
+
+// ---------- Zoom (third person) ----------
+
+const LIMIT_EPSILON = 1e-3;
+
+export const canZoomIn = (dist, minDistance) => dist > minDistance * (1 + LIMIT_EPSILON);
+export const canZoomOut = (dist, maxDistance) => dist < maxDistance * (1 - LIMIT_EPSILON);
+
+/** One exponential zoom step (a button tap or wheel notch): dir -1 zooms in, +1 out. */
+export function zoomStep(dist, dir, minDistance, maxDistance, log = ZOOM.mouseStep) {
+  return Math.min(maxDistance, Math.max(minDistance, dist * Math.exp(dir * log)));
+}
+
+/** Continuous zoom while a key or button is held, at ZOOM.holdRate per second. */
+export function zoomHold(dist, dir, dt, minDistance, maxDistance) {
+  return zoomStep(dist, dir, minDistance, maxDistance, ZOOM.holdRate * dt);
+}
+
+// ---------- Movement and the first-person eye ----------
+
+/**
+ * Stick / key input (x right, z back) -> world direction for a view heading `yaw`.
+ * Both views share the heading: the third-person camera sits at +yaw from the figure and
+ * looks back along -yaw, which is exactly where the first-person eye looks.
+ */
+export function moveVector(inX, inZ, yaw) {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return { dx: inX * c + inZ * s, dz: -inX * s + inZ * c };
+}
+
+/** Horizontal direction the view looks along for heading `yaw`. */
+export const lookDirection = (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) });
+
+/** Figure facing (atan2(x, z) convention) that matches a view heading. */
+export const facingForYaw = (yaw) => Math.atan2(Math.sin(yaw + Math.PI), Math.cos(yaw + Math.PI));
+
+// Eye height in figure units: level with the headphone cups on PlayerFigure.
+export const FIGURE_EYE_HEIGHT = 0.86;
+export const LOOK_LIMIT = 1.25; // first-person pitch limit, radians up or down
+export const DEFAULT_LOOK = -0.08; // a touch below the horizon
+export const HOP_BOB = 0.55; // share of the hop height the eye follows
+export const FIRST_PERSON_FOV = { landscape: 62, portrait: 72 };
+export const VIEW_BLEND_SECONDS = 0.6;
+
+export const clampLook = (look) => Math.min(LOOK_LIMIT, Math.max(-LOOK_LIMIT, look));
+
+/**
+ * First-person eye pose for a figure standing at `pos` (feet), as a position plus a
+ * heading and pitch (camera rotation order YXZ: yaw about +Y, then pitch about +X).
+ * The rig turns this into the camera transform. Kept separate from the rig so a future
+ * WebXR mode can place its reference space at this pose and add the headset on top.
+ */
+export function eyePose({ pos, hopY = 0, scale = 1, yaw, look = 0, reducedMotion = false }) {
+  const bob = reducedMotion ? 0 : hopY * HOP_BOB;
+  return { x: pos.x, y: pos.y + FIGURE_EYE_HEIGHT * scale + bob, z: pos.z, yaw, pitch: clampLook(look) };
+}
+
+/** Eased 0..1 blend toward first person (1) or third person (0); instant under reduced motion. */
+export function stepViewBlend(blend, wantFirst, dt, reducedMotion) {
+  const target = wantFirst ? 1 : 0;
+  if (reducedMotion) return target;
+  const step = dt / VIEW_BLEND_SECONDS;
+  return target > blend ? Math.min(target, blend + step) : Math.max(target, blend - step);
+}
+
+export const easeView = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+
+/**
+ * Farthest a corner of the camera's near plane reaches from the eye. While it stays under
+ * the figure's collision radius, a first-person camera can never see through a wall.
+ */
+export function nearPlaneReach(fovDeg, aspect, near) {
+  const h = Math.tan((fovDeg * Math.PI) / 360) * near;
+  return Math.hypot(near, h, h * aspect);
 }

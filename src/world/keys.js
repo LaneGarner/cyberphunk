@@ -79,6 +79,19 @@ const MOVE_ACTIONS = new Set(Object.keys(MOVE_KEYS));
 /** Held action for this keydown's physical key ("forward", "zoomIn", ...), or null. */
 export const heldActionFor = (e) => KEY_ACTIONS[e.code] ?? null;
 
+// Characters the browser treats as page zoom under Cmd / Ctrl, on any keyboard layout.
+export const PAGE_ZOOM_KEYS = ["+", "=", "-", "_"];
+
+/**
+ * True when the world owns this keydown and the browser must not act on it: walking keys
+ * (no scrolling, no Cmd+arrow history) and every zoom key, including Cmd/Ctrl with +, = or -,
+ * so the page itself never zooms. The rig ignores zoom keys in first person.
+ */
+export function blocksBrowserDefault(e) {
+  if (heldActionFor(e)) return true;
+  return (e.metaKey || e.ctrlKey) && !e.altKey && PAGE_ZOOM_KEYS.includes(e.key);
+}
+
 export const isMoveAction = (action) => MOVE_ACTIONS.has(action);
 
 /** A fresh, unmodified press of the context key (E). */
@@ -366,8 +379,8 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     { label: "Run (hold while walking)", ways: run.map((k) => ({ keys: [k], join: "+" })) },
     { label: "Ultra speed (hold while walking)", ways: [{ keys: [cmd, run[0]], join: "+" }] },
     { label: "Hop (tap, also while walking)", ways: [{ keys: [cmd], join: "+" }] },
-    { label: "Zoom in (third person)", ways: chordsOf(HELD_KEYS.zoomIn) },
-    { label: "Zoom out (third person)", ways: chordsOf(HELD_KEYS.zoomOut) },
+    { label: "Zoom in (third person)", ways: [...chordsOf(HELD_KEYS.zoomIn), { keys: [cmd, L(HELD_KEYS.zoomIn[0])], join: "+" }] },
+    { label: "Zoom out (third person)", ways: [...chordsOf(HELD_KEYS.zoomOut), { keys: [cmd, L(HELD_KEYS.zoomOut[0])], join: "+" }] },
     { label: "Action: shoot, play or leave play mode (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
   ];
   const commandRows = {
@@ -382,13 +395,15 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     if (commands.includes(name)) keyboard.push({ label: commandRows[name] ?? name, ways: commandWays(name) });
   }
 
-  const word = (text) => ({ text, spoken: text });
+  // Mouse and touch gestures, shown as words rather than keycaps.
+  const word = (text) => ({ text, spoken: text, gesture: true });
   const pointer = [
     { label: "Orbit the camera (look around in first person)", ways: [{ keys: [word("Drag")], join: "+" }] },
     { label: "Walk to a spot", ways: [{ keys: [word("Click the ground")], join: "+" }] },
     { label: "Jog, then ultra speed (click faster)", ways: [{ keys: [word("Click the ground repeatedly")], join: "+" }] },
     { label: "Jog or ultra speed to a spot", ways: [{ keys: [run[0], word("Click")], join: "+" }, { keys: [cmd, run[0], word("Click")], join: "+" }] },
     { label: "Zoom (third person)", ways: [{ keys: [word("Scroll")], join: "+" }, { keys: [word("Pinch")], join: "+" }] },
+    { label: "Zoom one step, or hold to keep zooming", ways: [{ keys: [word("Zoom in / Zoom out buttons")], join: "+" }] },
   ];
 
   const sections = [
@@ -399,9 +414,9 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     sections.push({
       title: "Touch",
       rows: [
-        { label: "Walk (push farther to run)", ways: [{ keys: [word("Stick, bottom left")], join: "+" }] },
+        { label: "Walk (push farther to run; in first person, toward where you look)", ways: [{ keys: [word("Stick, bottom left")], join: "+" }] },
         { label: "Orbit the camera (look around in first person)", ways: [{ keys: [word("One-finger drag")], join: "+" }] },
-        { label: "Zoom (third person)", ways: [{ keys: [word("Pinch")], join: "+" }] },
+        { label: "Zoom (third person)", ways: [{ keys: [word("Pinch")], join: "+" }, { keys: [word("Zoom buttons, bottom right")], join: "+" }] },
         { label: "Walk to a spot", ways: [{ keys: [word("Tap the ground")], join: "+" }] },
         { label: "Jog, then ultra speed (tap faster)", ways: [{ keys: [word("Tap the ground repeatedly")], join: "+" }] },
       ],

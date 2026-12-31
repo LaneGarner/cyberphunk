@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import {
   CONTEXT_KEY,
+  blocksBrowserDefault,
   commandFor,
   createKeyTracker,
   createPriorityChain,
@@ -111,6 +112,20 @@ export function handleModalKey(e, dialog) {
   }
 }
 
+/**
+ * Keys inside a non-modal popover (the controls menu): one-press commands still work and
+ * nothing reaches the world, but the page never zooms on Cmd/Ctrl with + or -.
+ */
+export function handlePopoverKey(e) {
+  e.stopPropagation();
+  const command = commandFor(e);
+  if (command && runCommand(command)) {
+    e.preventDefault();
+    return;
+  }
+  if (blocksBrowserDefault(e) && !isMoveAction(heldActionFor(e))) e.preventDefault();
+}
+
 export function useKeyboard() {
   useEffect(() => {
     const down = (e) => {
@@ -122,11 +137,9 @@ export function useKeyboard() {
       }
       keyTracker.down(e, performance.now());
       if (isContextPress(e) && contextActions.run()) keyTracker.claim(CONTEXT_KEY);
-      const action = heldActionFor(e);
-      if (!action) return;
-      // Also covers Cmd/Ctrl + arrows, so the browser never goes back/forward or scrolls.
-      e.preventDefault();
-      if (isMoveAction(action)) input.target = null;
+      // Walking keys, zoom keys and Cmd/Ctrl with + = -: no scrolling, history or page zoom.
+      if (blocksBrowserDefault(e)) e.preventDefault();
+      if (isMoveAction(heldActionFor(e))) input.target = null;
     };
     const up = (e) => keyTracker.up(e, performance.now());
     const clear = () => keyTracker.clear();

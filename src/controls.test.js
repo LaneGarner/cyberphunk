@@ -10,6 +10,9 @@ import {
   focusTrapTarget,
   isContextPress,
   shortcutSections,
+  blocksBrowserDefault,
+  commandKeyCode,
+  keyLabel,
   COMMAND_KEYS,
   CONTEXT_KEY,
   CONTEXT_PRIORITY,
@@ -438,6 +441,52 @@ test("shortcut list: ride, context key and click/tap speed are listed", () => {
   assert.ok(rows("Mouse and trackpad").some((l) => /click faster/i.test(l)));
   assert.ok(rows("Mouse and trackpad").some((l) => /jog or ultra/i.test(l)));
   assert.ok(rows("Touch").some((l) => /tap faster/i.test(l)));
+});
+
+test("keymap: +/- and Cmd/Ctrl with + = - zoom the scene and never reach the browser", () => {
+  for (const flags of [{}, { metaKey: true }, { ctrlKey: true }]) {
+    assert.ok(blocksBrowserDefault({ ...ev("Equal", flags), key: "=" }), `= ${JSON.stringify(flags)}`);
+    assert.ok(blocksBrowserDefault({ ...ev("Equal", { ...flags, shiftKey: true }), key: "+" }), `+ ${JSON.stringify(flags)}`);
+    assert.ok(blocksBrowserDefault({ ...ev("Minus", flags), key: "-" }), `- ${JSON.stringify(flags)}`);
+    assert.ok(blocksBrowserDefault({ ...ev("NumpadAdd", flags), key: "+" }));
+    assert.ok(blocksBrowserDefault({ ...ev("NumpadSubtract", flags), key: "-" }));
+  }
+  // Other layouts put + elsewhere: Cmd/Ctrl with the character still never zooms the page.
+  assert.ok(blocksBrowserDefault({ ...ev("BracketRight", { ctrlKey: true }), key: "+" }));
+  assert.equal(blocksBrowserDefault({ ...ev("KeyR", { metaKey: true }), key: "r" }), false, "reload stays with the browser");
+  assert.equal(blocksBrowserDefault({ ...ev("Digit0", { metaKey: true }), key: "0" }), false);
+
+  // The held keys really zoom: Cmd+= on Mac, Ctrl+- elsewhere.
+  const mac = createKeyTracker({ isMac: true });
+  mac.down(ev("MetaLeft", { metaKey: true }), 0);
+  mac.down(ev("Equal", { metaKey: true }), 10);
+  assert.ok(mac.actions.has("zoomIn"));
+  const pc = createKeyTracker({ isMac: false });
+  pc.down(ev("ControlLeft", { ctrlKey: true }), 0);
+  pc.down(ev("Minus", { ctrlKey: true }), 10);
+  assert.ok(pc.actions.has("zoomOut"));
+});
+
+test("keymap: V toggles the view, ` opens the menu, ? opens the shortcuts", () => {
+  assert.equal(commandFor(ev("KeyV")), "toggleView");
+  assert.equal(commandFor(ev("Backquote")), "menu");
+  assert.equal(commandFor({ ...ev("Slash", { shiftKey: true }), key: "?" }), "shortcuts");
+  assert.equal(commandFor(ev("KeyV", { metaKey: true })), null, "Cmd+V stays paste");
+});
+
+test("shortcut list: every keymap entry appears, with Mac or PC names", () => {
+  for (const isMac of [true, false]) {
+    const sections = shortcutSections({ isMac, touch: false });
+    const shown = new Set(sections.flatMap((s) => s.rows.flatMap((r) => r.ways.flatMap((w) => w.keys.map((k) => k.text)))));
+    const entries = [...Object.values(HELD_KEYS).flat(), ...Object.values(COMMAND_KEYS).flatMap((d) => [...(d.codes ?? []), ...(d.keys ?? [])])];
+    for (const code of entries) assert.ok(shown.has(keyLabel(code, isMac).text), `${code} missing (${isMac ? "Mac" : "PC"})`);
+    assert.ok(shown.has(keyLabel(commandKeyCode(isMac), isMac).text), "hop / ultra modifier");
+    assert.ok(!sections.some((s) => s.title === "Touch"), "no touch section without touch");
+  }
+  assert.ok(shortcutSections({ isMac: true }).some((s) => s.rows.some((r) => r.ways.some((w) => w.keys.some((k) => k.text === "⌘ Cmd")))));
+  assert.ok(shortcutSections({ isMac: false }).some((s) => s.rows.some((r) => r.ways.some((w) => w.keys.some((k) => k.text === "Ctrl")))));
+  const onlyRegistered = shortcutSections({ commands: ["map", "back"] }).find((s) => s.title === "Keyboard").rows;
+  assert.ok(!onlyRegistered.some((r) => /ride/i.test(r.label)), "unhandled commands are left out of the menu");
 });
 
 // ---------- Lint: every key binding goes through src/world/keys.js ----------

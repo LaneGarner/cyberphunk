@@ -17,6 +17,22 @@ import {
   clickWalkFraction,
 } from "./motion.js";
 import { intro, introProgress, flightCamera, FLIGHT_START } from "./intro.js";
+import {
+  DEFAULT_LOOK,
+  FIRST_PERSON_FOV,
+  canZoomIn,
+  canZoomOut,
+  clampLook,
+  easeView,
+  eyePose,
+  facingForYaw,
+  moveVector,
+  prefersFirstPerson,
+  reportZoomLimits,
+  stepViewBlend,
+  zoomHold,
+  zoomStep,
+} from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
 
 const clamp = THREE.MathUtils.clamp;
@@ -66,6 +82,10 @@ function wrapAngle(a) {
  * - slide collision against building boxes, step limits from groundAt(); the camera keeps
  *   the chosen distance even with a building in the way, and only eases out when it would
  *   sit inside a building itself
+ * - first person (view.js preference, after the intro lands): the camera eases to the eye
+ *   pose from view.js eyePose(), the figure hides, drag looks (yaw + clamped pitch) and
+ *   zoom input is swallowed. The eye sits on the figure's collision centre, so the
+ *   collision radius keeps it (and the near plane) out of every wall.
  */
 export function usePlayerRig({
   start,
@@ -117,6 +137,12 @@ export function usePlayerRig({
       vz: 0,
       hop: createHop(),
       shot: null,
+      look: DEFAULT_LOOK,
+      tLook: DEFAULT_LOOK,
+      // 0 = third person, 1 = first person. A realm entered in first person starts there;
+      // the Launch fly-in always lands in third person and eases in afterwards.
+      viewBlend: prefersFirstPerson() && intro.phase === "done" && input.enabled ? 1 : 0,
+      zoomHold: 0,
     };
     // The rig is created once per scene mount; later starts go through api.teleport.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -133,9 +159,18 @@ export function usePlayerRig({
       gazeMatrix: new THREE.Matrix4(),
       origin: new THREE.Vector3(),
       lookQuat: new THREE.Quaternion(),
+      thirdPos: new THREE.Vector3(),
+      thirdQuat: new THREE.Quaternion(),
+      eyePos: new THREE.Vector3(),
+      eyeQuat: new THREE.Quaternion(),
+      eyeEuler: new THREE.Euler(0, 0, 0, "YXZ"),
+      head: new THREE.Vector3(),
     }),
     []
   );
+
+  // First person only once the world is live (after Launch and the fly-in), never in shots.
+  const wantsFirstPerson = () => prefersFirstPerson() && intro.phase === "done" && input.enabled && !state.shot;
 
   // Pointer orbit / zoom / tap-to-walk. Drags start on the canvas, then follow the
   // pointer on window so the orbit never sticks when the cursor leaves the canvas.
@@ -146,7 +181,9 @@ export function usePlayerRig({
     let pinch = null;
     let listening = false;
 
+    // Zoom gestures do nothing in first person (their events are still swallowed).
     const zoomBy = (factor) => {
+      if (wantsFirstPerson()) return;
       state.tDist = clamp(state.tDist * factor, minDistance, maxDistance);
     };
 
@@ -179,7 +216,11 @@ export function usePlayerRig({
       if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > cameraConfig.dragThresholdPx) {
         drag.moved = true;
       }
-      if (drag.moved) {
+      if (drag.moved && wantsFirstPerson()) {
+        // Look around: same heading direction as the orbit, dragging down looks down.
+        state.tYaw -= (e.clientX - drag.lx) * 0.0055;
+        state.tLook = clampLook(state.tLook - (e.clientY - drag.ly) * 0.0045);
+      } else if (drag.moved) {
         state.tYaw -= (e.clientX - drag.lx) * 0.0065;
         state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, minPitch, maxPitch);
       }
@@ -227,6 +268,7 @@ export function usePlayerRig({
     };
 
     // Trackpad, pinch (ctrlKey) and mouse wheel all zoom by a percentage of the distance.
+    // Always swallowed, so the page never scrolls or zooms, even in first person.
     const onWheel = (e) => {
       e.preventDefault();
       if (!input.enabled) return;
@@ -267,7 +309,17 @@ export function usePlayerRig({
         state.pos.set(x, groundAt(x, z), z);
         state.groundY = state.pos.y;
         state.hop = createHop();
+        state.look = state.tLook = DEFAULT_LOOK;
         input.target = null;
+      },
+      /** One smooth exponential zoom step (third person): -1 in, +1 out. */
+      zoomStep(dir) {
+        if (!input.enabled || state.shot || wantsFirstPerson()) return;
+        state.tDist = zoomStep(state.tDist, dir, minDistance, maxDistance);
+      },
+      /** Continuous zoom while a button is held: -1 in, +1 out, 0 stops. */
+      setZoomHold(dir) {
+        state.zoomHold = Math.sign(dir || 0);
       },
       setView({ dist, yaw, pitch, instant = true } = {}) {
         if (typeof dist === "number") state.tDist = clamp(dist, minDistance, maxDistance);
@@ -317,11 +369,16 @@ export function usePlayerRig({
     let vx = 0;
     let vz = 0;
 
+    const firstPerson = wantsFirstPerson();
+
     if (!shot && input.enabled) {
       pollKeys(performance.now());
       saveView();
-      if (k.has("zoomIn")) state.tDist = Math.max(minDistance, state.tDist * (1 - dt * 1.4));
-      if (k.has("zoomOut")) state.tDist = Math.min(maxDistance, state.tDist * (1 + dt * 1.4));
+      if (!firstPerson) {
+        const zoomDir = (k.has("zoomOut") ? 1 : 0) - (k.has("zoomIn") ? 1 : 0) || state.zoomHold;
+        if (zoomDir) state.tDist = zoomHold(state.tDist, zoomDir, dt, minDistance, maxDistance);
+      }
+      reportZoomLimits(canZoomIn(state.tDist, minDistance), canZoomOut(state.tDist, maxDistance));
 
       let inX = 0;
       let inZ = 0;
@@ -347,10 +404,8 @@ export function usePlayerRig({
       let len = Math.hypot(inX, inZ);
       let fromTarget = false;
       if (len > 0) {
-        const c = Math.cos(state.yaw);
-        const s = Math.sin(state.yaw);
-        dx = inX * c + inZ * s;
-        dz = -inX * s + inZ * c;
+        // Relative to the view heading: the orbit yaw, or where the eye looks in first person.
+        ({ dx, dz } = moveVector(inX, inZ, state.yaw));
         input.target = null;
       } else if (input.target) {
         dx = input.target.x - p.x;
@@ -418,12 +473,15 @@ export function usePlayerRig({
 
     const moving = Math.hypot(vx, vz);
     state.speed += (moving - state.speed) * Math.min(1, dt * 6);
-    if (moving > 0.2) {
-      const want = Math.atan2(vx, vz);
-      state.facing += wrapAngle(want - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 12));
+    // In first person the figure faces where the eye looks (mini-map arrow, and the view
+    // to come back to in third person).
+    const wantFacing = firstPerson ? facingForYaw(state.yaw) : moving > 0.2 ? Math.atan2(vx, vz) : null;
+    if (wantFacing !== null) {
+      state.facing += wrapAngle(wantFacing - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 12));
     }
 
     if (figure.current) {
+      figure.current.visible = true;
       figure.current.position.copy(p);
       figure.current.position.y += state.hop.y;
       figure.current.rotation.y = state.facing;
@@ -452,6 +510,8 @@ export function usePlayerRig({
     state.dist += (state.tDist - state.dist) * damp;
     state.yaw += (state.tYaw - state.yaw) * damp;
     state.pitch += (state.tPitch - state.pitch) * damp;
+    state.look += (state.tLook - state.look) * damp;
+    state.viewBlend = stepViewBlend(state.viewBlend, firstPerson, dt, reducedMotion);
 
     // Launch intro: the same orbit, flown in from high overhead and landing exactly on this view.
     const flight = intro.phase !== "done" ? flightCamera(introProgress(), state, intro.reduced) : null;
@@ -497,6 +557,22 @@ export function usePlayerRig({
       }
     } else if (flight) {
       intro.gaze = null;
+    }
+
+    if (state.viewBlend > 0) {
+      const eye = eyePose({ pos: p, hopY: state.hop.y, scale, yaw: state.yaw, look: state.look, reducedMotion });
+      scratch.eyePos.set(eye.x, eye.y, eye.z);
+      scratch.eyeEuler.set(eye.pitch, eye.yaw, 0);
+      scratch.eyeQuat.setFromEuler(scratch.eyeEuler);
+      const e = easeView(state.viewBlend);
+      scratch.thirdPos.copy(camera.position);
+      scratch.thirdQuat.copy(camera.quaternion);
+      camera.position.lerpVectors(scratch.thirdPos, scratch.eyePos, e);
+      camera.quaternion.slerpQuaternions(scratch.thirdQuat, scratch.eyeQuat, e);
+      camera.fov += ((portrait ? FIRST_PERSON_FOV.portrait : FIRST_PERSON_FOV.landscape) - camera.fov) * e;
+      // Hide the figure once the camera comes close enough to clip into it.
+      scratch.head.set(p.x, headY, p.z);
+      if (figure.current && camera.position.distanceTo(scratch.head) < 1.6 * scale) figure.current.visible = false;
     }
     camera.updateProjectionMatrix();
   });
