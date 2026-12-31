@@ -171,3 +171,24 @@ test("active-stage glow is zero on inactive stages, tracks boost, and has no pul
   const nmB = computeStageGlow({ x: gx, z: gz, stages, band: stageBand, place: null, time: 0.65, reducedMotion: false }).guitar;
   assert.notEqual(nmA, nmB, "normal motion should have gentle pulse");
 });
+
+test("landing on a drum or cymbal triggers its sample once with velocity scaling and cooldown", async () => {
+  const { createGearLandingTracker } = await import("./world/stageGearHit.js");
+  const cols = [
+    { minX: 0, maxX: 2, minZ: 0, maxZ: 2, height: 3.4, gearSound: "snare" },
+    { minX: 4, maxX: 6, minZ: 0, maxZ: 2, height: 5.8, gearSound: "crash" },
+  ];
+  const tr = createGearLandingTracker({ cooldownMs: 160 });
+  // Landing on drum
+  const hit1 = tr.check({ landed: true, prevVy: -10, x: 1, z: 1, y: 3.4, colliders: cols, nowMs: 1000 });
+  assert.ok(hit1 && hit1.sound === "snare");
+  const softHit = tr.check({ landed: true, prevVy: -2, x: 1, z: 1, y: 3.4, colliders: cols, nowMs: 1300 });
+  assert.ok(softHit && softHit.velocity < hit1.velocity, "harder landing should produce higher velocity");
+  // Standing (landed=false) never repeats
+  assert.equal(tr.check({ landed: false, prevVy: 0, x: 1, z: 1, y: 3.4, colliders: cols, nowMs: 1500 }), null);
+  // Cooldown blocks rapid double hit
+  assert.equal(tr.check({ landed: true, prevVy: -8, x: 1, z: 1, y: 3.4, colliders: cols, nowMs: 1350 }), null);
+  // Landing on cymbal
+  const cym = tr.check({ landed: true, prevVy: -9, x: 5, z: 1, y: 5.8, colliders: cols, nowMs: 1400 });
+  assert.ok(cym && cym.sound === "crash");
+});

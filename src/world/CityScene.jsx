@@ -1128,7 +1128,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const ga = world.spaces?.gym?.gymAnim;
     if (ga) {
       const wasActive = ga.active;
-      ga.update(dt);
+      ga.update(dt, rig.state.pos, window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false);
       if (wasActive && !ga.active) spaceInteractions.finishGym();
     }
     const ta = world.root.userData?.tacoAnim;

@@ -58,6 +58,7 @@ import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
 import { clampToPaddleWater, rideHop, riderPose, paddleDrift } from "./rides.js";
 import { supportHeightAt, sweepVertical, canPassRoofs } from "./collision.js";
 import { waterAt, swimPose, swimDrift } from "./swim.js";
+import { createGearLandingTracker } from "./stageGearHit.js";
 
 // Riding the e-bike or scooter, the camera sits a little further back to frame Dude and the ride.
 const RIDE_CAMERA_PULL = 1.12;
@@ -656,6 +657,7 @@ export function usePlayerRig({
         p.y += (sp.y - p.y) * Math.min(1, dt * 10);
       } else {
         const prevY = p.y;
+        const prevVy = jump.vy;
         const holdJump = k.has("jumpHold") || input.touchJumpHeld;
         const fastDrop = k.has("fastDrop") || input.touchFastDrop;
         const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY, holdJump, fastDrop });
@@ -675,6 +677,8 @@ export function usePlayerRig({
           }
         }
         if (!jump.air && landed) {
+          const gearHit = gearTracker.check({ landed: true, prevVy, x: p.x, z: p.z, y: res.y, colliders, radius: colRadius });
+          if (gearHit && onGearLand) onGearLand(gearHit);
           p.y = res.y;
           state.groundY = res.y;
           const hasMove = k.has("forward") || k.has("back") || k.has("left") || k.has("right") || (input.stick.mag || 0) > 0.08 || Boolean(input.target);

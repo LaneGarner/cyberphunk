@@ -91,6 +91,7 @@ export function rayClamp(ox, oy, oz, dx, dy, dz, maxLen, boxes) {
   let best = maxLen;
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
+    if (b.cameraPass) continue;
     span.tmin = 0;
     span.tmax = best;
     if (!slab(ox, dx, b.minX, b.maxX)) continue;

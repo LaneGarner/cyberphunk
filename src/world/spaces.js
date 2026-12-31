@@ -92,6 +92,10 @@ const T = SHOP.wall;
 // Solid boxes per space, in design coordinates.
 export const spaceColliders = {
   rooftop: [
+    // Waist-high solid glass railing edges (keep Dude from walking off; still jumpable/flyable)
+    { minX: ROOFTOP.deck.minX, maxX: ROOFTOP.deck.maxX, minZ: ROOFTOP.deck.minZ - 0.12, maxZ: ROOFTOP.deck.minZ + 0.16, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 1.05, cameraPass: true },
+    { minX: ROOFTOP.deck.minX, maxX: ROOFTOP.deck.maxX, minZ: ROOFTOP.deck.maxZ - 0.16, maxZ: ROOFTOP.deck.maxZ + 0.12, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 1.05, cameraPass: true },
+    { minX: ROOFTOP.deck.maxX - 0.16, maxX: ROOFTOP.deck.maxX + 0.12, minZ: ROOFTOP.deck.minZ, maxZ: ROOFTOP.deck.maxZ, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 1.05, cameraPass: true },
     // Lounge benches on the rooftop deck (b1, b2, b3) + potted agave & palms
     { minX: 22.9, maxX: 26.1, minZ: 27.0, maxZ: 27.8, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 0.85 },
     { minX: 34.2, maxX: 35.0, minZ: 18.9, maxZ: 22.1, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 0.85 },

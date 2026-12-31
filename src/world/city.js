@@ -64,7 +64,7 @@ export const STAGES = stages.map((st) => {
 /** The only solid box on the record plaza: the tonearm pedestal. */
 
 // Tight axis-aligned collider boxes for a piece of stage gear (long angled gear uses segments so players can walk right up to it).
-function rotatedGearBoxes(st, { kind, x, z, rot = 0, w, d, h, segments = 1 }) {
+function rotatedGearBoxes(st, { kind, x, z, rot = 0, w, d, h, segments = 1, gearSound }) {
   const cosR = Math.cos(rot);
   const sinR = Math.sin(rot);
   const c = Math.abs(cosR);
@@ -84,6 +84,7 @@ function rotatedGearBoxes(st, { kind, x, z, rot = 0, w, d, h, segments = 1 }) {
       maxZ: wz + hz,
       height: stageBand.height + h,
       stageId: st.id,
+      ...(gearSound ? { gearSound } : {}),
       kind,
     });
   }
@@ -106,7 +107,9 @@ export const STAGE_GEAR = {
     { kind: "amp-head-cab", x: -3.8, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
   ],
   drums: [
-    { kind: "drum-kit", x: -1.2, z: 1.4, rot: DRUMS_TO_CENTER, w: 7.8, d: 2.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
+    { kind: "drum-kit", x: -1.2, z: 1.4, rot: DRUMS_TO_CENTER, w: 7.8, d: 2.8, h: 6.5, segments: 2, gearSound: "kick", build: () => buildDrumKit() },
+    { kind: "drum-cymbal", x: 1.4, z: 2.6, rot: DRUMS_TO_CENTER, w: 2.2, d: 2.2, h: 5.8, gearSound: "crash", build: null },
+    { kind: "drum-snare", x: -2.4, z: 0.4, rot: DRUMS_TO_CENTER, w: 2.0, d: 2.0, h: 3.4, gearSound: "snare", build: null },
   ],
   keys: [
     { kind: "electric-piano", x: -2.0, z: -3.2, rot: KEYS_TO_CENTER, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },
@@ -685,7 +688,7 @@ function buildStages() {
     stage.name = `stage-${st.id}`;
     stage.position.set(st.position[0], 0, st.position[1]);
     for (const item of STAGE_GEAR[st.id] ?? []) {
-      placeOn(stage, item.build(), item.x, item.z, item.rot);
+      if (item.build) placeOn(stage, item.build(), item.x, item.z, item.rot);
     }
     // Modest neutral overhead key so unlit stages stay readable without glowing
     const key = new THREE.PointLight("#ffd6b0", 22, 24, 1.6);

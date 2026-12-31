@@ -85,14 +85,20 @@ const GI = inset(GYM, GYM.wall);
 
 const GYM_EQUIPMENT = {
   squatRack: aabb(64.3, 66.7, GI.minZ, 77.0, 2.5),
-  plateTree: aabb(68.6, 69.4, GI.minZ, 76.2, 1.3),
-  kettlebells: aabb(76.0, 80.0, GI.minZ, 76.2, 1.0),
+  plateTree: aabb(68.6, 69.4, GI.minZ, 76.6, 1.3),
+  secondRack: aabb(71.5, 73.9, GI.minZ, 77.0, 2.5),
+  kettlebells: aabb(76.0, 79.4, GI.minZ, 76.2, 1.0),
+  cableMachine: aabb(81.5, GI.maxX, 75.8, 78.0, 2.4),
   dumbbells: aabb(GI.minX, 63.4, 80.0, 86.0, 1.0),
   bench: aabb(65.4, 66.4, 82.0, 83.6, 1.1),
-  rowerA: aabb(81.2, GI.maxX, 80.0, 80.7, 1.0),
-  rowerB: aabb(81.2, GI.maxX, 82.7, 83.4, 1.0),
+  rowerA: aabb(81.2, GI.maxX, 80.2, 80.9, 1.0),
+  rowerB: aabb(81.2, GI.maxX, 82.9, 83.6, 1.0),
+  heavyBag: aabb(82.0, GI.maxX, 85.6, 86.6, 2.2),
+  plyoBox: aabb(77.6, 79.4, 85.4, 86.6, 0.9),
+  sled: aabb(70.6, 72.0, 84.4, 85.6, 1.05),
   bikeA: aabb(77.5, 78.2, 89.2, 90.6, 1.4),
   bikeB: aabb(80.2, 80.9, 89.2, 90.6, 1.4),
+  treadmills: aabb(65.2, 69.0, 94.0, GI.maxZ, 1.35),
   cooler: aabb(GI.minX, 63.2, 89.8, 90.6, 1.3),
 };
 
@@ -759,10 +765,69 @@ function buildGym(M) {
   }
   grp.add(liftBar);
 
+  // Round 5 Phase 6: Fill out gym (cable machine, 2nd pull-up rack, turf + sled, plyo + wall-ball, heavy bag, treadmills, stretching mats, chalk/towel/fountain, stereo shelf)
+  const turfMat = std({ color: "#2c6b3f", roughness: 0.9 });
+  const redAccent = std({ color: "#b83b3b", roughness: 0.45 });
+  const matBlue = std({ color: "#365470", roughness: 0.85 });
+  const woodPlyo = std({ color: "#b7885a", roughness: 0.7 });
+  // Second rack with pull-up bar
+  for (const rx of [71.1, 73.3]) for (const rz of [GI.minZ + 0.2, 76.9]) B.add(new THREE.BoxGeometry(0.1, 2.45, 0.1), steel, [rx, 1.225, rz]);
+  B.add(new THREE.CylinderGeometry(0.03, 0.03, 2.25, 10), steel, [72.2, 2.4, 76.9], [0, 0, Math.PI / 2]);
+  // Cable machine / functional trainer
+  B.add(new THREE.BoxGeometry(1.4, 2.35, 2.2), steel, [82.3, 1.175, 77.1]);
+  B.add(new THREE.BoxGeometry(0.5, 1.4, 0.4), plateMat, [82.4, 0.95, 76.5]);
+  B.add(new THREE.BoxGeometry(0.5, 1.4, 0.4), plateMat, [82.4, 0.95, 77.7]);
+  // Turf strip + push sled
+  B.add(new THREE.BoxGeometry(2.6, 0.03, 11.0), turfMat, [71.3, 0.02, 85.0]);
+  B.add(new THREE.BoxGeometry(1.1, 0.14, 1.0), redAccent, [71.3, 0.12, 85.0]);
+  for (const sx of [-0.4, 0.4]) B.add(new THREE.CylinderGeometry(0.03, 0.03, 1.0, 8), steel, [71.3 + sx, 0.56, 85.4]);
+  // Plyo boxes + wall-ball target + medicine balls
+  B.add(new THREE.BoxGeometry(0.75, 0.6, 0.75), woodPlyo, [78.2, 0.3, 85.9]);
+  B.add(new THREE.BoxGeometry(0.6, 0.85, 0.6), woodPlyo, [79.0, 0.425, 85.9]);
+  B.add(new THREE.CircleGeometry(0.45, 18), redAccent, [GI.maxX - 0.05, 3.1, 88.2], [0, -Math.PI / 2, 0]);
+  for (let i = 0; i < 3; i++) B.add(new THREE.SphereGeometry(0.18, 12, 10), i === 1 ? redAccent : plateMat, [78.2 + i * 0.42, 0.18, 87.2]);
+  // Heavy bag in east corner
+  B.add(new THREE.CylinderGeometry(0.24, 0.24, 1.35, 14), plateMat, [82.5, 1.45, 85.9]);
+  B.add(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 8), steel, [82.5, 2.65, 85.9]);
+  // Two treadmills along front windows
+  for (const tx of [65.7, 68.3]) {
+    B.add(new THREE.BoxGeometry(1.1, 0.18, 1.75), plateMat, [tx, 0.09, 94.7]);
+    B.add(new THREE.BoxGeometry(1.05, 1.25, 0.14), steel, [tx, 0.72, 95.45]);
+    B.add(new THREE.BoxGeometry(0.9, 0.28, 0.18), plateMat, [tx, 1.32, 95.35], [-0.35, 0, 0]);
+  }
+  // Stretching corner with mats and foam rollers (south-east corner)
+  for (const mx of [77.8, 79.6]) {
+    B.add(new THREE.BoxGeometry(0.85, 0.04, 1.9), matBlue, [mx, 0.02, 94.2]);
+    B.add(new THREE.CylinderGeometry(0.08, 0.08, 0.6, 12), redAccent, [mx, 0.1, 95.35], [0, 0, Math.PI / 2]);
+  }
+  // Small touches: chalk bowl, towel rack, water fountain, big stereo on shelf
+  B.add(new THREE.CylinderGeometry(0.18, 0.12, 0.9, 12), steel, [69.8, 0.45, 76.3]);
+  B.add(new THREE.CylinderGeometry(0.22, 0.18, 0.1, 14), std({ color: "#f4f2ee", roughness: 0.95 }), [69.8, 0.92, 76.3]);
+  B.add(new THREE.BoxGeometry(0.12, 0.8, 1.1), steel, [GI.minX + 0.1, 1.45, 88.2]);
+  B.add(new THREE.BoxGeometry(0.45, 0.9, 0.45), steel, [GI.minX + 0.35, 0.45, 92.2]);
+  B.add(new THREE.BoxGeometry(1.4, 0.08, 0.45), woodPlyo, [GI.minX + 0.26, 2.35, 83.0]);
+  B.add(new THREE.BoxGeometry(0.38, 0.56, 1.1), plateMat, [GI.minX + 0.26, 2.68, 83.0]);
+
+  // Roll-up warehouse garage door at the gym doorway (lifts smoothly on approach)
+  const garageDoor = new THREE.Group();
+  garageDoor.name = "gym-garage-door";
+  garageDoor.userData.nonSolid = true;
+  const doorW = G.doorMaxX - G.doorMinX;
+  const doorH = G.doorHeight;
+  const slatMat = std({ color: "#525860", metalness: 0.65, roughness: 0.42 });
+  const slatCount = 8;
+  const slatH = doorH / slatCount;
+  for (let i = 0; i < slatCount; i++) {
+    addMesh(garageDoor, new THREE.BoxGeometry(doorW - 0.08, slatH - 0.03, 0.08), slatMat, [(G.doorMinX + G.doorMaxX) / 2, slatH * (i + 0.5), fz - 0.05]);
+  }
+  grp.add(garageDoor);
+
   const gymAnim = {
     active: false,
     t: 0,
     duration: 4.8,
+    doorOpen: 0,
+    garageDoor,
     start(reducedMotion = false) {
       if (reducedMotion) {
         this.active = false;
@@ -776,7 +841,20 @@ function buildGym(M) {
       this.active = false;
       liftBar.position.y = 0.28;
     },
-    update(dt) {
+    update(dt, playerPos = null, reducedMotion = false) {
+      // Auto roll-up warehouse garage door: opens when Dude approaches or is inside the gym
+      if (playerPos) {
+        // Convert world playerPos to gym design space (offset stored on grp or use world door check via parent offset)
+        const gx = playerPos.x - (grp.position?.x || 0);
+        const gz = playerPos.z - (grp.position?.z || 0);
+        const inside = gx >= G.minX - 0.5 && gx <= G.maxX + 0.5 && gz >= G.minZ - 0.5 && gz <= G.maxZ + 0.5;
+        const distDoor = Math.hypot(gx - (G.doorMinX + G.doorMaxX) / 2, gz - fz);
+        const want = inside || distDoor < 6.5 ? 1 : 0;
+        if (reducedMotion) this.doorOpen = want;
+        else this.doorOpen += (want - this.doorOpen) * Math.min(1, dt * 6);
+        garageDoor.scale.y = Math.max(0.06, 1 - this.doorOpen * 0.94);
+        garageDoor.position.y = doorH * (1 - garageDoor.scale.y);
+      }
       if (!this.active) return;
       this.t += dt;
       const p = Math.min(1, this.t / this.duration);

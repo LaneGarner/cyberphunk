@@ -168,7 +168,10 @@ export const phase2Colliders = {
     aabb(55.4, 59.6, -43.6, -42.4, 1.0),
     aabb(53.2, 58.6, -51.6, -50.4, 1.1),
     aabb(58.4, 59.6, -49.6, -44.2, 2.2),
-    aabb(54.8, 59.6, -57.6, -53, 1.8),
+    { ...aabb(54.8, 59.6, -57.6, -53, 1.8), gearSound: "snare" },
+    aabb(46.2, 50.4, -48.0, -47.0, 1.08),
+    aabb(46.2, 48.0, -57.1, -56.1, 1.28),
+    aabb(50.4, 52.0, -56.8, -56.3, 1.26),
     aabb(44.4, 44.85, -56.2, -44.2, 2.6),
     aabb(44.4, 54.6, -57.6, -57.15, 2.6),
     aabb(45.9, 49.0, -49.0, -47.9, 1.3),
@@ -1214,8 +1217,8 @@ function buildPier(K) {
   const beacon = new THREE.Group();
   beacon.name = "lighthouse-beam";
   beacon.position.set(lx, lampY, lz);
-  // Indoors the sweep is scaled down so the beam stays inside the boathouse.
-  beacon.scale.setScalar(0.4);
+  // Open-air river pier: full outdoor lighthouse sweep over the water.
+  beacon.scale.setScalar(0.85);
   for (const sg of [-1, 1]) {
     addMesh(beacon, wide, beam1, [sg * 7, -0.6, 0], [0, 0, sg * Math.PI / 2 + sg * 0.035]);
     addMesh(beacon, core, beam2, [sg * 6, -0.4, 0], [0, 0, sg * Math.PI / 2 + sg * 0.03]);
@@ -1419,50 +1422,69 @@ function buildMusicStore(K, M) {
     B.add(deckWin, deckWinMat, null, [x - 0.12, 0.71, -50.989]);
     for (const rx of [-0.17, -0.07]) B.add(reel, M.blackPlastic, null, [x + rx, 0.715, -50.986], [Math.PI / 2, 0, 0]);
   }
-  // Phase 8: Wall of boutique pedals (east wall above amp stacks, no real logos)
-  const pedalBoardX = S.maxX - T - 0.1;
-  boxBetween(grp, walnut, pedalBoardX - 0.05, pedalBoardX + 0.04, 1.95, 3.62, -50.4, -44.6, true);
-  // Warm backlit LED trim above & below the pedal wall
-  const boardLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffbe78").multiplyScalar(1.5), toneMapped: false });
-  B.add(new THREE.BoxGeometry(0.05, 0.04, 5.6), boardLed, null, [pedalBoardX - 0.06, 3.58, -47.5]);
-  B.add(new THREE.BoxGeometry(0.05, 0.04, 5.6), boardLed, null, [pedalBoardX - 0.06, 1.99, -47.5]);
-  const wKnob = new THREE.CylinderGeometry(0.028, 0.028, 0.04, 10);
-  const wSwitch = new THREE.CylinderGeometry(0.026, 0.026, 0.05, 10);
+  // Round 5 Phase 6: Pedals live ONLY in glass display cases (no wall-mounted pedals).
   const ledDot = new THREE.SphereGeometry(0.016, 8, 8);
   const redLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff3b3b").multiplyScalar(2.0), toneMapped: false });
   const amberLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffae33").multiplyScalar(2.0), toneMapped: false });
   const cyanLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e8ff").multiplyScalar(1.9), toneMapped: false });
-  // 1) Big Muff-style brushed-silver trapezoidal fuzz box (3 chunky black knobs, red/black stripes, no logo)
-  const muffBase = frame(pedalBoardX - 0.08, 2.98, -49.65, -Math.PI / 2);
-  B.add(new THREE.BoxGeometry(0.46, 0.56, 0.14), M.brushedAlum, muffBase, [0, 0, 0]);
-  B.add(new THREE.BoxGeometry(0.44, 0.14, 0.02), std({ color: "#b62222", roughness: 0.4 }), muffBase, [0, 0.04, 0.072]);
-  B.add(new THREE.BoxGeometry(0.44, 0.06, 0.02), std({ color: "#141214", roughness: 0.5 }), muffBase, [0, -0.07, 0.072]);
-  for (const kx of [-0.14, 0, 0.14]) B.add(wKnob, M.blackPlastic, muffBase, [kx, 0.18, 0.085], [Math.PI / 2, 0, 0]);
-  B.add(wSwitch, M.chrome, muffBase, [0, -0.18, 0.085], [Math.PI / 2, 0, 0]);
-  B.add(ledDot, redLed, muffBase, [0, 0.24, 0.08]);
-  // 2) Klon-style champagne-gold angled overdrive (3 oxblood knobs, abstract crest emblem, no logo)
-  const klonGold = std({ color: "#d4b06a", metalness: 0.72, roughness: 0.28 });
-  const oxblood = std({ color: "#5e171c", roughness: 0.35 });
-  const klonBase = frame(pedalBoardX - 0.08, 2.98, -48.95, -Math.PI / 2);
-  B.add(new THREE.BoxGeometry(0.42, 0.5, 0.13), klonGold, klonBase, [0, 0, 0]);
-  B.add(new THREE.BoxGeometry(0.18, 0.14, 0.015), std({ color: "#3b2416", roughness: 0.5 }), klonBase, [0, -0.01, 0.068]);
-  for (const kx of [-0.12, 0, 0.12]) B.add(wKnob, oxblood, klonBase, [kx, 0.15, 0.08], [Math.PI / 2, 0, 0]);
-  B.add(wSwitch, M.chrome, klonBase, [0, -0.16, 0.08], [Math.PI / 2, 0, 0]);
-  B.add(ledDot, amberLed, klonBase, [0, 0.08, 0.075]);
-  // 3) 10 more boutique pedals across top & bottom rows
-  const boutiqueColors = ["#38a89d", "#2d7d46", "#e06d53", "#6a4c93", "#e2b23b", "#3a6ea5", "#c0392b", "#ede6d6", "#66cdaa", "#232026"];
-  const wPedalGeo = new THREE.BoxGeometry(0.28, 0.42, 0.11);
+  // Second glass display case (west-center aisle) holding boutique effects pedals
+  boxBetween(grp, walnut, 46.2, 50.4, 0, 0.62, -48.0, -47.0, true);
+  boxBetween(grp, glassMat("#e8f0f6", 0.22), 46.25, 50.35, 0.62, 1.06, -47.96, -47.04, false);
+  boxBetween(grp, K.darkSteel, 46.2, 50.4, 1.04, 1.08, -48.0, -47.0, false);
+  const boutiqueColors = ["#38a89d", "#2d7d46", "#e06d53", "#6a4c93", "#e2b23b", "#3a6ea5", "#c0392b", "#ede6d6", "#66cdaa", "#d4b06a"];
   for (let i = 0; i < 10; i++) {
-    const row = i < 5 ? 0 : 1;
-    const col = i % 5;
-    const pz = row === 0 ? -48.2 + col * 0.68 : -49.7 + col * 0.95;
-    const py = row === 0 ? 2.98 : 2.34;
-    const pMat = std({ color: boutiqueColors[i], roughness: 0.34, metalness: 0.35 });
-    const pb = frame(pedalBoardX - 0.075, py, pz, -Math.PI / 2);
-    B.add(wPedalGeo, pMat, pb, [0, 0, 0]);
-    for (const kx of [-0.07, 0.07]) B.add(wKnob, i % 2 ? M.cream ?? M.brushedAlum : M.blackPlastic, pb, [kx, 0.11, 0.07], [Math.PI / 2, 0, 0]);
-    B.add(wSwitch, M.chrome, pb, [0, -0.12, 0.07], [Math.PI / 2, 0, 0]);
-    B.add(ledDot, i % 3 === 0 ? cyanLed : i % 3 === 1 ? redLed : amberLed, pb, [0, 0.17, 0.065]);
+    const col = i % 5, row = i < 5 ? 0 : 1;
+    const base = frame(46.65 + col * 0.78, 0.65, -47.72 + row * 0.44, 0);
+    B.add(pedal, std({ color: boutiqueColors[i], roughness: 0.34, metalness: 0.35 }), base, [0, 0.035, 0]);
+    for (const kx of [-0.06, 0.06]) B.add(pedalKnob, M.blackPlastic, base, [kx, 0.085, -0.08]);
+    B.add(footswitch, M.chrome, base, [0, 0.09, 0.07]);
+    B.add(ledDot, i % 3 === 0 ? cyanLed : i % 3 === 1 ? redLed : amberLed, base, [0, 0.085, 0.01]);
+  }
+  // Acoustic guitars (spruce tops + mahogany backs) on wall hangers & floor stands
+  const spruceMat = std({ color: "#e5c390", roughness: 0.45 });
+  const mahogMat = std({ color: "#6e3820", roughness: 0.55 });
+  const soundHoleMat = std({ color: "#1a110c", roughness: 0.9 });
+  const acBody = new THREE.CylinderGeometry(0.24, 0.28, 0.12, 16);
+  const acUpper = new THREE.CylinderGeometry(0.18, 0.2, 0.12, 16);
+  const acNeck = new THREE.BoxGeometry(0.06, 0.62, 0.04);
+  const acHole = new THREE.CircleGeometry(0.075, 14);
+  for (const az of [-55.2, -53.6, -52.0]) {
+    const ab = frame(S.minX + T + 0.16, 2.05, az, Math.PI / 2);
+    B.add(acBody, spruceMat, ab, [0, -0.14, 0], [Math.PI / 2, 0, 0]);
+    B.add(acUpper, mahogMat, ab, [0, 0.12, -0.01], [Math.PI / 2, 0, 0]);
+    B.add(acHole, soundHoleMat, ab, [0, 0.02, 0.065]);
+    B.add(acNeck, mahogMat, ab, [0, 0.54, 0]);
+  }
+  // Second drum kit (compact jazz kit) & upright piano + two-tier keyboard stand
+  const jazzShell = std({ color: "#3b5f8a", roughness: 0.35, metalness: 0.2 });
+  B.add(new THREE.CylinderGeometry(0.36, 0.36, 0.42, 16), jazzShell, null, [56.2, 0.42, -56.4], [Math.PI / 2, 0, 0]);
+  B.add(new THREE.CylinderGeometry(0.22, 0.22, 0.16, 14), M.chrome, null, [55.55, 0.72, -56.1]);
+  B.add(new THREE.CylinderGeometry(0.26, 0.26, 0.36, 14), jazzShell, null, [56.85, 0.56, -56.1]);
+  B.add(new THREE.CylinderGeometry(0.28, 0.28, 0.02, 16), M.cymbal, null, [55.4, 1.28, -56.45]);
+  // Upright piano against north-west wall
+  const pianoMat = std({ color: "#1c181a", roughness: 0.25, metalness: 0.1 });
+  boxBetween(grp, pianoMat, 46.2, 48.0, 0, 1.28, -57.1, -56.4, true);
+  boxBetween(grp, std({ color: "#f6f0e6", roughness: 0.3 }), 46.32, 47.88, 0.74, 0.8, -56.4, -56.12, false);
+  boxBetween(grp, pianoMat, 46.7, 47.5, 0, 0.52, -55.85, -55.45, true);
+  // Two-tier keyboard stand with extra synths
+  for (const ky of [0.82, 1.18]) {
+    boxBetween(grp, K.darkSteel, 50.4, 52.0, ky - 0.04, ky, -56.8, -56.3, false);
+    boxBetween(grp, std({ color: "#232028", roughness: 0.4 }), 50.45, 51.95, ky, ky + 0.09, -56.78, -56.34, false);
+    boxBetween(grp, std({ color: "#f4ede0", roughness: 0.3 }), 50.55, 51.85, ky + 0.08, ky + 0.11, -56.5, -56.35, false);
+  }
+  // Abstract music-themed wall posters (geometric shapes only, no band names or logos)
+  const posterSpecs = [
+    [S.maxX - T - 0.06, 2.6, -49.2, -Math.PI / 2, "#d86b52", "#f4e6d2"],
+    [S.maxX - T - 0.06, 2.6, -46.8, -Math.PI / 2, "#3c8d8a", "#f2c572"],
+    [S.maxX - T - 0.06, 2.6, -44.6, -Math.PI / 2, "#6b4c8a", "#f4e6d2"],
+    [49.5, 2.7, S.minZ + T + 0.06, 0, "#d49b4b", "#1e1a22"],
+  ];
+  for (const [px, py, pz, ry, bg, fg] of posterSpecs) {
+    const pf = frame(px, py, pz, ry);
+    B.add(new THREE.BoxGeometry(0.95, 1.3, 0.03), K.darkSteel, pf, [0, 0, 0]);
+    B.add(new THREE.PlaneGeometry(0.84, 1.18), std({ color: bg, roughness: 0.7 }), pf, [0, 0, 0.02]);
+    B.add(new THREE.CircleGeometry(0.24, 18), std({ color: fg, roughness: 0.6 }), pf, [0, 0.14, 0.026]);
+    B.add(new THREE.BoxGeometry(0.56, 0.08, 0.01), std({ color: fg, roughness: 0.6 }), pf, [0, -0.26, 0.026]);
   }
 
   // Phase 8: Brass instruments (saxophone + trumpet) & analog modular synth on the back rack

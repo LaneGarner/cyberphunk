@@ -13,7 +13,7 @@ const shift = (b) => ({ ...b, minX: b.minX + SX, maxX: b.maxX + SX, minZ: b.minZ
 /** Gym roof height (y); the pool deck sits just on top of it. */
 export const GYM_ROOF_Y = 7;
 export const POOL_SITE = shift({ minX: 105, maxX: 125, minZ: 55, maxZ: 75 });
-export const POOL_ROOF_Y = GYM_ROOF_Y + 0.25;
+export const POOL_ROOF_Y = GYM_ROOF_Y + 0.85;
 
 export const POOL_WATER = shift({ minX: 109.2, maxX: 120.8, minZ: 58.6, maxZ: 66.2 });
 export const POOL_SPAWN = [115 + SX, 69.2 + SZ];
