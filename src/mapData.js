@@ -3,7 +3,7 @@
 // default camera, which looks from +z toward -z.
 
 import { cameraConfig, playerConfig, spaces, stages } from "./config.js";
-import { BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
+import { BACKSTAGE, BACKSTAGE_GAP, BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
 
 // The map covers every block of the walkable city out to the ring road's outer sidewalk
 // (past it the ground fades to black).
@@ -117,6 +117,21 @@ const record = {
   view: RECORD_VIEW,
 };
 
+const backstage = {
+  id: "backstage",
+  kind: "landmark",
+  name: "Backstage",
+  color: "#ffd166",
+  at: [0, (BACKSTAGE.minZ + BACKSTAGE.maxZ) / 2],
+  box: BACKSTAGE,
+  side: "above",
+  land: [0, BACKSTAGE_GAP.z],
+  facing: Math.PI,
+  place: null,
+  memoryKey: "city",
+  view: { dist: 24, yaw: 0, pitch: 0.36 },
+};
+
 // Reading order top to bottom, then left to right, so Tab follows the map.
 function byReadingOrder(a, b) {
   return a.at[1] - b.at[1] || a.at[0] - b.at[0];
@@ -124,6 +139,7 @@ function byReadingOrder(a, b) {
 
 export const mapTargets = [
   record,
+  backstage,
   ...stages.map(stageTarget).sort(byReadingOrder),
   ...spaces.filter((s) => s.status === "built").map(spaceTarget).sort(byReadingOrder),
 ];
@@ -135,7 +151,7 @@ function inBox(b, x, z) {
 /** Which map place the figure is at right now (or null on the open street). */
 export function currentTargetId(x, z, place) {
   if (place) return mapTargets.find((t) => t.place === place)?.id ?? null;
-  for (const t of mapTargets) if (t.kind === "stage" && inBox(t.box, x, z)) return t.id;
+  for (const t of mapTargets) if ((t.kind === "stage" || t.kind === "landmark") && t.box && inBox(t.box, x, z)) return t.id;
   if (Math.hypot(x, z) < RECORD_RADIUS) return record.id;
   return null;
 }

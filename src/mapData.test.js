@@ -43,7 +43,8 @@ test("the map shows every fountain, the court, and keeps scenery off the buildin
 test("the map lists the record, the four stages and the 17 built spaces once", () => {
   assert.equal(spaces.length, 19);
   assert.equal(stages.length, 4);
-  assert.equal(mapTargets.length, 1 + stages.length + spaces.length);
+  assert.equal(mapTargets.length, 2 + stages.length + spaces.length);
+  assert.equal(mapTargets.filter((t) => t.kind === "landmark").length, 1);
   assert.equal(mapTargets.filter((t) => t.kind === "stage").length, 4);
   assert.equal(mapTargets.filter((t) => t.kind === "record").length, 1);
   assert.equal(new Set(mapTargets.map((t) => t.id)).size, mapTargets.length);

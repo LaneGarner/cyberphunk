@@ -198,7 +198,7 @@ function PlaceButton({ target, current, layout, onPick }) {
         aria-current={current ? "location" : undefined}
         onClick={() => onPick(target)}
       >
-        {target.kind === "space" && <span className="map-place-dot" style={{ background: target.color }} aria-hidden="true" />}
+        {(target.kind === "space" || target.kind === "landmark") && <span className="map-place-dot" style={{ background: target.color }} aria-hidden="true" />}
         <span className="map-place-label" aria-hidden="true">
           {target.label ?? target.name}
         </span>
