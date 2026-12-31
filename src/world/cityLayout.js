@@ -239,22 +239,7 @@ export function laneDashes() {
   return out;
 }
 
-/** Zebra stripes [x, z, axis] across every road arm that leaves a junction. */
-export function crosswalks() {
-  const out = [];
-  const reach = STREET_HALF + 1.6;
-  for (const s of STREETS) {
-    for (const o of STREETS) {
-      if (o.axis === s.axis || o.at < s.from - 0.01 || o.at > s.to + 0.01 || s.at < o.from - 0.01 || s.at > o.to + 0.01) continue;
-      for (const dir of [-1, 1]) {
-        const along = o.at + dir * reach;
-        if (along < s.from || along > s.to) continue;
-        for (let i = -3; i <= 3; i++) out.push(s.axis === "x" ? [along, s.at + i * 1.1, "x"] : [s.at + i * 1.1, along, "z"]);
-      }
-    }
-  }
-  return out;
-}
+
 
 // ---------- Fountains: one in the west park, two stone fountains out in the streets ----------
 /** Basin wall height: just over the step height, so basins are solid but low. */

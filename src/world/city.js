@@ -32,7 +32,6 @@ import {
   streetRect,
   sidewalkRuns,
   laneDashes,
-  crosswalks,
   lampSpots,
   streetFurniture,
   furnitureColliders,
@@ -395,17 +394,7 @@ function buildStreets(glow) {
     dummy.position.set(x, 0.025, z);
     dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
   });
-  const zebra = crosswalks();
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    for (let i = -3; i <= 3; i++) {
-      const along = RING[1] + 2.2;
-      zebra.push(dx ? [dx * along, i * 1.1, "x"] : [i * 1.1, dz * along, "z"]);
-    }
-  }
-  instanced(new THREE.PlaneGeometry(2.6, 0.55), stripeMat, zebra, ([x, z, axis]) => {
-    dummy.position.set(x, 0.026, z);
-    dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
-  });
+
 
   grp.add(buildLamps(lampSpots(furnitureAvoid), glow));
   grp.add(buildStreetProps(streetProps));
