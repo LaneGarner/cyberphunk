@@ -168,3 +168,45 @@ test("Phase 1b: zoom-all-the-way-out limits, pitch loosening, and dynamic near/f
   const farClips = cameraClipPlanes(3000, cameraConfig.far);
   assert.ok(farClips.near >= 1 && farClips.far >= 20000, `far clips: ${JSON.stringify(farClips)}`);
 });
+
+test("Round 5 Phase 4: default follow angle is the old look-up limit, and looking up goes further", async () => {
+  const { splitFollowPitch, effectiveMinPitch, LOOK_UP_NEAR, LOOK_UP_FAR } = view;
+  const { flightCamera } = await import("./world/intro.js");
+  const OLD_LOOK_UP_LIMIT = 0.16;
+  const { initialPitch, followPitch, minPitch, orbitFloorPitch, maxPitch } = cameraConfig;
+  assert.equal(initialPitch, OLD_LOOK_UP_LIMIT, "new default follow pitch");
+  assert.equal(followPitch, OLD_LOOK_UP_LIMIT);
+  assert.ok(minPitch < OLD_LOOK_UP_LIMIT - 0.8, `looks up much further (${minPitch})`);
+  assert.ok(orbitFloorPitch < followPitch && orbitFloorPitch > 0, "camera floor stays just above eye level");
+
+  // Above the floor it is a plain orbit; below it the camera holds low and tilts up.
+  assert.deepEqual(splitFollowPitch(followPitch, orbitFloorPitch), { orbit: followPitch, tilt: 0 });
+  assert.deepEqual(splitFollowPitch(maxPitch, orbitFloorPitch), { orbit: maxPitch, tilt: 0 });
+  const up = splitFollowPitch(minPitch, orbitFloorPitch);
+  assert.equal(up.orbit, orbitFloorPitch);
+  close(up.tilt, orbitFloorPitch - minPitch);
+  assert.ok(up.tilt > 0.8, "enough tilt to see the sky and rooftops");
+  // Continuous through the floor (no jump while dragging).
+  const a = splitFollowPitch(orbitFloorPitch + 1e-6, orbitFloorPitch);
+  const b = splitFollowPitch(orbitFloorPitch - 1e-6, orbitFloorPitch);
+  assert.ok(Math.abs(a.orbit - b.orbit) < 1e-5 && Math.abs(a.tilt - b.tilt) < 1e-5);
+
+  // Zoomed out (star globe, map, far orbit) the old floor holds.
+  assert.equal(effectiveMinPitch(cameraConfig.minDistance, minPitch, followPitch), minPitch);
+  assert.equal(effectiveMinPitch(LOOK_UP_NEAR, minPitch, followPitch), minPitch);
+  assert.equal(effectiveMinPitch(LOOK_UP_FAR, minPitch, followPitch), followPitch);
+  assert.equal(effectiveMinPitch(1000, minPitch, followPitch), followPitch);
+  let prev = minPitch;
+  for (let d = LOOK_UP_NEAR; d <= LOOK_UP_FAR; d += 2) {
+    const v = effectiveMinPitch(d, minPitch, followPitch);
+    assert.ok(v >= prev - 1e-12, "eases monotonically");
+    prev = v;
+  }
+  assert.equal(effectiveMaxPitch(1000, maxPitch) > 1.45, true, "zoom-out pitch loosening unchanged");
+
+  // The intro flight settles exactly on the new default follow angle.
+  const final = { dist: cameraConfig.minDistance, pitch: initialPitch, yaw: cameraConfig.initialYaw };
+  const end = flightCamera(1, final);
+  close(end.pitch, OLD_LOOK_UP_LIMIT, "intro end pitch");
+  assert.ok(Math.abs(flightCamera(0.999, final).pitch - OLD_LOOK_UP_LIMIT) < 0.01, "lands smoothly");
+});

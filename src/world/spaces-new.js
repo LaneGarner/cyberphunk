@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { palette } from "../config.js";
 import { woodTexture, concreteTexture, glowTexture, rng } from "./textures.js";
 import { getInstrumentMaterials, buildDrumKit, buildElectricPiano } from "./instruments.js";
-import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool } from "./rooftopPool.js";
+import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool, GYM_ROOF_Y } from "./rooftopPool.js";
 import { GREENBELT, RIVER_WALK } from "./cityLayout.js";
 import { RIVER_WALK_COLLIDERS, GREENBELT_COLLIDERS, greenbeltGround, buildRiverWalk, buildGreenbelt } from "./waterway.js";
 
@@ -53,6 +53,11 @@ const COFFEE_FURNITURE = {
   backBar: aabb(CI.minX, CI.maxX, 20.8, CI.maxZ, 1.0),
 };
 
+/** Counter top height (stone slab) and where the pour-over set sits on it. */
+const COUNTER_TOP_Y = 1.08;
+export const POUR_OVER = { x: 61.3, z: 18.05, kettleRest: 0.42, y: COUNTER_TOP_Y };
+export { COFFEE_FURNITURE };
+
 function coffeeWalls() {
   const { minX, maxX, minZ, maxZ, wall: t, towerTop: h } = COFFEE;
   return [
@@ -64,14 +69,14 @@ function coffeeWalls() {
   ];
 }
 
-// ---------- Gym: brick warehouse on the clean block beside the east park ----------
+// ---------- Gym: brick warehouse in my space (top row, east); the rooftop pool sits on its roof ----------
 export const GYM = {
   minX: 62,
   maxX: 84,
   minZ: 75,
-  maxZ: 91,
+  maxZ: 97,
   wall: 0.4,
-  height: 7,
+  height: GYM_ROOF_Y,
   doorMinX: 71,
   doorMaxX: 75,
   doorHeight: 3.8,
@@ -80,15 +85,21 @@ const GI = inset(GYM, GYM.wall);
 
 const GYM_EQUIPMENT = {
   squatRack: aabb(64.3, 66.7, GI.minZ, 77.0, 2.5),
-  plateTree: aabb(68.6, 69.4, GI.minZ, 76.2, 1.3),
-  kettlebells: aabb(76.0, 80.0, GI.minZ, 76.2, 1.0),
+  plateTree: aabb(68.6, 69.4, GI.minZ, 76.6, 1.3),
+  secondRack: aabb(71.5, 73.9, GI.minZ, 77.0, 2.5),
+  kettlebells: aabb(76.0, 79.4, GI.minZ, 76.2, 1.0),
+  cableMachine: aabb(81.5, GI.maxX, 75.8, 78.0, 2.4),
   dumbbells: aabb(GI.minX, 63.4, 80.0, 86.0, 1.0),
   bench: aabb(65.4, 66.4, 82.0, 83.6, 1.1),
-  rowerA: aabb(81.2, GI.maxX, 80.0, 80.7, 1.0),
-  rowerB: aabb(81.2, GI.maxX, 82.7, 83.4, 1.0),
-  bikeA: aabb(77.5, 78.2, 89.2, GI.maxZ, 1.4),
-  bikeB: aabb(80.2, 80.9, 89.2, GI.maxZ, 1.4),
-  cooler: aabb(GI.minX, 63.2, 89.8, GI.maxZ, 1.3),
+  rowerA: aabb(81.2, GI.maxX, 80.2, 80.9, 1.0),
+  rowerB: aabb(81.2, GI.maxX, 82.9, 83.6, 1.0),
+  heavyBag: aabb(82.0, GI.maxX, 85.6, 86.6, 2.2),
+  plyoBox: aabb(77.6, 79.4, 85.4, 86.6, 0.9),
+  sled: aabb(70.6, 72.0, 84.4, 85.6, 1.05),
+  bikeA: aabb(77.5, 78.2, 89.2, 90.6, 1.4),
+  bikeB: aabb(80.2, 80.9, 89.2, 90.6, 1.4),
+  treadmills: aabb(65.2, 69.0, 94.0, GI.maxZ, 1.35),
+  cooler: aabb(GI.minX, 63.2, 89.8, 90.6, 1.3),
 };
 
 // ---------- helpers ----------
@@ -462,11 +473,13 @@ function buildCoffeeShop(M) {
   grp.add(light);
 
   // Round 4 Phase 10: Chemex-style glass pour-over station on the counter (spiral pour, bloom, drip, fill, steam)
+  // Seated on the counter top beside the espresso machine (between it and the pastry case);
+  // turned so the kettle rests behind the carafe and pours toward the front.
   const chemex = new THREE.Group();
+  chemex.name = "pour-over";
   chemex.userData.nonSolid = true;
-  const px = (CI.minX + CI.maxX) / 2 - 1.2;
-  const pz = (CI.minZ + CI.maxZ) / 2 + 1.8;
-  chemex.position.set(px, 1.05, pz);
+  chemex.position.set(POUR_OVER.x, POUR_OVER.y, POUR_OVER.z);
+  chemex.rotation.y = -Math.PI / 2;
   const carafeGlass = glassMat("#eef5f8", 0.28);
   const coffeeLiquidMat = std({ color: "#3b1e0e", roughness: 0.2 });
   const kettleMat = std({ color: "#232024", metalness: 0.78, roughness: 0.3 });
@@ -477,7 +490,7 @@ function buildCoffeeShop(M) {
   const coffeeFill = addMesh(chemex, new THREE.CylinderGeometry(0.14, 0.17, 0.14, 14), coffeeLiquidMat, [0, 0.08, 0]);
   coffeeFill.scale.y = 0.2;
   const kettle = new THREE.Group();
-  kettle.position.set(0.42, 0.12, 0);
+  kettle.position.set(POUR_OVER.kettleRest, 0, 0);
   addMesh(kettle, new THREE.CylinderGeometry(0.12, 0.15, 0.2, 14), kettleMat, [0, 0.1, 0]);
   addMesh(kettle, new THREE.CylinderGeometry(0.018, 0.022, 0.22, 8), kettleMat, [-0.14, 0.15, 0], [0, 0, 0.75]);
   chemex.add(kettle);
@@ -496,7 +509,7 @@ function buildCoffeeShop(M) {
         coffeeFill.scale.y = 1.0;
         stream.visible = false;
         steamMat.opacity = 0.28;
-        kettle.position.set(0.42, 0.12, 0);
+        kettle.position.set(POUR_OVER.kettleRest, 0, 0);
         kettle.rotation.set(0, 0, 0);
         return;
       }
@@ -509,7 +522,13 @@ function buildCoffeeShop(M) {
       if (!this.active) return;
       this.t += dt;
       const p = Math.min(1, this.t / this.duration);
-      if (p < 0.72) {
+      if (p < 0.08) {
+        // Lift the kettle off the counter up over the dripper
+        const u = p / 0.08;
+        kettle.position.set(POUR_OVER.kettleRest + (0.22 - POUR_OVER.kettleRest) * u, 0.46 * u, 0);
+        kettle.rotation.set(0, 0, 0.45 * u);
+        stream.visible = false;
+      } else if (p < 0.72) {
         const ang = p * Math.PI * 10;
         const rad = 0.055 * (1 - Math.abs(p - 0.36));
         kettle.position.set(0.22 + Math.cos(ang) * rad, 0.46, Math.sin(ang) * rad);
@@ -521,7 +540,7 @@ function buildCoffeeShop(M) {
         steam.position.y = 0.46 + ((this.t * 0.35) % 0.35);
       } else if (p < 1) {
         const u = (p - 0.72) / 0.28;
-        kettle.position.set(0.22 + u * 0.2, 0.46 - u * 0.34, 0);
+        kettle.position.set(0.22 + u * (POUR_OVER.kettleRest - 0.22), 0.46 * (1 - u), 0);
         kettle.rotation.set(0, 0, 0.45 * (1 - u));
         stream.visible = false;
         coffeeFill.scale.y = 0.9 + u * 0.1;
@@ -530,7 +549,7 @@ function buildCoffeeShop(M) {
       } else {
         this.active = false;
         stream.visible = false;
-        kettle.position.set(0.42, 0.12, 0);
+        kettle.position.set(POUR_OVER.kettleRest, 0, 0);
         kettle.rotation.set(0, 0, 0);
         coffeeFill.scale.y = 1.0;
         steamMat.opacity = 0.22;
@@ -746,10 +765,69 @@ function buildGym(M) {
   }
   grp.add(liftBar);
 
+  // Round 5 Phase 6: Fill out gym (cable machine, 2nd pull-up rack, turf + sled, plyo + wall-ball, heavy bag, treadmills, stretching mats, chalk/towel/fountain, stereo shelf)
+  const turfMat = std({ color: "#2c6b3f", roughness: 0.9 });
+  const redAccent = std({ color: "#b83b3b", roughness: 0.45 });
+  const matBlue = std({ color: "#365470", roughness: 0.85 });
+  const woodPlyo = std({ color: "#b7885a", roughness: 0.7 });
+  // Second rack with pull-up bar
+  for (const rx of [71.1, 73.3]) for (const rz of [GI.minZ + 0.2, 76.9]) B.add(new THREE.BoxGeometry(0.1, 2.45, 0.1), steel, [rx, 1.225, rz]);
+  B.add(new THREE.CylinderGeometry(0.03, 0.03, 2.25, 10), steel, [72.2, 2.4, 76.9], [0, 0, Math.PI / 2]);
+  // Cable machine / functional trainer
+  B.add(new THREE.BoxGeometry(1.4, 2.35, 2.2), steel, [82.3, 1.175, 77.1]);
+  B.add(new THREE.BoxGeometry(0.5, 1.4, 0.4), plateMat, [82.4, 0.95, 76.5]);
+  B.add(new THREE.BoxGeometry(0.5, 1.4, 0.4), plateMat, [82.4, 0.95, 77.7]);
+  // Turf strip + push sled
+  B.add(new THREE.BoxGeometry(2.6, 0.03, 11.0), turfMat, [71.3, 0.02, 85.0]);
+  B.add(new THREE.BoxGeometry(1.1, 0.14, 1.0), redAccent, [71.3, 0.12, 85.0]);
+  for (const sx of [-0.4, 0.4]) B.add(new THREE.CylinderGeometry(0.03, 0.03, 1.0, 8), steel, [71.3 + sx, 0.56, 85.4]);
+  // Plyo boxes + wall-ball target + medicine balls
+  B.add(new THREE.BoxGeometry(0.75, 0.6, 0.75), woodPlyo, [78.2, 0.3, 85.9]);
+  B.add(new THREE.BoxGeometry(0.6, 0.85, 0.6), woodPlyo, [79.0, 0.425, 85.9]);
+  B.add(new THREE.CircleGeometry(0.45, 18), redAccent, [GI.maxX - 0.05, 3.1, 88.2], [0, -Math.PI / 2, 0]);
+  for (let i = 0; i < 3; i++) B.add(new THREE.SphereGeometry(0.18, 12, 10), i === 1 ? redAccent : plateMat, [78.2 + i * 0.42, 0.18, 87.2]);
+  // Heavy bag in east corner
+  B.add(new THREE.CylinderGeometry(0.24, 0.24, 1.35, 14), plateMat, [82.5, 1.45, 85.9]);
+  B.add(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 8), steel, [82.5, 2.65, 85.9]);
+  // Two treadmills along front windows
+  for (const tx of [65.7, 68.3]) {
+    B.add(new THREE.BoxGeometry(1.1, 0.18, 1.75), plateMat, [tx, 0.09, 94.7]);
+    B.add(new THREE.BoxGeometry(1.05, 1.25, 0.14), steel, [tx, 0.72, 95.45]);
+    B.add(new THREE.BoxGeometry(0.9, 0.28, 0.18), plateMat, [tx, 1.32, 95.35], [-0.35, 0, 0]);
+  }
+  // Stretching corner with mats and foam rollers (south-east corner)
+  for (const mx of [77.8, 79.6]) {
+    B.add(new THREE.BoxGeometry(0.85, 0.04, 1.9), matBlue, [mx, 0.02, 94.2]);
+    B.add(new THREE.CylinderGeometry(0.08, 0.08, 0.6, 12), redAccent, [mx, 0.1, 95.35], [0, 0, Math.PI / 2]);
+  }
+  // Small touches: chalk bowl, towel rack, water fountain, big stereo on shelf
+  B.add(new THREE.CylinderGeometry(0.18, 0.12, 0.9, 12), steel, [69.8, 0.45, 76.3]);
+  B.add(new THREE.CylinderGeometry(0.22, 0.18, 0.1, 14), std({ color: "#f4f2ee", roughness: 0.95 }), [69.8, 0.92, 76.3]);
+  B.add(new THREE.BoxGeometry(0.12, 0.8, 1.1), steel, [GI.minX + 0.1, 1.45, 88.2]);
+  B.add(new THREE.BoxGeometry(0.45, 0.9, 0.45), steel, [GI.minX + 0.35, 0.45, 92.2]);
+  B.add(new THREE.BoxGeometry(1.4, 0.08, 0.45), woodPlyo, [GI.minX + 0.26, 2.35, 83.0]);
+  B.add(new THREE.BoxGeometry(0.38, 0.56, 1.1), plateMat, [GI.minX + 0.26, 2.68, 83.0]);
+
+  // Roll-up warehouse garage door at the gym doorway (lifts smoothly on approach)
+  const garageDoor = new THREE.Group();
+  garageDoor.name = "gym-garage-door";
+  garageDoor.userData.nonSolid = true;
+  const doorW = G.doorMaxX - G.doorMinX;
+  const doorH = G.doorHeight;
+  const slatMat = std({ color: "#525860", metalness: 0.65, roughness: 0.42 });
+  const slatCount = 8;
+  const slatH = doorH / slatCount;
+  for (let i = 0; i < slatCount; i++) {
+    addMesh(garageDoor, new THREE.BoxGeometry(doorW - 0.08, slatH - 0.03, 0.08), slatMat, [(G.doorMinX + G.doorMaxX) / 2, slatH * (i + 0.5), fz - 0.05]);
+  }
+  grp.add(garageDoor);
+
   const gymAnim = {
     active: false,
     t: 0,
     duration: 4.8,
+    doorOpen: 0,
+    garageDoor,
     start(reducedMotion = false) {
       if (reducedMotion) {
         this.active = false;
@@ -763,7 +841,20 @@ function buildGym(M) {
       this.active = false;
       liftBar.position.y = 0.28;
     },
-    update(dt) {
+    update(dt, playerPos = null, reducedMotion = false) {
+      // Auto roll-up warehouse garage door: opens when Dude approaches or is inside the gym
+      if (playerPos) {
+        // Convert world playerPos to gym design space (offset stored on grp or use world door check via parent offset)
+        const gx = playerPos.x - (grp.position?.x || 0);
+        const gz = playerPos.z - (grp.position?.z || 0);
+        const inside = gx >= G.minX - 0.5 && gx <= G.maxX + 0.5 && gz >= G.minZ - 0.5 && gz <= G.maxZ + 0.5;
+        const distDoor = Math.hypot(gx - (G.doorMinX + G.doorMaxX) / 2, gz - fz);
+        const want = inside || distDoor < 6.5 ? 1 : 0;
+        if (reducedMotion) this.doorOpen = want;
+        else this.doorOpen += (want - this.doorOpen) * Math.min(1, dt * 6);
+        garageDoor.scale.y = Math.max(0.06, 1 - this.doorOpen * 0.94);
+        garageDoor.position.y = doorH * (1 - garageDoor.scale.y);
+      }
       if (!this.active) return;
       this.t += dt;
       const p = Math.min(1, this.t / this.duration);
@@ -792,7 +883,7 @@ function addBox(B, mat, x0, x1, y0, y1, z0, z1) {
 
 // ---------- 3. Library (civic stone building on north-commons, z = -123..-106) ----------
 export const LIBRARY = {
-  minX: -40, maxX: -4, minZ: -123, maxZ: -106,
+  minX: -40, maxX: -10, minZ: -123, maxZ: -106,
   height: 7.4, wall: 0.4,
   doorMinZ: -117.7, doorMaxZ: -111.3, doorHeight: 3.8,
 };
@@ -801,13 +892,13 @@ const LI = {
   minZ: LIBRARY.minZ + LIBRARY.wall, maxZ: LIBRARY.maxZ - LIBRARY.wall,
 };
 export const LIBRARY_FURNITURE = {
-  northWallShelf: aabb(-36.5, -7.5, LI.minZ, LI.minZ + 1.0, 4.2),
-  southWallShelf: aabb(-36.5, -7.5, LI.maxZ - 1.0, LI.maxZ, 4.2),
+  northWallShelf: aabb(-36.5, -13.5, LI.minZ, LI.minZ + 1.0, 4.2),
+  southWallShelf: aabb(-36.5, -13.5, LI.maxZ - 1.0, LI.maxZ, 4.2),
   eastWallShelf: aabb(LI.maxX - 1.0, LI.maxX, -121.0, -108.0, 4.2),
   tableN: aabb(-28.0, -20.0, -118.2, -116.2, 1.44),
   tableS: aabb(-28.0, -20.0, -112.8, -110.8, 1.44),
-  armchairN: aabb(-14.6, -13.0, -118.2, -116.6, 1.2),
-  armchairS: aabb(-14.6, -13.0, -112.4, -110.8, 1.2),
+  armchairN: aabb(-16.4, -14.8, -118.2, -116.6, 1.2),
+  armchairS: aabb(-16.4, -14.8, -112.4, -110.8, 1.2),
 };
 
 function buildLibrary() {
@@ -828,7 +919,7 @@ function buildLibrary() {
 
   // Warm wood floor + central runner rug
   addBox(B, floorMat, LI.minX, LI.maxX, 0, 0.04, LI.minZ, LI.maxZ);
-  addBox(B, rugMat, -38.5, -6.5, 0.04, 0.06, -116.2, -112.8);
+  addBox(B, rugMat, -38.5, -12.5, 0.04, 0.06, -116.2, -112.8);
 
   // Tall wall bookshelves (west & east) with colorful book spines
   const addShelfUnit = (b, rows = 5) => {
@@ -888,7 +979,7 @@ function buildLibrary() {
   }
 
   // Warm arched-look window glow strips on north wall
-  for (const wx of [-33, -25, -17, -9]) {
+  for (const wx of [-33, -25, -17]) {
     addBox(B, winGlow, wx - 1.6, wx + 1.6, 1.6, 5.6, LI.minZ + 0.02, LI.minZ + 0.08);
   }
 
@@ -1033,14 +1124,14 @@ function buildJuiceBar() {
 }
 
 // ---------- 5. Farmer's Market (outdoor plaza beside east park, x=7..41, z=105..145) ----------
-export const MARKET_BOUNDS = { minX: 8, maxX: 40, minZ: 106, maxZ: 144 };
+export const MARKET_BOUNDS = { minX: 8, maxX: 40, minZ: 106, maxZ: 138 };
 export const MARKET_STALLS = {
   stallNW: aabb(10, 16, 112, 120, 3.8),
   stallSW: aabb(10, 16, 128, 136, 3.8),
   stallNE: aabb(32, 38, 112, 120, 3.8),
   stallSE: aabb(32, 38, 128, 136, 3.8),
-  benchW: aabb(19, 22, 139, 140.4, 1.0),
-  benchE: aabb(26, 29, 139, 140.4, 1.0),
+  benchW: aabb(19, 22, 135, 136.4, 1.0),
+  benchE: aabb(26, 29, 135, 136.4, 1.0),
 };
 
 function buildFarmersMarket() {
@@ -1067,7 +1158,7 @@ function buildFarmersMarket() {
   const wireMat = std({ color: "#2b2826", roughness: 0.8 });
 
   // Warm paved market square
-  addBox(B, plazaMat, 7.5, 40.5, 0, 0.04, 105.5, 144.5);
+  addBox(B, plazaMat, 7.5, 40.5, 0, 0.04, 105.5, 138.5);
 
   // 4 canopy stalls with wooden counters & produce crates
   const stallList = [MARKET_STALLS.stallNW, MARKET_STALLS.stallSW, MARKET_STALLS.stallNE, MARKET_STALLS.stallSE];
@@ -1497,7 +1588,7 @@ function buildMusicHall() {
 
 // ---------- registry ----------
 export const NEW_SPACES = {
-  "music-hall": {
+  hall: {
     interior: MI,
     ceiling: MUSIC_HALL.height,
     extents: [box(MUSIC_HALL.minX, MUSIC_HALL.maxX, MUSIC_HALL.minZ, MUSIC_HALL.maxZ)],
@@ -1617,10 +1708,13 @@ export const newGround = Object.fromEntries(Object.entries(NEW_SPACES).filter(([
 export function buildNewSpaces(M = getInstrumentMaterials()) {
   const groups = {};
   const roofs = {};
+  const anims = {};
   for (const [slug, s] of Object.entries(NEW_SPACES)) {
     const built = s.build(M);
     groups[slug] = built.group;
     if (built.roofs?.length) roofs[slug] = built.roofs;
+    if (built.coffeeAnim) anims[slug] = { coffeeAnim: built.coffeeAnim };
+    if (built.gymAnim) anims[slug] = { gymAnim: built.gymAnim };
   }
-  return { groups, roofs };
+  return { groups, roofs, anims };
 }

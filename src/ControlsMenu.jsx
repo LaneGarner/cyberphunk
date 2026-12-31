@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { handlePopoverKey, registerCommand, registerEscape, registeredCommands } from "./world/input.js";
 import { COMMAND_KEYS, ESCAPE_PRIORITY, isMacPlatform, keyLabel, shortcutSections } from "./world/keys.js";
-import { getViewSnapshot, subscribeView, toggleFirstPerson, toggleFollowCamera } from "./world/view.js";
+import { getViewSnapshot, setGoofy, subscribeView, toggleFirstPerson, toggleFollowCamera } from "./world/view.js";
 import { getEnvSettings, setTimeSetting, setWeatherSetting, subscribeEnvSettings } from "./world/weather.js";
 
 const HOLD_DELAY_MS = 320;
@@ -257,26 +257,39 @@ export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
       >
         {open && page === "main" && (
           <>
-            <h2 id={titleId} className="controls-title">
-              Menu
+            <div className="controls-head">
+              <button type="button" className="controls-close" aria-label="close menu" onClick={() => close()}>
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                  <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </button>
+              <h2 id={titleId} className="controls-title">
+              menu
             </h2>
+            </div>
             <ul className="controls-list">
               <li>
                 <button ref={toggleItem} type="button" className="controls-item" aria-pressed={view.followCamera} onClick={toggleFollowCamera}>
-                  <span className="controls-item-label">Follow camera</span>
+                  <span className="controls-item-label">follow camera</span>
                   <span className="controls-item-end" aria-hidden="true">
-                    <span className={`controls-switch${view.followCamera ? " is-on" : ""}`}>{view.followCamera ? "On" : "Off"}</span>
+                    <span className={`controls-switch${view.followCamera ? " is-on" : ""}`}>{view.followCamera ? "on" : "off"}</span>
                   </span>
                 </button>
               </li>
               <li>
                 <button type="button" className="controls-item" aria-pressed={view.firstPerson} onClick={toggleFirstPerson}>
-                  <span className="controls-item-label">First-person view</span>
+                  <span className="controls-item-label">first-person view</span>
                   <span className="controls-item-end" aria-hidden="true">
                     <kbd>{commandHint("toggleView", isMac)}</kbd>
-                    <span className={`controls-switch${view.firstPerson ? " is-on" : ""}`}>{view.firstPerson ? "On" : "Off"}</span>
+                    <span className={`controls-switch${view.firstPerson ? " is-on" : ""}`}>{view.firstPerson ? "on" : "off"}</span>
                   </span>
                 </button>
+              </li>
+              <li>
+                <label className="controls-item">
+                  <span className="controls-item-label">goofy</span>
+                  <input type="checkbox" checked={view.goofy} onChange={(e) => setGoofy(e.target.checked)} />
+                </label>
               </li>
               <li>
                 <label className="controls-item controls-select-row">
@@ -307,7 +320,7 @@ export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
               </li>
               <li>
                 <button ref={shortcutsItem} type="button" className="controls-item" onClick={() => setPage("shortcuts")}>
-                  <span className="controls-item-label">Keyboard shortcuts</span>
+                  <span className="controls-item-label">keyboard shortcuts</span>
                   <span className="controls-item-end" aria-hidden="true">
                     <kbd>{commandHint("shortcuts", isMac)}</kbd>
                     <svg viewBox="0 0 24 24" width="18" height="18" focusable="false">
@@ -322,6 +335,11 @@ export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
         {open && page === "shortcuts" && (
           <>
             <div className="controls-subhead">
+              <button type="button" className="controls-close" aria-label="close menu" onClick={() => close()}>
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                  <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </button>
               <button
                 ref={backButton}
                 type="button"
@@ -337,7 +355,7 @@ export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
                 Back
               </button>
               <h2 id={titleId} className="controls-title">
-                Keyboard shortcuts
+                keyboard shortcuts
               </h2>
             </div>
             <ShortcutsList isMac={isMac} uid={uid} />

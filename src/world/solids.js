@@ -104,8 +104,11 @@ export function auditSpaceAisles(spaces, collidersBySpace) {
   const perSpace = {};
   let narrowest = { space: null, gap: Infinity, pillWidths: Infinity };
   for (const s of spaces) {
-    const cols = (collidersBySpace[s.slug] ?? [])
-      .filter((b) => !b.water && b.shape !== "cylinder" && b.height > 0.4 && (b.minY ?? 0) < 2.2)
+    const solid = (collidersBySpace[s.slug] ?? []).filter((b) => !b.water && b.shape !== "cylinder");
+    // Walk height is measured from the space's own floor (a roof deck sits up high).
+    const floor = solid.length ? Math.min(...solid.map((b) => b.minY ?? 0)) : 0;
+    const cols = solid
+      .filter((b) => b.height - floor > 0.4 && (b.minY ?? 0) - floor < 2.2)
       .map((b) => siteBox(s.site, b));
     let minGap = Infinity;
     for (let i = 0; i < cols.length; i++) {

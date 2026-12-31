@@ -21,7 +21,9 @@ export function equalPower(t) {
   return { fadeIn: Math.sin(c * Math.PI * 0.5), fadeOut: Math.cos(c * Math.PI * 0.5) };
 }
 
-export function spacePresence(x, z, space) {
+export function spacePresence(x, z, space, y = null) {
+  const b = space.bounds;
+  if (y != null && b && ((b.minY != null && y < b.minY) || (b.maxY != null && y > b.maxY))) return 0;
   const d = distance2d(x, z, space.center[0], space.center[1]);
   return 1 - smoothstep(space.innerRadius, space.outerRadius, d);
 }
@@ -103,7 +105,7 @@ export function computeCityMix({ x, y = 0, z, spaces, drone, shimmer, portal, ma
   } else {
     for (const s of spaces) {
       const b = s.bounds;
-      if (b && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+      if (b && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && (b.minY == null || y >= b.minY) && (b.maxY == null || y <= b.maxY)) {
         inSpace = s.slug;
         break;
       }

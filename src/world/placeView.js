@@ -45,11 +45,11 @@ export function placeStartView(slug, { colliders = buildingAABBs, groundAt = gro
   const { box, roof } = enclosure(slug, space, { interior, ceiling });
 
   const headY = groundAt(sx, sz) + 1.2 * playerConfig.scale;
-  const { placeDistance, placePitch, minDistance, minPitch } = cameraConfig;
+  const { placeDistance, placePitch, minDistance, followPitch } = cameraConfig;
   const reach = box ? (distanceToBoxEdge(box, sx, sz, dx, dz) - WALL_MARGIN) / PORTRAIT_REACH : Infinity;
   const rise = roof !== null ? (roof - WALL_MARGIN - headY) / PORTRAIT_REACH : Infinity;
 
-  const pitch = Number.isFinite(reach) || Number.isFinite(rise) ? Math.min(placePitch, Math.max(minPitch, Math.atan2(rise, reach))) : placePitch;
+  const pitch = Number.isFinite(reach) || Number.isFinite(rise) ? Math.min(placePitch, Math.max(followPitch, Math.atan2(rise, reach))) : placePitch;
   let dist = Math.min(placeDistance, reach / Math.cos(pitch), rise / Math.sin(pitch));
 
   const cp = Math.cos(pitch);

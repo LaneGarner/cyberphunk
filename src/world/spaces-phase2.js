@@ -20,9 +20,9 @@ import {
 // frees all of it on realm switches.
 
 export const CLUB = {
-  minX: -61,
-  maxX: -43,
-  minZ: -58,
+  minX: -63,
+  maxX: -41,
+  minZ: -59.6,
   maxZ: -41,
   wall: 0.45,
   height: 5,
@@ -41,28 +41,30 @@ export const STATION = {
   edgeX: 59.6,
   rails: [61.4, 63.1],
   trackX: 62.25,
-  trackMinZ: -43,
-  trackMaxZ: 43,
+  trackMinZ: -16.4,
+  trackMaxZ: 16.4,
   canopyY: 8.1,
 };
 
 export const PLAZA = { minX: -14, maxX: 14, minZ: -62, maxZ: -38, fountain: [0, -50], basinR: 4.25 };
 
-// The pier now sits over an indoor basin inside its boathouse (`hall`); the quay runs
-// from the doorway to the basin edge at seawallZ.
+// The pier reaches out over the open river from the boardwalk; `hall` is the strip of
+// river round it (seawall stubs either side of the entrance at seawallZ).
 export const PIER = {
-  minX: -29.2,
-  maxX: -18.8,
+  minX: -28.4,
+  maxX: -19.6,
   cx: -24,
   minZ: 36,
-  maxZ: 66,
+  maxZ: 49.4,
   y: 0.65,
   rampMinZ: 34.5,
   rampMaxZ: 36.5,
-  seawallZ: 36,
-  lighthouse: [-24, 62.5],
-  hall: { minX: -33, maxX: -15, minZ: 32.6, maxZ: 68.4, wall: 0.4 },
+  seawallZ: 35.5,
+  lighthouse: [-24, 46.5],
+  hall: { minX: -33, maxX: -15, minZ: 32.6, maxZ: 52.4, wall: 0.4 },
 };
+
+const PIER_BENCH_Z = 41;
 
 export const PAWN = { minX: 44, maxX: 60, minZ: -58, maxZ: -42, wall: 0.4, height: 6.4, doorMinX: 49, doorMaxX: 55 };
 
@@ -79,8 +81,23 @@ function column(x, z, half, height) {
   return aabb(x - half, x + half, z - half, z + half, height);
 }
 
+// DJ table (same size as before), the speaker stacks either side with walk-round gaps, and
+// the bar along the east wall: back shelf, a walkable aisle behind the counter, the counter
+// and a row of landable stools in front of it.
+export const DJ = { minX: -54.5, maxX: -49.5, minZ: -55.4, maxZ: -53.6 };
+export const SPEAKERS = [-58.6, -47.6].map((x0) => ({ minX: x0, maxX: x0 + 2.2, minZ: -56.55, maxZ: -54.4 }));
+export const BAR = {
+  shelf: { minX: CLUB.maxX - CLUB.wall - 0.4, maxX: CLUB.maxX - CLUB.wall, minZ: -55, maxZ: -44.5, height: 2.4 },
+  counter: { minX: -44.5, maxX: -43.85, minZ: -54.4, maxZ: -45.2, height: 1.1 },
+  stoolX: -45.15,
+  stoolZ: [-53.8, -52.6, -51.4, -50.2, -49, -47.8, -46.6, -45.4],
+  stoolHalf: 0.25,
+  stoolY: 0.78,
+};
+
 const DECK_BENTS = [-10, 10, 15.4];
-const TRACK_BENTS = [-38, -24, 24, 38];
+// The loop viaduct carries the track outside the hall, so the hall has no track-only bents.
+const TRACK_BENTS = [];
 const ARCADE_Z = [-60, -56, -52, -48, -44, -40];
 const ARCADE_BENCH_Z = [-58, -50, -42];
 const PLAZA_LAMPS = [[-9.5, -60.5], [9.5, -60.5], [-9.5, -39.5], [9.5, -39.5]];
@@ -99,17 +116,18 @@ export const phase2Colliders = {
     column(-47.2, -52.5, 0.45, CLUB.height),
     aabb(CLUB.doorMinX - 0.25, CLUB.doorMinX, CLUB.descentMinZ, CLUB.maxZ, 1.0),
     aabb(CLUB.doorMaxX, CLUB.doorMaxX + 0.25, CLUB.descentMinZ, CLUB.maxZ, 1.0),
-    aabb(-54.5, -49.5, -56.4, -54.6, 1.2),
-    aabb(-57.6, -55.4, -57.55, -55.4, 3.8),
-    aabb(-48.6, -46.4, -57.55, -55.4, 3.8),
-    aabb(CLUB.minX + CT, -58.3, -55.2, -43.8, 1.2),
-    aabb(-45.7, CLUB.maxX - CT, -55.2, -43.8, 1.2),
-    // Six brass cocktail tables along the banquette booths
-    ...[-1, 1].flatMap((sg) => {
-      const wall = sg < 0 ? CLUB.minX + CT : CLUB.maxX - CT;
-      const tx = wall - sg * 1.75;
-      return [-53.23, -49.5, -45.77].map((z) => aabb(tx - 0.42, tx + 0.42, z - 0.42, z + 0.42, 0.72));
+    aabb(DJ.minX, DJ.maxX, DJ.minZ, DJ.maxZ, 1.2),
+    ...SPEAKERS.map((sp) => aabb(sp.minX, sp.maxX, sp.minZ, sp.maxZ, 3.8)),
+    aabb(CLUB.minX + CT, CLUB.minX + CT + 2.25, -55.2, -43.8, 1.2),
+    // Three brass cocktail tables along the west banquette
+    ...[-53.23, -49.5, -45.77].map((z) => {
+      const tx = CLUB.minX + CT + 1.75;
+      return aabb(tx - 0.42, tx + 0.42, z - 0.42, z + 0.42, 0.72);
     }),
+    // Bar: back shelf, counter, stools (landable seats)
+    { ...BAR.shelf },
+    { ...BAR.counter },
+    ...BAR.stoolZ.map((z) => aabb(BAR.stoolX - BAR.stoolHalf, BAR.stoolX + BAR.stoolHalf, z - BAR.stoolHalf, z + BAR.stoolHalf, BAR.stoolY)),
   ],
 
   // Elevated platform: ticket hall under the north deck, deck + track piers (the hall
@@ -129,14 +147,14 @@ export const phase2Colliders = {
 
   // Pier: basin wall either side of the pier entrance, pier side rails, end rail, lighthouse, benches
   "pier-lighthouse": [
-    aabb(PIER.hall.minX, PIER.minX, 35.5, 36.5, 1.4),
-    aabb(PIER.maxX, PIER.hall.maxX, 35.5, 36.5, 1.4),
+    aabb(PIER.hall.minX, PIER.minX, PIER.seawallZ - 0.5, PIER.seawallZ + 0.5, 1.4),
+    aabb(PIER.maxX, PIER.hall.maxX, PIER.seawallZ - 0.5, PIER.seawallZ + 0.5, 1.4),
     aabb(PIER.minX - 0.6, PIER.minX, PIER.minZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.maxX, PIER.maxX + 0.6, PIER.minZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.minX - 0.6, PIER.maxX + 0.6, PIER.maxZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.lighthouse[0] - 2.6, PIER.lighthouse[0] + 2.6, PIER.lighthouse[1] - 2.6, PIER.lighthouse[1] + 2.6, 18),
-    { minX: PIER.cx - 4.95, maxX: PIER.cx - 4.05, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
-    { minX: PIER.cx + 4.05, maxX: PIER.cx + 4.95, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
+    { minX: PIER.cx - 4.15, maxX: PIER.cx - 3.25, minZ: PIER_BENCH_Z - 1.2, maxZ: PIER_BENCH_Z + 1.2, minY: PIER.y, height: PIER.y + 0.95 },
+    { minX: PIER.cx + 3.25, maxX: PIER.cx + 4.15, minZ: PIER_BENCH_Z - 1.2, maxZ: PIER_BENCH_Z + 1.2, minY: PIER.y, height: PIER.y + 0.95 },
   ],
 
   // Pawn shop shell (wide entrance), window displays, counter, amp stack, drum/piano corner, wall racks
@@ -150,7 +168,10 @@ export const phase2Colliders = {
     aabb(55.4, 59.6, -43.6, -42.4, 1.0),
     aabb(53.2, 58.6, -51.6, -50.4, 1.1),
     aabb(58.4, 59.6, -49.6, -44.2, 2.2),
-    aabb(54.8, 59.6, -57.6, -53, 1.8),
+    { ...aabb(54.8, 59.6, -57.6, -53, 1.8), gearSound: "snare" },
+    aabb(46.2, 50.4, -48.0, -47.0, 1.08),
+    aabb(46.2, 48.0, -57.1, -56.1, 1.28),
+    aabb(50.4, 52.0, -56.8, -56.3, 1.26),
     aabb(44.4, 44.85, -56.2, -44.2, 2.6),
     aabb(44.4, 54.6, -57.6, -57.15, 2.6),
     aabb(45.9, 49.0, -49.0, -47.9, 1.3),
@@ -493,18 +514,13 @@ function buildClub(K) {
   const floorPlum = glowMat("#b47a98", 0.75);
   const stripGeo = new THREE.BoxGeometry(5.6, 0.012, 0.07);
   [-46, -48.4, -50.8, -53.2].forEach((z, i) => B.add(stripGeo, i % 2 ? floorPlum : floorAmber, null, [-52, 0.03, z]));
-  const lights = [
-    { material: floorAmber, base: floorAmber.color.clone(), phase: 0 },
-    { material: floorPlum, base: floorPlum.color.clone(), phase: Math.PI },
-    { material: covePlum, base: covePlum.color.clone(), phase: Math.PI / 2 },
-  ];
-
   // DJ booth: walnut front, dual turntables, mixer, gooseneck lamp
   const walnut = std({ map: woodTexture({ light: "#6b3c1f", dark: "#2b1408", lines: 70, seed: 161 }), roughness: 0.45 });
   const matte = std({ color: "#161215", roughness: 0.85 });
-  boxBetween(grp, walnut, -54.5, -49.5, 0, 1.1, -56.4, -54.6, true);
-  boxBetween(grp, matte, -54.6, -49.4, 1.1, 1.16, -56.5, -54.5);
-  boxBetween(grp, coveAmber, -54.4, -49.6, 0.08, 0.12, -54.59, -54.56);
+  boxBetween(grp, walnut, DJ.minX, DJ.maxX, 0, 1.1, DJ.minZ, DJ.maxZ, true);
+  boxBetween(grp, matte, DJ.minX - 0.1, DJ.maxX + 0.1, 1.1, 1.16, DJ.minZ - 0.1, DJ.maxZ + 0.1);
+  const djStrip = glowMat("#c77aa8", 0.8);
+  boxBetween(grp, djStrip, DJ.minX + 0.1, DJ.maxX - 0.1, 0.08, 0.12, DJ.maxZ + 0.01, DJ.maxZ + 0.04);
   const plinth = new THREE.BoxGeometry(0.9, 0.1, 0.7);
   const platter = new THREE.CylinderGeometry(0.3, 0.3, 0.03, 32);
   const record = new THREE.CylinderGeometry(0.29, 0.29, 0.012, 32);
@@ -513,22 +529,22 @@ function buildClub(K) {
   const recordMat = std({ color: "#0f0c10", roughness: 0.25 });
   const labelMat = std({ color: palette.terracotta, roughness: 0.5 });
   for (const x of [-53.5, -50.5]) {
-    B.add(plinth, K.brushed, null, [x, 1.21, -55.5]);
-    B.add(platter, K.darkSteel, null, [x - 0.08, 1.275, -55.5]);
-    B.add(record, recordMat, null, [x - 0.08, 1.295, -55.5]);
-    B.add(label, labelMat, null, [x - 0.08, 1.3, -55.5]);
-    B.add(arm, K.brushed, null, [x + 0.3, 1.31, -55.46], [0, 0.35, 0]);
+    B.add(plinth, K.brushed, null, [x, 1.21, -54.5]);
+    B.add(platter, K.darkSteel, null, [x - 0.08, 1.275, -54.5]);
+    B.add(record, recordMat, null, [x - 0.08, 1.295, -54.5]);
+    B.add(label, labelMat, null, [x - 0.08, 1.3, -54.5]);
+    B.add(arm, K.brushed, null, [x + 0.3, 1.31, -54.46], [0, 0.35, 0]);
   }
-  boxBetween(grp, K.darkSteel, -52.35, -51.65, 1.16, 1.24, -55.8, -55.2);
+  boxBetween(grp, K.darkSteel, -52.35, -51.65, 1.16, 1.24, -54.8, -54.2);
   const knob = new THREE.CylinderGeometry(0.025, 0.025, 0.03, 10);
   const knobMat = std({ color: palette.cream, roughness: 0.4 });
   const fader = new THREE.BoxGeometry(0.04, 0.03, 0.08);
   for (let i = 0; i < 4; i++) {
-    for (let j = 0; j < 3; j++) B.add(knob, knobMat, null, [-52.24 + i * 0.16, 1.255, -55.7 + j * 0.1]);
-    B.add(fader, coveAmber, null, [-52.24 + i * 0.16, 1.255, -55.3]);
+    for (let j = 0; j < 3; j++) B.add(knob, knobMat, null, [-52.24 + i * 0.16, 1.255, -54.7 + j * 0.1]);
+    B.add(fader, coveAmber, null, [-52.24 + i * 0.16, 1.255, -54.3]);
   }
-  addMesh(grp, new THREE.CylinderGeometry(0.012, 0.012, 0.45, 6), brass, [-49.75, 1.38, -56.2], [0.4, 0, 0]);
-  addMesh(grp, new THREE.SphereGeometry(0.05, 10, 8), glowMat("#ffd09a", 1.3), [-49.75, 1.58, -56.05]);
+  addMesh(grp, new THREE.CylinderGeometry(0.012, 0.012, 0.45, 6), brass, [-49.75, 1.38, -55.2], [0.4, 0, 0]);
+  addMesh(grp, new THREE.SphereGeometry(0.05, 10, 8), glowMat("#ffd09a", 1.3), [-49.75, 1.58, -55.05]);
 
   // Speaker stacks: matte black with walnut cheeks, warm-ringed drivers
   const cone = new THREE.CircleGeometry(1, 32);
@@ -537,14 +553,14 @@ function buildClub(K) {
   const ringMat = glowMat(palette.sunsetAmber, 0.6);
   const cap = new THREE.SphereGeometry(0.22, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   const cheek = new THREE.BoxGeometry(0.08, 1, 2.15);
-  for (const x0 of [-57.6, -48.6]) {
+  for (const { minX: x0 } of SPEAKERS) {
     const mx = x0 + 1.1;
-    const zf = -55.4;
-    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 0, 1.45, -57.55, zf, true);
-    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 1.48, 3.75, -57.45, zf, true);
+    const zf = -54.4;
+    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 0, 1.45, -56.55, zf, true);
+    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 1.48, 3.75, -56.45, zf, true);
     for (const sx of [x0 + 0.04, x0 + 2.16]) {
-      B.add(cheek, walnut, null, [sx, 0.725, (-57.55 + zf) / 2], [0, 0, 0], [1, 1.45, 1]);
-      B.add(cheek, walnut, null, [sx, 2.615, (-57.45 + zf) / 2], [0, 0, 0], [1, 2.27, 0.95]);
+      B.add(cheek, walnut, null, [sx, 0.725, (-56.55 + zf) / 2], [0, 0, 0], [1, 1.45, 1]);
+      B.add(cheek, walnut, null, [sx, 2.615, (-56.45 + zf) / 2], [0, 0, 0], [1, 2.27, 0.95]);
     }
     for (const dx of [-0.48, 0.48]) {
       B.add(cone, coneMat, null, [mx + dx, 0.72, zf + 0.01], [0, 0, 0], [0.4, 0.4, 1]);
@@ -567,24 +583,106 @@ function buildClub(K) {
   const stem = new THREE.CylinderGeometry(0.04, 0.12, 0.66, 10);
   const candle = new THREE.SphereGeometry(0.05, 10, 8);
   const candleMat = glowMat("#ffc27e", 1.6);
-  for (const sg of [-1, 1]) {
-    const wall = sg < 0 ? C.minX + T : C.maxX - T;
-    const seatX = wall - sg * 0.575;
-    B.add(seatGeo, velvet, null, [seatX, 0.225, -49.5]);
-    B.add(backGeo, velvet, null, [wall - sg * 0.175, 0.875, -49.5]);
-    for (const z of [-55.1, -51.37, -47.63, -43.9]) B.add(divider, walnut, null, [wall - sg * 0.7, 0.75, z]);
+  {
+    const wall = C.minX + T;
+    B.add(seatGeo, velvet, null, [wall + 0.575, 0.225, -49.5]);
+    B.add(backGeo, velvet, null, [wall + 0.175, 0.875, -49.5]);
+    for (const z of [-55.1, -51.37, -47.63, -43.9]) B.add(divider, walnut, null, [wall + 0.7, 0.75, z]);
     for (const z of [-53.23, -49.5, -45.77]) {
-      const tx = wall - sg * 1.75;
+      const tx = wall + 1.75;
       B.add(tableTop, brass, null, [tx, 0.68, z]);
       B.add(stem, matte, null, [tx, 0.33, z]);
       B.add(candle, candleMat, null, [tx, 0.75, z]);
     }
   }
 
+  // Bar along the east wall: back shelf of plain bottle shapes, a walkable aisle behind the
+  // counter, one tap handle, plain glassware and a row of stools to sit up on.
+  const sh = BAR.shelf;
+  const ctr = BAR.counter;
+  boxBetween(grp, walnut, sh.minX, sh.maxX, 0, 0.9, sh.minZ, sh.maxZ, true);
+  boxBetween(grp, matte, sh.maxX - 0.04, sh.maxX, 0.9, sh.height, sh.minZ, sh.maxZ);
+  for (const y of [1.35, 1.85, 2.35]) boxBetween(grp, walnut, sh.minX, sh.maxX, y - 0.04, y, sh.minZ, sh.maxZ);
+  const bottleGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.3, 10);
+  const neckGeo = new THREE.CylinderGeometry(0.02, 0.03, 0.1, 8);
+  const bottleTints = ["#3e5a3a", "#6a4a2a", "#b8c8c0", "#4a2e2a", "#8a7a5a"].map((c) => glassMat(c, 0.6));
+  let bi = 0;
+  for (const y of [0.9, 1.35, 1.85]) {
+    for (let z = sh.minZ + 0.3; z < sh.maxZ - 0.2; z += 0.32) {
+      const tint = bottleTints[bi++ % bottleTints.length];
+      B.add(bottleGeo, tint, null, [(sh.minX + sh.maxX) / 2, y + 0.15, z]);
+      B.add(neckGeo, tint, null, [(sh.minX + sh.maxX) / 2, y + 0.35, z]);
+    }
+  }
+  boxBetween(grp, walnut, ctr.minX, ctr.maxX, 0, ctr.height - 0.06, ctr.minZ, ctr.maxZ, true);
+  boxBetween(grp, std({ color: "#2a2228", roughness: 0.3, metalness: 0.2 }), ctr.minX - 0.12, ctr.maxX + 0.05, ctr.height - 0.06, ctr.height, ctr.minZ - 0.05, ctr.maxZ + 0.05);
+  boxBetween(grp, brass, ctr.minX - 0.16, ctr.minX - 0.12, 0.2, 0.24, ctr.minZ, ctr.maxZ);
+  const barStrip = glowMat("#c77aa8", 0.8);
+  boxBetween(grp, barStrip, ctr.minX - 0.01, ctr.minX, 0.9, 0.95, ctr.minZ + 0.1, ctr.maxZ - 0.1);
+  const tapZ = (ctr.minZ + ctr.maxZ) / 2;
+  addMesh(grp, new THREE.CylinderGeometry(0.03, 0.03, 0.35, 8), K.brushed, [ctr.maxX - 0.15, ctr.height + 0.17, tapZ]);
+  addMesh(grp, new THREE.BoxGeometry(0.06, 0.06, 0.18), K.brushed, [ctr.maxX - 0.15, ctr.height + 0.32, tapZ - 0.08]);
+  addMesh(grp, new THREE.CylinderGeometry(0.025, 0.03, 0.22, 8), matte, [ctr.maxX - 0.15, ctr.height + 0.45, tapZ]);
+  const glassGeo = new THREE.CylinderGeometry(0.045, 0.035, 0.13, 12);
+  const clearGlass = glassMat("#e8eef0", 0.35);
+  for (const z of [-53.6, -53.3, -51.9, -50.4, -48.2, -47.9, -46.3]) B.add(glassGeo, clearGlass, null, [ctr.minX + 0.2, ctr.height + 0.065, z]);
+  const stoolSeat = new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18);
+  const stoolPost = new THREE.CylinderGeometry(0.035, 0.035, BAR.stoolY - 0.08, 8);
+  const stoolFoot = new THREE.CylinderGeometry(0.2, 0.22, 0.03, 16);
+  const stoolRing = new THREE.TorusGeometry(0.15, 0.015, 6, 20);
+  for (const z of BAR.stoolZ) {
+    B.add(stoolSeat, velvet, null, [BAR.stoolX, BAR.stoolY - 0.04, z]);
+    B.add(stoolPost, K.brushed, null, [BAR.stoolX, (BAR.stoolY - 0.08) / 2, z]);
+    B.add(stoolFoot, K.brushed, null, [BAR.stoolX, 0.015, z]);
+    B.add(stoolRing, brass, null, [BAR.stoolX, 0.32, z], [Math.PI / 2, 0, 0]);
+  }
+
+  // Moving lights: four heads on a ceiling bar over the dance floor, each with a soft beam.
+  const rigMat = std({ color: "#1c181c", metalness: 0.6, roughness: 0.4 });
+  boxBetween(grp, rigMat, -57, -47, H - 0.32, H - 0.24, -51.1, -50.9);
+  const beamGeo = new THREE.ConeGeometry(0.9, 4.2, 20, 1, true);
+  beamGeo.translate(0, -2.1, 0);
+  const beamMat = new THREE.MeshBasicMaterial({ color: "#d98ab8", transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+  const beamBase = beamMat.color.clone();
+  const headGeo = new THREE.BoxGeometry(0.28, 0.32, 0.28);
+  const beams = [-55.5, -53.5, -50.5, -48.5].map((x, i) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, H - 0.45, -51);
+    pivot.userData.phase = (i * Math.PI) / 2;
+    pivot.userData.nonSolid = true;
+    addMesh(pivot, headGeo, rigMat, [0, 0, 0]);
+    const beam = addMesh(pivot, beamGeo, beamMat, [0, -0.1, 0]);
+    beam.userData.noFade = true;
+    grp.add(pivot);
+    return pivot;
+  })
   halo(grp, haloMat(palette.duskPlum, 0.2), [-52, 2.6, -50], 14, 6);
-  const light = new THREE.PointLight("#ff9e74", 30, 18, 1.6);
+  const light = new THREE.PointLight("#ff9e74", 30, 20, 1.6);
   light.position.set(-52, 4.2, -51);
   grp.add(light);
+
+  // Music-reactive lighting: applies a clubLights.js state each frame by recolouring the
+  // existing materials and turning the moving heads (no lights or materials created per frame).
+  const main = [floorAmber, floorPlum, coveAmber].map((m) => ({ m, base: m.color.clone() }));
+  const accents = [covePlum, djStrip, barStrip].map((m) => ({ m, base: m.color.clone() }));
+  const hot = new THREE.Color("#ff5fa8");
+  const cool = new THREE.Color("#7a9cff");
+  const tint = new THREE.Color();
+  const lights = {
+    apply(st) {
+      const k = 0.4 + st.pulse;
+      for (const { m, base } of main) m.color.copy(base).lerp(hot, st.hue * 0.35).multiplyScalar(k);
+      tint.copy(hot).lerp(cool, st.hue);
+      for (const { m, base } of accents) m.color.copy(base).lerp(tint, 0.6).multiplyScalar(0.5 + st.accent);
+      beamMat.color.copy(beamBase).lerp(tint, 0.5);
+      beamMat.opacity = 0.06 + 0.12 * st.pulse;
+      for (const b of beams) {
+        const a = st.sweep + b.userData.phase;
+        b.rotation.set(0.35 * Math.sin(a), 0, 0.45 * Math.cos(a * 0.8));
+      }
+      light.intensity = 30 * (0.55 + 0.45 * st.pulse);
+    },
+  };
 
   B.flush(grp);
   return { group: grp, roof, lights };
@@ -669,7 +767,7 @@ function buildStation(K) {
   boxBetween(grp, std({ color: palette.cream, roughness: 0.6 }), S.edgeX, D.maxX, D.y, D.y + 0.012, D.minZ, D.maxZ);
   boxBetween(grp, glowMat(palette.apricot, 0.6), D.maxX - 0.02, D.maxX + 0.01, D.y - 0.25, D.y - 0.18, D.minZ, D.maxZ);
 
-  // Track viaduct: steel girder bed, ties, dual rails, buffer stops
+  // Track bed through the hall: steel girder, ties, dual rails (the loop runs straight through)
   boxBetween(grp, girder, 60.4, 64.2, 3.5, 4.15, S.trackMinZ, S.trackMaxZ, true);
   boxBetween(grp, glowMat(palette.apricot, 0.35), 64.2, 64.23, 3.62, 3.68, S.trackMinZ, S.trackMaxZ);
   const tie = new THREE.BoxGeometry(3.4, 0.12, 0.32);
@@ -677,7 +775,6 @@ function buildStation(K) {
   for (let z = S.trackMinZ + 0.4; z < S.trackMaxZ; z += 0.9) B.add(tie, tieMat, null, [S.trackX, 4.21, z]);
   const railGeo = new THREE.BoxGeometry(0.12, 0.16, S.trackMaxZ - S.trackMinZ);
   for (const x of S.rails) B.add(railGeo, K.brushed, null, [x, 4.35, 0]);
-  for (const z of [S.trackMinZ + 0.3, S.trackMaxZ - 0.3]) boxBetween(grp, std({ color: palette.terracotta, roughness: 0.6 }), 60.8, 63.7, 4.15, 5.0, z - 0.25, z + 0.25);
 
   // Piers: deck bents (two deck columns + track column) and track-only bents
   const colGeo = new THREE.BoxGeometry(0.8, 1, 0.8);
@@ -815,11 +912,9 @@ function buildStation(K) {
   light.position.set(56.4, 7.6, 0);
   grp.add(light);
 
-  const train = buildTrain(K);
-  grp.add(train);
-
+  // The city loop train runs straight through the hall; the platform has no train of its own.
   B.flush(grp);
-  return { group: grp, canopy, train };
+  return { group: grp, canopy, train: null };
 }
 
 // ---------- 4. Rain-Soaked Plaza ----------
@@ -999,13 +1094,8 @@ function buildPier(K) {
   const B = makeBatcher();
   const y = P.y;
 
-  // Indoor basin: dark water around the pier, a stone quay inside the doorway, and a low
-  // railed basin wall either side of the pier entrance
+  // Low railed seawall stubs either side of the pier entrance (the river is open water)
   const H = P.hall;
-  const water = harborWater();
-  addMesh(grp, new THREE.PlaneGeometry(H.maxX - H.minX - 2 * H.wall, H.maxZ - H.wall - P.seawallZ), water, [P.cx, 0.04, (P.seawallZ + H.maxZ - H.wall) / 2], [-Math.PI / 2, 0, 0]);
-  const quay = std({ map: concreteTexture({ repeat: [6, 1], seed: 71 }), color: "#a8928a", roughness: 0.5 });
-  addMesh(grp, new THREE.PlaneGeometry(H.maxX - H.minX - 2 * H.wall, P.seawallZ - H.minZ - H.wall), quay, [P.cx, 0.022, (H.minZ + H.wall + P.seawallZ) / 2], [-Math.PI / 2, 0, 0]);
   const wallStone = std({ map: concreteTexture({ repeat: [4, 1], seed: 72 }), color: "#8a7c76", roughness: 0.7 });
   for (const [x0, x1] of [[H.minX + H.wall, P.minX], [P.maxX, H.maxX - H.wall]]) railedWall(grp, B, K, wallStone, x0, x1, P.seawallZ);
 
@@ -1025,10 +1115,10 @@ function buildPier(K) {
   const ropeCurve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.28, span / 2), new THREE.Vector3(0, 0, span));
   const rope = new THREE.TubeGeometry(ropeCurve, 12, 0.03, 5, false);
   for (const x of [P.minX + 0.05, P.maxX - 0.05]) {
-    for (let z = 37; z <= 64.1; z += span) {
+    for (let z = 37; z <= P.maxZ - 1.9; z += span) {
       B.add(piling, pilingMat, null, [x, 0.8, z], [0, 0, 0], [1, 1.6, 1]);
       B.add(pilingCap, beam, null, [x, 1.63, z]);
-      if (z + span <= 64.1) {
+      if (z + span <= P.maxZ - 1.9) {
         B.add(rope, ropeMat, null, [x, 1.4, z]);
         B.add(rope, ropeMat, null, [x, 1.0, z]);
       }
@@ -1040,7 +1130,7 @@ function buildPier(K) {
   const bollard = new THREE.CylinderGeometry(0.16, 0.2, 0.5, 14);
   const bollardTop = new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   const coil = new THREE.TorusGeometry(0.28, 0.05, 6, 20);
-  for (const [dx, z] of [[-4.4, 39.5], [4.4, 45.5], [-4.4, 51.5], [4.4, 58.5]]) {
+  for (const [dx, z] of [[-3.7, 38.2], [3.7, 44.5], [-3.7, 48.2]]) {
     const x = P.cx + dx;
     B.add(bollard, K.darkSteel, null, [x, y + 0.25, z]);
     B.add(bollardTop, K.darkSteel, null, [x, y + 0.5, z]);
@@ -1058,8 +1148,8 @@ function buildPier(K) {
   const reflect = new THREE.MeshBasicMaterial({ map: glowTexture(palette.sunsetAmber), transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending });
   const reflectGeo = new THREE.PlaneGeometry(2.4, 6);
   for (const sg of [-1, 1]) {
-    for (const z of [40, 46, 52, 58]) {
-      const x = P.cx + sg * 4.75;
+    for (const z of [37.2, 43.4, 47.4]) {
+      const x = P.cx + sg * 4.05;
       B.add(lanternPost, K.darkSteel, null, [x, y + 1.15, z]);
       B.add(housing, K.darkSteel, null, [x, y + 2.5, z], [0, 0, 0], [1, 1, 1]);
       B.add(lampGlass, lampGlow, null, [x, y + 2.5, z]);
@@ -1073,7 +1163,7 @@ function buildPier(K) {
   const slat = new THREE.BoxGeometry(2.3, 0.05, 0.12);
   const benchLeg = new THREE.BoxGeometry(0.06, 0.44, 0.5);
   for (const sg of [-1, 1]) {
-    const base = frame(P.cx + sg * 4.5, y, 56, sg < 0 ? -Math.PI / 2 : Math.PI / 2);
+    const base = frame(P.cx + sg * 3.7, y, PIER_BENCH_Z, sg < 0 ? -Math.PI / 2 : Math.PI / 2);
     for (let i = 0; i < 4; i++) B.add(slat, planks, base, [0, 0.46, -0.2 + i * 0.13]);
     for (let i = 0; i < 3; i++) B.add(slat, planks, base, [0, 0.62 + i * 0.13, -0.32], [-0.2, 0, 0]);
     for (const sx of [-1, 1]) B.add(benchLeg, K.darkSteel, base, [sx, 0.22, 0]);
@@ -1127,8 +1217,8 @@ function buildPier(K) {
   const beacon = new THREE.Group();
   beacon.name = "lighthouse-beam";
   beacon.position.set(lx, lampY, lz);
-  // Indoors the sweep is scaled down so the beam stays inside the boathouse.
-  beacon.scale.setScalar(0.4);
+  // Open-air river pier: full outdoor lighthouse sweep over the water.
+  beacon.scale.setScalar(0.85);
   for (const sg of [-1, 1]) {
     addMesh(beacon, wide, beam1, [sg * 7, -0.6, 0], [0, 0, sg * Math.PI / 2 + sg * 0.035]);
     addMesh(beacon, core, beam2, [sg * 6, -0.4, 0], [0, 0, sg * Math.PI / 2 + sg * 0.03]);
@@ -1332,50 +1422,69 @@ function buildMusicStore(K, M) {
     B.add(deckWin, deckWinMat, null, [x - 0.12, 0.71, -50.989]);
     for (const rx of [-0.17, -0.07]) B.add(reel, M.blackPlastic, null, [x + rx, 0.715, -50.986], [Math.PI / 2, 0, 0]);
   }
-  // Phase 8: Wall of boutique pedals (east wall above amp stacks, no real logos)
-  const pedalBoardX = S.maxX - T - 0.1;
-  boxBetween(grp, walnut, pedalBoardX - 0.05, pedalBoardX + 0.04, 1.95, 3.62, -50.4, -44.6, true);
-  // Warm backlit LED trim above & below the pedal wall
-  const boardLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffbe78").multiplyScalar(1.5), toneMapped: false });
-  B.add(new THREE.BoxGeometry(0.05, 0.04, 5.6), boardLed, null, [pedalBoardX - 0.06, 3.58, -47.5]);
-  B.add(new THREE.BoxGeometry(0.05, 0.04, 5.6), boardLed, null, [pedalBoardX - 0.06, 1.99, -47.5]);
-  const wKnob = new THREE.CylinderGeometry(0.028, 0.028, 0.04, 10);
-  const wSwitch = new THREE.CylinderGeometry(0.026, 0.026, 0.05, 10);
+  // Round 5 Phase 6: Pedals live ONLY in glass display cases (no wall-mounted pedals).
   const ledDot = new THREE.SphereGeometry(0.016, 8, 8);
   const redLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff3b3b").multiplyScalar(2.0), toneMapped: false });
   const amberLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffae33").multiplyScalar(2.0), toneMapped: false });
   const cyanLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e8ff").multiplyScalar(1.9), toneMapped: false });
-  // 1) Big Muff-style brushed-silver trapezoidal fuzz box (3 chunky black knobs, red/black stripes, no logo)
-  const muffBase = frame(pedalBoardX - 0.08, 2.98, -49.65, -Math.PI / 2);
-  B.add(new THREE.BoxGeometry(0.46, 0.56, 0.14), M.brushedAlum, muffBase, [0, 0, 0]);
-  B.add(new THREE.BoxGeometry(0.44, 0.14, 0.02), std({ color: "#b62222", roughness: 0.4 }), muffBase, [0, 0.04, 0.072]);
-  B.add(new THREE.BoxGeometry(0.44, 0.06, 0.02), std({ color: "#141214", roughness: 0.5 }), muffBase, [0, -0.07, 0.072]);
-  for (const kx of [-0.14, 0, 0.14]) B.add(wKnob, M.blackPlastic, muffBase, [kx, 0.18, 0.085], [Math.PI / 2, 0, 0]);
-  B.add(wSwitch, M.chrome, muffBase, [0, -0.18, 0.085], [Math.PI / 2, 0, 0]);
-  B.add(ledDot, redLed, muffBase, [0, 0.24, 0.08]);
-  // 2) Klon-style champagne-gold angled overdrive (3 oxblood knobs, abstract crest emblem, no logo)
-  const klonGold = std({ color: "#d4b06a", metalness: 0.72, roughness: 0.28 });
-  const oxblood = std({ color: "#5e171c", roughness: 0.35 });
-  const klonBase = frame(pedalBoardX - 0.08, 2.98, -48.95, -Math.PI / 2);
-  B.add(new THREE.BoxGeometry(0.42, 0.5, 0.13), klonGold, klonBase, [0, 0, 0]);
-  B.add(new THREE.BoxGeometry(0.18, 0.14, 0.015), std({ color: "#3b2416", roughness: 0.5 }), klonBase, [0, -0.01, 0.068]);
-  for (const kx of [-0.12, 0, 0.12]) B.add(wKnob, oxblood, klonBase, [kx, 0.15, 0.08], [Math.PI / 2, 0, 0]);
-  B.add(wSwitch, M.chrome, klonBase, [0, -0.16, 0.08], [Math.PI / 2, 0, 0]);
-  B.add(ledDot, amberLed, klonBase, [0, 0.08, 0.075]);
-  // 3) 10 more boutique pedals across top & bottom rows
-  const boutiqueColors = ["#38a89d", "#2d7d46", "#e06d53", "#6a4c93", "#e2b23b", "#3a6ea5", "#c0392b", "#ede6d6", "#66cdaa", "#232026"];
-  const wPedalGeo = new THREE.BoxGeometry(0.28, 0.42, 0.11);
+  // Second glass display case (west-center aisle) holding boutique effects pedals
+  boxBetween(grp, walnut, 46.2, 50.4, 0, 0.62, -48.0, -47.0, true);
+  boxBetween(grp, glassMat("#e8f0f6", 0.22), 46.25, 50.35, 0.62, 1.06, -47.96, -47.04, false);
+  boxBetween(grp, K.darkSteel, 46.2, 50.4, 1.04, 1.08, -48.0, -47.0, false);
+  const boutiqueColors = ["#38a89d", "#2d7d46", "#e06d53", "#6a4c93", "#e2b23b", "#3a6ea5", "#c0392b", "#ede6d6", "#66cdaa", "#d4b06a"];
   for (let i = 0; i < 10; i++) {
-    const row = i < 5 ? 0 : 1;
-    const col = i % 5;
-    const pz = row === 0 ? -48.2 + col * 0.68 : -49.7 + col * 0.95;
-    const py = row === 0 ? 2.98 : 2.34;
-    const pMat = std({ color: boutiqueColors[i], roughness: 0.34, metalness: 0.35 });
-    const pb = frame(pedalBoardX - 0.075, py, pz, -Math.PI / 2);
-    B.add(wPedalGeo, pMat, pb, [0, 0, 0]);
-    for (const kx of [-0.07, 0.07]) B.add(wKnob, i % 2 ? M.cream ?? M.brushedAlum : M.blackPlastic, pb, [kx, 0.11, 0.07], [Math.PI / 2, 0, 0]);
-    B.add(wSwitch, M.chrome, pb, [0, -0.12, 0.07], [Math.PI / 2, 0, 0]);
-    B.add(ledDot, i % 3 === 0 ? cyanLed : i % 3 === 1 ? redLed : amberLed, pb, [0, 0.17, 0.065]);
+    const col = i % 5, row = i < 5 ? 0 : 1;
+    const base = frame(46.65 + col * 0.78, 0.65, -47.72 + row * 0.44, 0);
+    B.add(pedal, std({ color: boutiqueColors[i], roughness: 0.34, metalness: 0.35 }), base, [0, 0.035, 0]);
+    for (const kx of [-0.06, 0.06]) B.add(pedalKnob, M.blackPlastic, base, [kx, 0.085, -0.08]);
+    B.add(footswitch, M.chrome, base, [0, 0.09, 0.07]);
+    B.add(ledDot, i % 3 === 0 ? cyanLed : i % 3 === 1 ? redLed : amberLed, base, [0, 0.085, 0.01]);
+  }
+  // Acoustic guitars (spruce tops + mahogany backs) on wall hangers & floor stands
+  const spruceMat = std({ color: "#e5c390", roughness: 0.45 });
+  const mahogMat = std({ color: "#6e3820", roughness: 0.55 });
+  const soundHoleMat = std({ color: "#1a110c", roughness: 0.9 });
+  const acBody = new THREE.CylinderGeometry(0.24, 0.28, 0.12, 16);
+  const acUpper = new THREE.CylinderGeometry(0.18, 0.2, 0.12, 16);
+  const acNeck = new THREE.BoxGeometry(0.06, 0.62, 0.04);
+  const acHole = new THREE.CircleGeometry(0.075, 14);
+  for (const az of [-55.2, -53.6, -52.0]) {
+    const ab = frame(S.minX + T + 0.16, 2.05, az, Math.PI / 2);
+    B.add(acBody, spruceMat, ab, [0, -0.14, 0], [Math.PI / 2, 0, 0]);
+    B.add(acUpper, mahogMat, ab, [0, 0.12, -0.01], [Math.PI / 2, 0, 0]);
+    B.add(acHole, soundHoleMat, ab, [0, 0.02, 0.065]);
+    B.add(acNeck, mahogMat, ab, [0, 0.54, 0]);
+  }
+  // Second drum kit (compact jazz kit) & upright piano + two-tier keyboard stand
+  const jazzShell = std({ color: "#3b5f8a", roughness: 0.35, metalness: 0.2 });
+  B.add(new THREE.CylinderGeometry(0.36, 0.36, 0.42, 16), jazzShell, null, [56.2, 0.42, -56.4], [Math.PI / 2, 0, 0]);
+  B.add(new THREE.CylinderGeometry(0.22, 0.22, 0.16, 14), M.chrome, null, [55.55, 0.72, -56.1]);
+  B.add(new THREE.CylinderGeometry(0.26, 0.26, 0.36, 14), jazzShell, null, [56.85, 0.56, -56.1]);
+  B.add(new THREE.CylinderGeometry(0.28, 0.28, 0.02, 16), M.cymbal, null, [55.4, 1.28, -56.45]);
+  // Upright piano against north-west wall
+  const pianoMat = std({ color: "#1c181a", roughness: 0.25, metalness: 0.1 });
+  boxBetween(grp, pianoMat, 46.2, 48.0, 0, 1.28, -57.1, -56.4, true);
+  boxBetween(grp, std({ color: "#f6f0e6", roughness: 0.3 }), 46.32, 47.88, 0.74, 0.8, -56.4, -56.12, false);
+  boxBetween(grp, pianoMat, 46.7, 47.5, 0, 0.52, -55.85, -55.45, true);
+  // Two-tier keyboard stand with extra synths
+  for (const ky of [0.82, 1.18]) {
+    boxBetween(grp, K.darkSteel, 50.4, 52.0, ky - 0.04, ky, -56.8, -56.3, false);
+    boxBetween(grp, std({ color: "#232028", roughness: 0.4 }), 50.45, 51.95, ky, ky + 0.09, -56.78, -56.34, false);
+    boxBetween(grp, std({ color: "#f4ede0", roughness: 0.3 }), 50.55, 51.85, ky + 0.08, ky + 0.11, -56.5, -56.35, false);
+  }
+  // Abstract music-themed wall posters (geometric shapes only, no band names or logos)
+  const posterSpecs = [
+    [S.maxX - T - 0.06, 2.6, -49.2, -Math.PI / 2, "#d86b52", "#f4e6d2"],
+    [S.maxX - T - 0.06, 2.6, -46.8, -Math.PI / 2, "#3c8d8a", "#f2c572"],
+    [S.maxX - T - 0.06, 2.6, -44.6, -Math.PI / 2, "#6b4c8a", "#f4e6d2"],
+    [49.5, 2.7, S.minZ + T + 0.06, 0, "#d49b4b", "#1e1a22"],
+  ];
+  for (const [px, py, pz, ry, bg, fg] of posterSpecs) {
+    const pf = frame(px, py, pz, ry);
+    B.add(new THREE.BoxGeometry(0.95, 1.3, 0.03), K.darkSteel, pf, [0, 0, 0]);
+    B.add(new THREE.PlaneGeometry(0.84, 1.18), std({ color: bg, roughness: 0.7 }), pf, [0, 0, 0.02]);
+    B.add(new THREE.CircleGeometry(0.24, 18), std({ color: fg, roughness: 0.6 }), pf, [0, 0.14, 0.026]);
+    B.add(new THREE.BoxGeometry(0.56, 0.08, 0.01), std({ color: fg, roughness: 0.6 }), pf, [0, -0.26, 0.026]);
   }
 
   // Phase 8: Brass instruments (saxophone + trumpet) & analog modular synth on the back rack

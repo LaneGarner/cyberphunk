@@ -198,3 +198,119 @@ export function shouldCutawayWall({ head, dir, want, wallBox, margin = CAMERA_MA
   if (!s || s.exit <= 0.05) return false;
   return s.enter > 0.05 && s.enter < Math.max(want, nearComfort);
 }
+
+/** Lowest the orbit camera may sit: a little above the ground under it (hills, steps, decks). */
+export const GROUND_CLEARANCE = 0.45;
+export function cameraAboveGround(cy, groundY, feetY, clearance = GROUND_CLEARANCE) {
+  if (!Number.isFinite(groundY)) return cy;
+  // Ground far above the feet is a wall top or roof edge, which the spring arm handles.
+  const g = Number.isFinite(feetY) ? Math.min(groundY, feetY + 3) : groundY;
+  return Math.max(cy, g + clearance);
+}
+
+// ---------- Fading whatever blocks the view of the figure ----------
+
+export const OCCLUDER_FADE_TO = 0.16;
+export const OCCLUDER_FADE_RATE = 7;
+const OCCLUDER_CELL = 8;
+const OCCLUDER_PAD = 0.35;
+const NEVER_FADE_NAME = /(ground|floor|road|paving|sidewalk|curb|terrain|lawn|grass|water|river|shell-walls|sky)/i;
+
+/**
+ * Whether a mesh may fade out when it blocks the view. Ground, floors, roads, water, roofs
+ * and the walls of a room (those use camera clearance and cutaways) never fade, so you can
+ * never see through the floor. `name` is the mesh's own name; `excluded` marks room shells.
+ */
+export function isFadeableOccluder({ name = "", box, excluded = false }) {
+  if (excluded || !box) return false;
+  if (NEVER_FADE_NAME.test(name)) return false;
+  const sx = box.maxX - box.minX;
+  const sy = box.height - (box.minY ?? 0);
+  const sz = box.maxZ - box.minZ;
+  if (!(sx > 0 || sz > 0) || !(sy > 0)) return false;
+  // Flat slabs (floors, paths, pads, decks) stay put.
+  if (sy < 0.4 && Math.max(sx, sz) > 2) return false;
+  if (sx > 14 || sz > 14 || sy > 16) return false;
+  return true;
+}
+
+/** Eases an opacity toward its target and settles exactly on it (no pop at either end). */
+export function stepFade(opacity, target, dt, { reducedMotion = false, rate = OCCLUDER_FADE_RATE } = {}) {
+  if (reducedMotion) return target;
+  const next = opacity + (target - opacity) * (1 - Math.exp(-rate * dt));
+  return Math.abs(next - target) < 0.004 ? target : next;
+}
+
+/**
+ * Keeps a spatial grid of fadeable occluders (each { box, ... }) and, each frame, fades the
+ * ones crossing the rays from the camera to the figure's head and chest, easing them back
+ * once clear. Only grid cells around those rays (plus anything still faded) are checked.
+ * update() returns the items whose opacity changed this frame.
+ */
+export function createOccluderFader(entries, { fadeTo = OCCLUDER_FADE_TO, cell = OCCLUDER_CELL, pad = OCCLUDER_PAD } = {}) {
+  const items = entries.filter((e) => isFadeableOccluder(e));
+  for (const it of items) it.opacity = 1;
+  const grid = new Map();
+  const key = (ix, iz) => ix * 73856093 + iz * 19349663;
+  items.forEach((it, idx) => {
+    const b = it.box;
+    for (let ix = Math.floor(b.minX / cell); ix <= Math.floor(b.maxX / cell); ix++) {
+      for (let iz = Math.floor(b.minZ / cell); iz <= Math.floor(b.maxZ / cell); iz++) {
+        const k = key(ix, iz);
+        let list = grid.get(k);
+        if (!list) grid.set(k, (list = []));
+        list.push(idx);
+      }
+    }
+  });
+  const faded = new Set();
+  const stamp = new Int32Array(items.length);
+  const hitMark = new Uint8Array(items.length);
+  let frame = 0;
+  const changed = [];
+  return {
+    items,
+    /** head and chest are figure points, cam the camera; skip (e.g. far zoom, shots) clears all. */
+    update({ head, chest = head, cam, dt, reducedMotion = false, skip = false }) {
+      frame++;
+      changed.length = 0;
+      const touched = [];
+      if (!skip) {
+        const minX = Math.min(head[0], chest[0], cam[0]) - pad;
+        const maxX = Math.max(head[0], chest[0], cam[0]) + pad;
+        const minZ = Math.min(head[2], chest[2], cam[2]) - pad;
+        const maxZ = Math.max(head[2], chest[2], cam[2]) + pad;
+        for (let ix = Math.floor(minX / cell); ix <= Math.floor(maxX / cell); ix++) {
+          for (let iz = Math.floor(minZ / cell); iz <= Math.floor(maxZ / cell); iz++) {
+            const list = grid.get(key(ix, iz));
+            if (!list) continue;
+            for (const idx of list) {
+              if (stamp[idx] === frame) continue;
+              stamp[idx] = frame;
+              const b = items[idx].box;
+              hitMark[idx] = segmentHitsBox(head, cam, b, pad) || segmentHitsBox(chest, cam, b, pad) ? 1 : 0;
+              touched.push(idx);
+            }
+          }
+        }
+      }
+      for (const idx of faded) {
+        if (stamp[idx] !== frame) {
+          stamp[idx] = frame;
+          hitMark[idx] = 0;
+          touched.push(idx);
+        }
+      }
+      for (const idx of touched) {
+        const it = items[idx];
+        const target = hitMark[idx] ? fadeTo : 1;
+        if (it.opacity === target) continue;
+        it.opacity = stepFade(it.opacity, target, dt, { reducedMotion });
+        if (it.opacity < 1) faded.add(idx);
+        else faded.delete(idx);
+        changed.push(it);
+      }
+      return changed;
+    },
+  };
+}

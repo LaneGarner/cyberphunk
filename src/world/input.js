@@ -12,6 +12,7 @@ import {
   isMoveAction,
 } from "./keys.js";
 import { createTapCadence, resetTapCadence } from "./motion.js";
+import { prefersGoofy } from "./view.js";
 
 const keyTracker = createKeyTracker({ isMac: isMacPlatform(globalThis.navigator) });
 
@@ -27,6 +28,14 @@ export const input = {
   touchFastDrop: false,          // ground point from click/tap: { x, z }
   tapCadence: createTapCadence(), // recent ground clicks/taps, for click-to-walk speed
 };
+
+/**
+ * Left/right movement steering after the goofy setting: keyboard turns and strafes and
+ * the touch stick's x swap when goofy is on. Camera look and menus never pass through here.
+ */
+export function steerX(x, goofy = prefersGoofy()) {
+  return goofy && x ? -x : x;
+}
 
 // Latest figure position per frame (mutated in place, read lazily by the debug view).
 export const worldState = { realm: "city", place: null, x: 0, y: 0, z: 0 };

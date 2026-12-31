@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { concreteTexture } from "./textures.js";
-import { PIZZERIA, SHOP, CLUB, STATION, PIER, PAWN } from "./spaces.js";
+import { ROOFTOP, PIZZERIA, SHOP, CLUB, STATION, PIER, PAWN } from "./spaces.js";
 import { NEW_SPACES } from "./spaces-new.js";
 import { BAY_W, FLOOR_H, Buckets, getBuildingKit } from "./buildings.js";
 
@@ -17,57 +17,45 @@ import { BAY_W, FLOOR_H, Buckets, getBuildingKit } from "./buildings.js";
 const box = (minX, maxX, minZ, maxZ) => ({ minX, maxX, minZ, maxZ });
 const inset = (b, t) => box(b.minX + t, b.maxX - t, b.minZ + t, b.maxZ - t);
 
-const ROOFTOP_SHELL = { box: box(5, 37.6, 13.4, 30.6), height: 9.5, wall: 0.4, door: { side: "minX", from: 19.6, to: 24.4, height: 3.6 }, style: "brick", floor: true };
-const STATION_SHELL = { box: box(38, 66.4, -19, 19), height: 10.5, wall: 0.4, door: { side: "minX", from: -15, to: -9.5, height: 4.2 }, style: "concrete", floor: true, ownEnds: true };
-const PIER_SHELL = { box: box(PIER.hall.minX, PIER.hall.maxX, PIER.hall.minZ, PIER.hall.maxZ), height: 21, wall: PIER.hall.wall, door: { side: "minZ", from: -26.5, to: -21.5, height: 4.2 }, style: "stone" };
+const STATION_SHELL = { box: box(38, 66.4, -16.4, 16.4), height: 10.5, wall: 0.4, door: { side: "minX", from: -15, to: -9.5, height: 4.2 }, style: "concrete", floor: true, ownEnds: true };
 const PIZZERIA_SHELL = { box: PIZZERIA.shell, height: PIZZERIA.height, wall: PIZZERIA.wall, door: { side: "minZ", from: PIZZERIA.doorMinX, to: PIZZERIA.doorMaxX, height: PIZZERIA.doorHeight }, style: "brick" };
 
-// Train tunnels: closed annexes either end of the hall that the train runs into.
-const TUNNEL = { minX: 59.8, maxX: 66.4, reach: STATION.trackMaxZ + 0.4, height: 9.5, open: { minX: 60.2, maxX: 66, minY: 3.4, maxY: 8.8 } };
+// Track openings in both hall end walls: the loop train runs straight through the hall.
+const TUNNEL = { open: { minX: 60.2, maxX: 66, minY: 3.4, maxY: 8.8 } };
 
 export const SHELL_SPECS = {
-  rooftop: ROOFTOP_SHELL,
   pizzeria: PIZZERIA_SHELL,
   "elevated-train-platform": STATION_SHELL,
-  "pier-lighthouse": PIER_SHELL,
   ...Object.fromEntries(Object.entries(NEW_SPACES).filter(([, s]) => s.shell).map(([slug, s]) => [slug, s.shell])),
 };
 
 export const SPACE_INTERIORS = {
-  rooftop: inset(ROOFTOP_SHELL.box, ROOFTOP_SHELL.wall),
   pizzeria: PIZZERIA.room,
   ...Object.fromEntries(Object.entries(NEW_SPACES).map(([slug, s]) => [slug, s.interior])),
   "record-shop": box(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.maxZ),
   "underground-club": box(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.maxZ),
   "elevated-train-platform": inset(STATION_SHELL.box, STATION_SHELL.wall),
-  "pier-lighthouse": inset(PIER_SHELL.box, PIER_SHELL.wall),
   "music-store": box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ),
 };
 
 // Roof height of each space's building (y, from street level).
 export const SPACE_CEILINGS = {
-  rooftop: ROOFTOP_SHELL.height,
   pizzeria: PIZZERIA.height,
   ...Object.fromEntries(Object.entries(NEW_SPACES).filter(([, s]) => s.ceiling != null).map(([slug, s]) => [slug, s.ceiling])),
   "record-shop": SHOP.height,
   "underground-club": CLUB.height,
   "elevated-train-platform": STATION_SHELL.height,
-  "pier-lighthouse": PIER_SHELL.height,
   "music-store": PAWN.height,
 };
 
 export const SPACE_EXTENTS = {
-  rooftop: [ROOFTOP_SHELL.box],
+  rooftop: [box(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ)],
   pizzeria: [PIZZERIA.shell],
   ...Object.fromEntries(Object.entries(NEW_SPACES).map(([slug, s]) => [slug, s.extents])),
   "record-shop": [box(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.maxZ + 1.6)],
   "underground-club": [box(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.entryMaxZ)],
-  "elevated-train-platform": [
-    STATION_SHELL.box,
-    box(TUNNEL.minX, TUNNEL.maxX, STATION_SHELL.box.maxZ, TUNNEL.reach),
-    box(TUNNEL.minX, TUNNEL.maxX, -TUNNEL.reach, STATION_SHELL.box.minZ),
-  ],
-  "pier-lighthouse": [PIER_SHELL.box],
+  "elevated-train-platform": [STATION_SHELL.box],
+  "pier-lighthouse": [box(PIER.minX - 0.6, PIER.maxX + 0.6, PIER.rampMinZ, PIER.maxZ + 0.6)],
   "music-store": [box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ + 0.6)],
 };
 
@@ -119,19 +107,11 @@ function stationExtraSlabs() {
     const zIn = sg * (b.maxZ - t);
     const zOut = sg * b.maxZ;
     const [w0, w1] = [Math.min(zIn, zOut), Math.max(zIn, zOut)];
-    // Hall end wall, with the track opening into the tunnel
+    // Hall end wall, with the track opening the loop train runs through
     out.push(slab(b.minX, o.minX, w0, w1, 0, H));
     out.push(slab(o.minX, o.maxX, w0, w1, 0, o.minY));
     out.push(slab(o.minX, o.maxX, w0, w1, o.maxY, H, false));
     out.push(slab(o.maxX, b.maxX, w0, w1, 0, H));
-    // Tunnel annex: two side walls, an end cap and a roof
-    const a0 = Math.min(sg * b.maxZ, sg * TUNNEL.reach);
-    const a1 = Math.max(sg * b.maxZ, sg * TUNNEL.reach);
-    out.push(slab(TUNNEL.minX, TUNNEL.minX + t, a0, a1, 0, TUNNEL.height));
-    out.push(slab(TUNNEL.maxX - t, TUNNEL.maxX, a0, a1, 0, TUNNEL.height));
-    const c0 = sg > 0 ? TUNNEL.reach - t : -TUNNEL.reach;
-    out.push(slab(TUNNEL.minX, TUNNEL.maxX, c0, c0 + t, 0, TUNNEL.height));
-    out.push({ ...slab(TUNNEL.minX, TUNNEL.maxX, a0, a1, TUNNEL.height, TUNNEL.height + 0.3, false), roof: "fixed" });
   }
   return out;
 }

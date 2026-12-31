@@ -871,9 +871,9 @@ export function buildLaneGuitarRack(scale = 7.2) {
   const slotGap = 0.45;
   const slots = [-slotGap, 0, slotGap];
   const frameHalfW = slotGap + 0.27;
-  const tilt = -0.065;
+  const tilt = -0.24;
   const tailBottomY = 0.135;
-  const guitarZ0 = 0.045;
+  const guitarZ0 = 0.065;
 
   // ---- Matte black Hercules-style A-frame rack stand ----
   const stand = new THREE.Group();
@@ -911,16 +911,15 @@ export function buildLaneGuitarRack(scale = 7.2) {
     addMesh(stand, new THREE.CylinderGeometry(0.022, 0.022, 0.3, 12), pad, [sx, 0.096, -0.04], [0, 0, Math.PI / 2]);
   }
 
-  // Upper rear neck rail (strictly behind guitars at z = -0.085) + 3 padded U-shaped neck yokes
-  const yokeY = 0.69;
-  addMesh(stand, new THREE.CylinderGeometry(0.014, 0.014, railW, 10), tube, [0, yokeY, -0.085], [0, 0, Math.PI / 2]);
+  // Upper rear neck rail (tilted back to match Hercules-style lean) + 3 padded U-shaped neck yokes
+  const yokeY = 0.66;
+  const yokeZ = -0.145;
+  addMesh(stand, new THREE.CylinderGeometry(0.014, 0.014, railW, 10), tube, [0, yokeY, yokeZ], [0, 0, Math.PI / 2]);
   for (const sx of slots) {
-    // Rear yoke bracket + padded back stop (front at z = -0.004, strictly behind guitar neck/body)
-    addMesh(stand, new THREE.BoxGeometry(0.088, 0.032, 0.072), tube, [sx, yokeY, -0.048]);
-    addMesh(stand, new THREE.BoxGeometry(0.092, 0.034, 0.016), pad, [sx, yokeY, -0.012]);
-    // Flanking padded yoke forks (at x = sx +/- 0.046, outside neck half-width 0.026)
+    addMesh(stand, new THREE.BoxGeometry(0.088, 0.032, 0.072), tube, [sx, yokeY, yokeZ + 0.036]);
+    addMesh(stand, new THREE.BoxGeometry(0.092, 0.034, 0.016), pad, [sx, yokeY, yokeZ + 0.072]);
     for (const side of [-1, 1]) {
-      addMesh(stand, new THREE.BoxGeometry(0.016, 0.03, 0.055), pad, [sx + side * 0.046, yokeY, 0.014]);
+      addMesh(stand, new THREE.BoxGeometry(0.016, 0.03, 0.055), pad, [sx + side * 0.046, yokeY, yokeZ + 0.098]);
     }
   }
 

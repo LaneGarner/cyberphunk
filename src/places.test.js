@@ -8,6 +8,11 @@ import { spaceColliders } from "./world/spaces.js";
 import { mapTargets } from "./mapData.js";
 
 const PLACEHOLDERS = ["rooftop", "noodle-alley", "record-shop"];
+// Stacked places (the rooftop on the pizzeria roof, the pool on the gym roof) are told apart
+// by feet height: street-level spaces at 0, raised ones just above their minimum height.
+const level = (s) => (s.bounds.minY == null ? 0 : s.bounds.minY + 1);
+// Two places stack when one sits wholly above the other.
+const stacked = (A, B) => (A.maxY != null && B.minY != null && A.maxY <= B.minY) || (B.maxY != null && A.minY != null && B.maxY <= A.minY);
 
 test("declares the 17 current spaces as built", () => {
   assert.equal(spaces.length, 18);
@@ -52,6 +57,7 @@ test("space bounds never overlap and centres sit at least 24 units apart", () =>
       const A = a.bounds;
       const B = b.bounds;
       const overlap = A.minX < B.maxX && A.maxX > B.minX && A.minZ < B.maxZ && A.maxZ > B.minZ;
+      if (stacked(A, B)) continue;
       assert.ok(!overlap, `${a.slug} overlaps ${b.slug}`);
       const d = Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]);
       assert.ok(d >= 20, `${a.slug} and ${b.slug} only ${d.toFixed(1)} apart`);
@@ -73,8 +79,8 @@ test("parses every supported ?place= link", () => {
 
 test("finds the built space at its centre and spawn", () => {
   for (const s of builtSpaces) {
-    assert.equal(placeAt(s.center[0], s.center[1], spaces), s.slug);
-    assert.equal(placeAt(s.spawn[0], s.spawn[1], spaces), s.slug);
+    assert.equal(placeAt(s.center[0], s.center[1], spaces, level(s)), s.slug);
+    assert.equal(placeAt(s.spawn[0], s.spawn[1], spaces, level(s)), s.slug);
   }
   assert.equal(placeAt(0, 0, spaces), null);
   assert.equal(placeAt(0, 28, spaces), null);
@@ -82,24 +88,24 @@ test("finds the built space at its centre and spawn", () => {
 
 // World positions after moving every space into its building.
 const EXPECTED = {
-  rooftop: { center: [-67, 16.6], entrance: [-91.6, 16.6] },
-  pizzeria: { center: [-71, -31], entrance: [-71, -41.5] },
-  "record-shop": { center: [-81.4, -73], entrance: [-90, -73] },
+  rooftop: { center: [-73, -25], entrance: [-89, -12.5] },
+  pizzeria: { center: [-68, -25], entrance: [-57.5, -25] },
+  "record-shop": { center: [-73, 81], entrance: [-73, 89.6] },
   "underground-club": { center: [73, -78], entrance: [73, -91.4] },
-  "elevated-train-platform": { center: [100, -17.7], entrance: [112.25, -37.1] },
-  "pier-lighthouse": { center: [-128, 69.4], entrance: [-128, 92.4] },
-  "music-store": { center: [81.4, 24], entrance: [91, 24] },
-  "coffee-shop": { center: [61, 14.5], entrance: [63.1, 5.2] },
-  gym: { center: [73, 83], entrance: [73, 93] },
-  library: { center: [-22, -114.5], entrance: [-42, -114.5] },
-  "juice-bar": { center: [-61, 61], entrance: [-53.2, 61] },
-  "farmers-market": { center: [24, 125], entrance: [24, 146.5] },
-  "vegetable-garden": { center: [-33.5, 63.75], entrance: [-33.5, 72] },
-  "rooftop-pool": { center: [115, 65], entrance: [103.2, 65] },
-  "the-boardwalk": { center: [-76, 120], entrance: [-76, 146.5] },
-  greenbelt: { center: [0, -135], entrance: [0, -146.5] },
-  "recording-studio": { center: [122, -81], entrance: [122, -93.4] },
-  "music-hall": { center: [-125, -82], entrance: [-125, -93.4] },
+  "elevated-train-platform": { center: [74, -20.2], entrance: [86.25, -39.6] },
+  "pier-lighthouse": { center: [-119, 147], entrance: [-119, 140.6] },
+  "music-store": { center: [24, 81], entrance: [24, 90.6] },
+  "coffee-shop": { center: [76, 17.5], entrance: [78.1, 8.2] },
+  gym: { center: [76, -125], entrance: [76, -112] },
+  library: { center: [-24, 116.5], entrance: [-41, 116.5] },
+  "juice-bar": { center: [-81, 114], entrance: [-81, 106.2] },
+  "farmers-market": { center: [24, 121.5], entrance: [5.4, 121.8] },
+  "vegetable-garden": { center: [-114, -117], entrance: [-114, -108.75] },
+  "rooftop-pool": { center: [76, -125], entrance: [64.2, -125] },
+  "the-boardwalk": { center: [-73, 133.5], entrance: [-54, 126.5] },
+  greenbelt: { center: [-122, 91.5], entrance: [-110, 53.5] },
+  "recording-studio": { center: [-81, -73], entrance: [-81, -85.4] },
+  hall: { center: [-125, -82], entrance: [-125, -93.4] },
 };
 
 test("place detection works at every space's new building position", () => {
@@ -107,12 +113,12 @@ test("place detection works at every space's new building position", () => {
     const e = EXPECTED[s.slug];
     assert.ok(Math.abs(s.center[0] - e.center[0]) < 1e-9 && Math.abs(s.center[1] - e.center[1]) < 1e-9, `${s.slug} centre ${s.center}`);
     assert.ok(Math.abs(s.entrance[0] - e.entrance[0]) < 1e-9 && Math.abs(s.entrance[1] - e.entrance[1]) < 1e-9, `${s.slug} entrance ${s.entrance}`);
-    assert.equal(placeAt(...e.center, spaces), s.slug);
+    assert.equal(placeAt(...e.center, spaces, level(s)), s.slug);
     // Just outside the doorway you are back in the city.
     assert.equal(placeAt(...e.entrance, spaces), null, `${s.slug} entrance`);
     // For relocated legacy spaces, the old open-air spot is no longer this space.
     if (Math.hypot(s.design.center[0] - s.center[0], s.design.center[1] - s.center[1]) > 1) {
-      assert.notEqual(placeAt(...s.design.center, spaces), s.slug, `${s.slug} old position still detected`);
+      assert.notEqual(placeAt(...s.design.center, spaces, level(s)), s.slug, `${s.slug} old position still detected`);
     }
   }
   for (const st of [[26, 20], [-26, 22], [-24, -24], [26, -22]]) assert.equal(placeAt(...st, spaces), null);
@@ -122,7 +128,7 @@ test("deep links land inside each space", () => {
   for (const s of builtSpaces) {
     const { place } = parsePlace(`?place=${s.slug}`, spaces);
     const space = spaces.find((x) => x.slug === place);
-    assert.equal(placeAt(space.spawn[0], space.spawn[1], spaces), s.slug);
+    assert.equal(placeAt(space.spawn[0], space.spawn[1], spaces, level(space)), s.slug);
   }
 });
 

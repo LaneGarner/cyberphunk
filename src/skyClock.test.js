@@ -122,3 +122,130 @@ test("place URLs keep the ?time override", () => {
   assert.equal(placeUrl("https://x.test/?time=21:30&place=rooftop", null), "/?time=21:30");
   assert.equal(placeUrl("https://x.test/?realm=hidden&time=06:15", "hidden"), "/?time=06:15&place=hidden");
 });
+
+// ---------- Round 5 Phase 4: time setting, sun, stars and clouds ----------
+
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+const weather = await import("./world/weather.js");
+const { buildCitySky, CLOUD_COUNT, cloudCoverage } = await import("./world/timeOfDay.js");
+
+test("time setting: night -> day -> local each take effect immediately (no longer stuck on night)", () => {
+  const { setTimeSetting, effectiveTimeOverride, subscribeEnvSettings, TIME_STORAGE_KEY } = weather;
+  const clock = new Date(2026, 5, 15, 2, 0); // the visitor's own clock reads 02:00 (night)
+  const skyNow = () => skyForDate(clock, effectiveTimeOverride("", undefined, undefined, clock));
+  let heard = 0;
+  const off = subscribeEnvSettings(() => heard++);
+
+  setTimeSetting("night");
+  const night = skyNow();
+  assert.equal(night.phase, "night");
+  assert.equal(night.stars, 1);
+  assert.ok(night.sunDir[1] < 0);
+
+  setTimeSetting("day");
+  const day = skyNow();
+  assert.equal(day.phase, "day", `day preset gave ${day.phase} at minute ${day.minutes}`);
+  assert.ok(day.sunDir[1] > 0.5 && day.stars === 0 && day.glow < 0.15, "sun up, no stars, lights low");
+  assert.ok(day.sunIntensity > night.sunIntensity * 4 && day.fog[0] > night.fog[0], "lights and fog follow");
+
+  for (const [choice, phase] of [["dawn", "dawn"], ["golden", "golden"], ["dusk", "dusk"], ["night", "night"], ["day", "day"]]) {
+    setTimeSetting(choice);
+    assert.equal(skyNow().phase, phase, choice);
+    for (const month of [0, 3, 6, 9]) {
+      const d = new Date(2026, month, 15, 2, 0);
+      assert.equal(skyForDate(d, effectiveTimeOverride("", undefined, undefined, d)).phase, phase, `${choice} in month ${month}`);
+    }
+  }
+
+  setTimeSetting("local");
+  const live = skyNow();
+  assert.equal(effectiveTimeOverride(""), null);
+  assert.equal(live.minutes, minutesOfDay(clock), "live clock again");
+  assert.equal(store.get(TIME_STORAGE_KEY), "local");
+  assert.ok(heard >= 5, "every switch notifies the sky clock");
+  off();
+});
+
+test("time setting: the saved choice reloads, and ?time= never locks out a manual switch", async () => {
+  store.set(weather.TIME_STORAGE_KEY, "day");
+  const fresh = await import("./world/weather.js?reload=1");
+  assert.equal(fresh.getEnvSettings().timeSetting, "day", "saved setting reloads");
+  assert.equal(fresh.effectiveTimeOverride(""), 13 * 60);
+  // A ?time= link pins the sky on arrival...
+  assert.equal(fresh.effectiveTimeOverride("?time=03:00"), at(3));
+  // ...until the visitor picks a time, even the one already saved.
+  fresh.setTimeSetting("day");
+  assert.equal(fresh.effectiveTimeOverride("?time=03:00"), 13 * 60);
+  fresh.setTimeSetting("night");
+  assert.equal(skyForDate(JUNE, fresh.effectiveTimeOverride("?time=12:00")).phase, "night");
+  fresh.setTimeSetting("local");
+  assert.equal(fresh.effectiveTimeOverride("?time=03:00"), null);
+});
+
+test("daytime sun rises, crosses the sky and sets; its disc shows only while it is up", () => {
+  for (const date of [JUNE, DEC]) {
+    const sun = sunTimes(date);
+    const el = noonElevation(date);
+    const morning = skyAt(sun.sunrise + 60, sun, el);
+    const noon = skyAt((sun.sunrise + sun.sunset) / 2, sun, el);
+    const evening = skyAt(sun.sunset - 60, sun, el);
+    const night = skyAt(sun.sunset + 240, sun, el);
+    for (const s of [morning, noon, evening]) {
+      assert.ok(s.sunDir[1] > 0, "sun above the horizon by day");
+      assert.equal(s.sunDisc, 1);
+    }
+    assert.ok(noon.sunDir[1] > morning.sunDir[1] && noon.sunDir[1] > evening.sunDir[1], "highest at midday");
+    const az = (s) => Math.atan2(s.sunDir[2], s.sunDir[0]);
+    assert.ok(Math.abs(az(morning) - az(evening)) > 1.5, "moves across the sky");
+    assert.equal(night.sunDisc, 0);
+    assert.ok(night.daylight === 0 && noon.daylight === 1);
+  }
+});
+
+test("stars only at night: none whenever the sun is up, full in the dark, smooth between", () => {
+  const sun = sunTimes(JUNE);
+  const el = noonElevation(JUNE);
+  let prev = skyAt(0, sun, el).stars;
+  for (let m = 0; m < 1440; m++) {
+    const s = skyAt(m, sun, el);
+    if (s.sunDir[1] > 0.12) assert.equal(s.stars, 0, `stars at minute ${m}`);
+    assert.ok(Math.abs(s.stars - prev) < 0.05, `stars pop at ${m}`);
+    prev = s.stars;
+  }
+  assert.equal(skyAt(at(2), sun, el).stars, 1);
+  const rig = buildCitySky();
+  rig.apply(skyAt(at(13), sun, el));
+  assert.equal(rig.stars.visible, false, "star field off in daylight");
+  rig.apply(skyAt(at(2), sun, el));
+  assert.equal(rig.stars.visible, true);
+  assert.equal(rig.stars.material.uniforms.uOpacity.value, 1);
+});
+
+test("soft drifting cloud cards: instanced in the sky rig, eased coverage, drift, sky-tinted", () => {
+  const rig = buildCitySky();
+  const { clouds } = rig;
+  assert.ok(clouds.mesh.isInstancedMesh);
+  assert.equal(clouds.mesh.count, CLOUD_COUNT);
+  assert.ok(rig.group.children.includes(clouds.mesh));
+  assert.ok(cloudCoverage(0) > 0, "a few soft clouds even on a clear day");
+  assert.ok(cloudCoverage(0.9) > cloudCoverage(0.45) && cloudCoverage(1) === 1);
+  clouds.setCoverage(cloudCoverage(0.9));
+  let prev = clouds.coverage;
+  const rot0 = clouds.mesh.rotation.y;
+  for (let i = 0; i < 600; i++) {
+    clouds.update(1 / 60);
+    assert.ok(clouds.coverage - prev < 0.02, "coverage eases in, no pop");
+    prev = clouds.coverage;
+  }
+  assert.ok(clouds.coverage > cloudCoverage(0.9) - 0.05);
+  assert.ok(clouds.mesh.rotation.y > rot0, "drifts");
+  const r = clouds.mesh.rotation.y;
+  clouds.update(1 / 60, true);
+  assert.equal(clouds.mesh.rotation.y, r, "holds still under reduced motion");
+  const sun = sunTimes(JUNE);
+  rig.apply(skyAt(at(13), sun, noonElevation(JUNE)));
+  const dayLit = clouds.uniforms.uLit.value.r;
+  rig.apply(skyAt(at(2), sun, noonElevation(JUNE)));
+  assert.ok(clouds.uniforms.uLit.value.r < dayLit * 0.5, "clouds dim at night");
+});

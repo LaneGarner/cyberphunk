@@ -7,6 +7,8 @@ import * as THREE from "three";
 // - Soft edge foam along banks & docks
 // - Interactive expanding swim/paddleboard ripples around the player
 // - Quality uniform (uQuality: 0 cheap mobile, 1 full desktop) & reduced-motion support
+// - Downstream flow (river, creek, swimming hole): surface waves and foam streaks drift with
+//   the current; under reduced motion the streaks hold still
 
 export const WATER_PRESETS = {
   river: { shallow: "#216b7e", deep: "#0b2436", foam: "#d7e8ec", neon: "#ff9e66", caustics: 0.0, waveScale: 0.22, opacity: 0.92 },
@@ -29,7 +31,16 @@ export function createSharedWaterUniforms() {
   };
 }
 
-export function createWaterMaterial(kind = "river", shared = createSharedWaterUniforms()) {
+/** Flow uniforms: mode 0 still, 1 river (south down the west edge, then east), 2 creek (+z), 3 swimming hole (-x). */
+export function flowUniforms(flow = null) {
+  return {
+    uFlowMode: { value: flow?.mode ?? 0 },
+    uFlowSpeed: { value: flow?.speed ?? 0 },
+    uFlowBend: { value: new THREE.Vector2(flow?.bendX ?? 0, flow?.bendZ ?? 0) },
+  };
+}
+
+export function createWaterMaterial(kind = "river", shared = createSharedWaterUniforms(), { flow = null } = {}) {
   const p = WATER_PRESETS[kind] ?? WATER_PRESETS.river;
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -49,6 +60,7 @@ export function createWaterMaterial(kind = "river", shared = createSharedWaterUn
       uCaustics: { value: p.caustics },
       uWaveScale: { value: p.waveScale },
       uOpacity: { value: p.opacity },
+      ...flowUniforms(flow),
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -75,6 +87,9 @@ export function createWaterMaterial(kind = "river", shared = createSharedWaterUn
       uniform float uCaustics;
       uniform float uWaveScale;
       uniform float uOpacity;
+      uniform float uFlowMode;
+      uniform float uFlowSpeed;
+      uniform vec2 uFlowBend;
       varying vec3 vWorldPos;
       varying vec2 vUv;
 
@@ -85,7 +100,20 @@ export function createWaterMaterial(kind = "river", shared = createSharedWaterUn
 
       void main() {
         float t = uTime * mix(1.0, 0.25, uReducedMotion);
-        vec2 wp = vWorldPos.xz * uWaveScale;
+
+        // Downstream direction for this pixel
+        vec2 flowDir = vec2(0.0);
+        if (uFlowMode > 0.5 && uFlowMode < 1.5) {
+          float southness = smoothstep(uFlowBend.y - 4.0, uFlowBend.y + 4.0, vWorldPos.z);
+          float westness = 1.0 - smoothstep(uFlowBend.x - 4.0, uFlowBend.x + 4.0, vWorldPos.x);
+          flowDir = normalize(vec2(southness, 1.0 - southness * (1.0 - westness)));
+        } else if (uFlowMode > 1.5 && uFlowMode < 2.5) {
+          flowDir = vec2(0.0, 1.0);
+        } else if (uFlowMode > 2.5) {
+          flowDir = vec2(-1.0, 0.0);
+        }
+        float flowT = uTime * (1.0 - uReducedMotion) * uFlowSpeed;
+        vec2 wp = (vWorldPos.xz - flowDir * flowT) * uWaveScale;
 
         // Dual scrolling wave normal perturbation
         float w1 = wave(wp + vec2(t * 0.28, -t * 0.19), t);
@@ -132,6 +160,16 @@ export function createWaterMaterial(kind = "river", shared = createSharedWaterUn
         float foamEdge = (1.0 - smoothstep(0.0, 0.065 + 0.02 * w1, edge)) * 0.42;
         float splashFoam = max(0.0, rRing) * 0.45;
         col = mix(col, uFoam, clamp(foamEdge + splashFoam, 0.0, 0.75));
+
+        // Foam streaks drifting downstream with the current
+        if (uFlowMode > 0.5) {
+          vec2 across = vec2(-flowDir.y, flowDir.x);
+          float a = dot(vWorldPos.xz, flowDir) - flowT * 2.4;
+          float c = dot(vWorldPos.xz, across);
+          float lanes = smoothstep(0.8, 1.0, sin(c * 1.6 + sin(a * 0.11) * 1.8) * 0.5 + 0.5);
+          float dashes = smoothstep(0.45, 1.0, sin(a * 0.75 + c * 0.37) * 0.5 + 0.5);
+          col = mix(col, uFoam, lanes * dashes * (0.16 + 0.08 * uQuality));
+        }
 
         gl_FragColor = vec4(col, uOpacity);
       }

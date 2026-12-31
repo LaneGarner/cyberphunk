@@ -5,6 +5,15 @@ import { ZOOM } from "./motion.js";
 
 const STORAGE_KEY = "cyberphunk:view";
 const FOLLOW_STORAGE_KEY = "cyberphunk:followCamera";
+export const GOOFY_STORAGE_KEY = "cyberphunk:goofy";
+
+function loadGoofy() {
+  try {
+    return globalThis.localStorage?.getItem(GOOFY_STORAGE_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
 
 function loadFollowCamera() {
   try {
@@ -22,7 +31,7 @@ function loadFirstPerson() {
   }
 }
 
-let snapshot = { firstPerson: loadFirstPerson(), followCamera: loadFollowCamera(), canZoomIn: true, canZoomOut: true };
+let snapshot = { firstPerson: loadFirstPerson(), followCamera: loadFollowCamera(), goofy: loadGoofy(), canZoomIn: true, canZoomOut: true };
 const listeners = new Set();
 
 function update(patch) {
@@ -67,6 +76,22 @@ export function setFollowCamera(on) {
 
 export const toggleFollowCamera = () => setFollowCamera(!snapshot.followCamera);
 
+/** Goofy-footed steering: left and right movement swap (camera look and menus do not). */
+export const prefersGoofy = () => snapshot.goofy;
+
+export function setGoofy(on) {
+  const val = Boolean(on);
+  try {
+    globalThis.localStorage?.setItem(GOOFY_STORAGE_KEY, val ? "on" : "off");
+  } catch {
+    // storage may be unavailable; the choice still holds for this visit
+  }
+  update({ goofy: val });
+}
+
+/** Re-reads the saved goofy choice (a new visit). */
+export const reloadGoofy = () => update({ goofy: loadGoofy() });
+
 export function reportZoomLimits(canZoomIn, canZoomOut) {
   update({ canZoomIn, canZoomOut });
 }
@@ -95,6 +120,29 @@ export function effectiveMaxPitch(dist, maxPitch) {
   const t = Math.min(1, (dist - 125) / 220);
   const farMax = Math.max(maxPitch, 1.52);
   return maxPitch + (farMax - maxPitch) * t;
+}
+
+// Past this distance the upward look eases out, so zoomed-out, star-globe and map views
+// keep the old floor (the follow pitch) and never tip away from the island.
+export const LOOK_UP_NEAR = 40;
+export const LOOK_UP_FAR = 90;
+
+/** Lowest pitch allowed at a zoom distance: the full look-up close in, the follow floor far out. */
+export function effectiveMinPitch(dist, minPitch, followPitch) {
+  if (minPitch >= followPitch || dist <= LOOK_UP_NEAR) return minPitch;
+  if (dist >= LOOK_UP_FAR) return followPitch;
+  const t = Math.min(1, (dist - LOOK_UP_NEAR) / (LOOK_UP_FAR - LOOK_UP_NEAR));
+  return minPitch + (followPitch - minPitch) * t;
+}
+
+/**
+ * Splits a camera pitch into the orbit pitch the camera sits at and an upward tilt of the
+ * view. Above `floor` it is a plain orbit; below it the camera stays at the floor (low,
+ * just above eye level) and the extra turns into looking up.
+ */
+export function splitFollowPitch(pitch, floor) {
+  if (pitch >= floor) return { orbit: pitch, tilt: 0 };
+  return { orbit: floor, tilt: floor - pitch };
 }
 
 /** Dynamic near/far planes to avoid z-fighting and clipping when zoomed thousands of units out. */

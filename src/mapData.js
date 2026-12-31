@@ -3,11 +3,11 @@
 // default camera, which looks from +z toward -z.
 
 import { cameraConfig, playerConfig, spaces, stages } from "./config.js";
-import { BACKSTAGE, BACKSTAGE_GAP, BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
+import { BACKSTAGE, BACKSTAGE_GAP, BASKETBALL_COURT, BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, PARK_WEST, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
 
-// The map covers every block of the walkable city out to the ring road's outer sidewalk
-// (past it the ground fades to black).
-export const MAP_RADIUS = 165;
+// The round map covers every place in the walkable city, out to the pier and the corner
+// gardens by the river (past the edge the ground fades to black).
+export const MAP_RADIUS = 200;
 export const RECORD_RADIUS = 15;
 export const ROAD_RING = (RECORD_RING[0] + RECORD_RING[1]) / 2;
 export const ROAD_RING_WIDTH = RECORD_RING[1] - RECORD_RING[0];
@@ -22,32 +22,33 @@ export const MAP_RESERVED = RESERVED_SITES.filter((s) => s.kind !== "park" && !s
 export const MAP_WATER = PADDLE_ROUTE.map(({ minX, maxX, minZ, maxZ }) => ({ minX, maxX, minZ, maxZ }));
 /** Fountains as small water circles (the park one also shows its paved plaza). */
 export const MAP_FOUNTAINS = FOUNTAINS.map(({ id, x, z, radius, plaza = null }) => ({ id, x, z, radius, plaza }));
-/** The basketball half court's painted pad inside the east park. */
+/** The basketball half court's painted pad in my space. */
 export const MAP_COURT = { ...COURT.surface };
 
 // Plain names for the detailed map, with the side each label sits on so neighbours don't collide.
 const SPACE_LABELS = {
-  rooftop: { name: "Rooftop", side: "below" },
-  pizzeria: { name: "Pizzeria", side: "above" },
-  "record-shop": { name: "Record Shop", side: "right" },
-  "underground-club": { name: "Club", side: "above" },
-  "elevated-train-platform": { name: "Train", side: "above" },
-  "pier-lighthouse": { name: "Pier", side: "below" },
-  "music-store": { name: "Music Store", side: "left" },
-  "recording-studio": { name: "Recording Studio", side: "right" },
-  "music-hall": { name: "Music Hall", side: "left" },
-  "coffee-shop": { name: "Coffee Shop", side: "right" },
-  gym: { name: "Gym", side: "below" },
-  library: { name: "Library", side: "below" },
-  "juice-bar": { name: "Juice Bar", side: "left" },
-  "farmers-market": { name: "Market", side: "below" },
-  "vegetable-garden": { name: "Garden", side: "left" },
-  "rooftop-pool": { name: "Roof Pool", side: "right" },
+  rooftop: { name: "rooftop", side: "below" },
+  pizzeria: { name: "pizzeria", side: "above" },
+  "record-shop": { name: "record shop", side: "right" },
+  "underground-club": { name: "club", side: "above" },
+  "elevated-train-platform": { name: "train", side: "above" },
+  "pier-lighthouse": { name: "pier", side: "below" },
+  "music-store": { name: "music store", side: "left" },
+  "recording-studio": { name: "recording studio", side: "right" },
+  hall: { name: "hall", side: "left" },
+  "coffee-shop": { name: "coffee shop", side: "right" },
+  gym: { name: "gym", side: "below" },
+  library: { name: "library", side: "below" },
+  "juice-bar": { name: "juice bar", side: "left" },
+  "farmers-market": { name: "market", side: "below" },
+  "vegetable-garden": { name: "garden", side: "left" },
+  "rooftop-pool": { name: "roof pool", side: "right" },
   "the-boardwalk": { name: "the boardwalk", side: "below" },
-  greenbelt: { name: "Greenbelt", side: "above" },
+  greenbelt: { name: "greenbelt", side: "above" },
 };
 
-const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
+// Map jumps keep their own raised view of the record, apart from the low follow angle.
+const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: 0.4 };
 
 // Per-stage clear landing offsets (local to stage center) on the record-facing side,
 // facing the instruments with matching camera yaw.
@@ -81,6 +82,9 @@ function stageTarget(st) {
   };
 }
 
+/** Camera yaw that puts the camera straight behind a figure facing `facing`. */
+export const behind = (facing) => facing + Math.PI;
+
 function spaceTarget(s) {
   const label = SPACE_LABELS[s.slug] ?? { name: s.name, side: "below" };
   return {
@@ -91,10 +95,14 @@ function spaceTarget(s) {
     at: s.center,
     box: s.bounds,
     side: label.side,
+    // Same spot as a ?place= deep link: just inside the entrance, facing in (or toward the
+    // main feature outdoors), with the camera behind the figure.
     land: s.spawn,
-    // Same as a ?place= deep link: the space's spawn, default facing, and its remembered
-    // view or the place start view.
-    facing: Math.PI,
+    // Stacked places (a rooftop over a room) land on their own level.
+    landLevel: s.bounds.minY ?? 0,
+    entrance: s.entrance,
+    facing: s.facing,
+    cameraYaw: behind(s.facing),
     place: s.slug,
     memoryKey: s.slug,
     view: null,
@@ -104,7 +112,7 @@ function spaceTarget(s) {
 const record = {
   id: "record",
   kind: "record",
-  name: "Record",
+  name: "record",
   color: null,
   at: [0, 0],
   box: null,
@@ -116,20 +124,73 @@ const record = {
   view: RECORD_VIEW,
 };
 
-const backstage = {
+const towards = ([fx, fz], [x, z]) => Math.atan2(fx - x, fz - z);
+
+/**
+ * Outdoor landmarks that are not spaces of their own but are clickable map places with
+ * ?place= deep links: spawn just inside the entrance, facing the main feature.
+ */
+function landmark({ id, name, color, box, side, entrance, land, feature, view }) {
+  const facing = towards(feature, land);
+  return {
+    id,
+    slug: id,
+    kind: "landmark",
+    name,
+    color,
+    at: [(box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2],
+    box,
+    side,
+    land,
+    entrance,
+    facing,
+    cameraYaw: behind(facing),
+    place: null,
+    memoryKey: "city",
+    view: { ...view, yaw: behind(facing) },
+  };
+}
+
+const backstage = landmark({
   id: "backstage",
-  kind: "landmark",
-  name: "Backstage",
+  name: "backstage",
   color: "#ffd166",
-  at: [0, (BACKSTAGE.minZ + BACKSTAGE.maxZ) / 2],
   box: BACKSTAGE,
   side: "above",
+  entrance: [0, BACKSTAGE.maxZ + 2],
   land: [0, BACKSTAGE_GAP.z],
-  facing: Math.PI,
-  place: null,
-  memoryKey: "city",
-  view: { dist: 24, yaw: 0, pitch: 0.36 },
-};
+  feature: [0, BACKSTAGE.minZ],
+  view: { dist: 24, pitch: 0.36 },
+});
+
+const court = landmark({
+  id: "basketball-court",
+  name: "basketball court",
+  color: "#e8a85a",
+  box: BASKETBALL_COURT,
+  side: "below",
+  entrance: [(COURT.surface.minX + COURT.surface.maxX) / 2, BASKETBALL_COURT.maxZ + 2],
+  land: [(COURT.surface.minX + COURT.surface.maxX) / 2, COURT.surface.maxZ - 2],
+  feature: [COURT.rim.x, COURT.rim.z],
+  view: { dist: 16, pitch: 0.32 },
+});
+
+const PARK_FOUNTAIN = FOUNTAINS.find((f) => f.kind === "park");
+const park = landmark({
+  id: "park",
+  name: "park",
+  color: "#7fb069",
+  box: PARK_WEST,
+  side: "below",
+  entrance: [-24.5, PARK_WEST.minZ - 2],
+  land: [-24.5, PARK_WEST.minZ + 2.5],
+  feature: [PARK_FOUNTAIN.x, PARK_FOUNTAIN.z],
+  view: { dist: 18, pitch: 0.34 },
+});
+
+/** Landmarks reachable by ?place= links (slug -> map target). */
+export const MAP_LANDMARKS = [backstage, court, park];
+export const landmarkBySlug = (slug) => MAP_LANDMARKS.find((t) => t.slug === slug) ?? null;
 
 // Reading order top to bottom, then left to right, so Tab follows the map.
 function byReadingOrder(a, b) {
@@ -138,7 +199,7 @@ function byReadingOrder(a, b) {
 
 export const mapTargets = [
   record,
-  backstage,
+  ...MAP_LANDMARKS,
   ...stages.map(stageTarget).sort(byReadingOrder),
   ...spaces.filter((s) => s.status === "built").map(spaceTarget).sort(byReadingOrder),
 ];
@@ -184,15 +245,15 @@ export function mapPercent(x, z) {
 export function resolveMapLabels(targets, { zoom = 1, currentId = null, mapPx = 560 } = {}) {
   const z = Math.max(0.75, zoom);
   const px = Math.max(240, mapPx);
+  const normSide = (s) => (s === "above" ? "top" : s === "below" ? "bottom" : s || "right");
   const priority = (t) => (t.id === currentId ? 0 : t.kind === "record" ? 1 : t.kind === "stage" ? 2 : 3);
   const ordered = [...targets].sort((a, b) => priority(a) - priority(b));
   const placed = [];
   const result = {};
-  const pad = (2.5 / px) * 100 / z;
-  const dotR = Math.max(1.15, (6.5 / px) * 100 / z);
-  const gap = Math.max(dotR + 0.55, (9.5 / px) * 100 / z);
+  const pad = (5.0 / px) * 100 / z;
+  const dotR = Math.max(1.25, (7.5 / px) * 100 / z);
+  const gap = Math.max(dotR + 0.8, (12.0 / px) * 100 / z);
 
-  // Every target dot is an obstacle so labels never overlap any dot on the map.
   const dotBoxes = targets.map((t) => {
     const [lx, ly] = mapPercent(t.at[0], t.at[1]);
     return { id: t.id, x0: lx - dotR, x1: lx + dotR, y0: ly - dotR, y1: ly + dotR };
@@ -209,16 +270,18 @@ export function resolveMapLabels(targets, { zoom = 1, currentId = null, mapPx = 
 
   for (const t of ordered) {
     const [left, top] = mapPercent(t.at[0], t.at[1]);
-    const text = t.label ?? t.name;
-    const w = Math.min(28, ((text.length * 6.5 + 14) / px) * 100 / z);
-    const h = (18 / px) * 100 / z;
-    const sides = [t.side || "right", opp[t.side] || "left", "top", "bottom"];
+    const baseText = (t.label ?? t.name).toLowerCase();
+    const text = t.id === currentId ? baseText + " · here" : baseText;
+    const w = Math.min(44, ((text.length * 9.0 + 26) / px) * 100 / z);
+    const h = (26 / px) * 100 / z;
+    const pref = normSide(t.side);
+    const sides = [...new Set([pref, opp[pref], "top", "bottom", "right", "left"])];
     let chosen = null;
     for (const s of sides) {
       const box = boxFor(left, top, w, h, s);
       if (box.x0 < 1 || box.x1 > 99 || box.y0 < 1 || box.y1 > 99) continue;
       if (placed.some((p) => hits(box, p, pad))) continue;
-      if (dotBoxes.some((d) => hits(box, d, 0.15))) continue;
+      if (dotBoxes.some((d) => hits(box, d, 0.3))) continue;
       chosen = { side: s, box, hidden: false };
       break;
     }
@@ -226,7 +289,7 @@ export function resolveMapLabels(targets, { zoom = 1, currentId = null, mapPx = 
       placed.push(chosen.box);
       result[t.id] = { side: chosen.side, hidden: false, box: chosen.box };
     } else {
-      result[t.id] = { side: t.side || "right", hidden: true, box: null };
+      result[t.id] = { side: pref, hidden: true, box: null };
     }
   }
   return result;

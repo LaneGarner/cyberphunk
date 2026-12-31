@@ -149,6 +149,56 @@ function curtainMaterial(uniforms) {
   });
 }
 
+// Guitar basin outline in the fountain's own frame, as shape points (x, -z): the neck runs
+// toward -z. Lower and upper bouts are circles (radius r and 0.78 r, 1.25 r apart) meeting
+// at the waist; the neck (half width n) runs out to the head at distance L.
+function guitarOutline(f, inset = 0) {
+  const r = f.radius - inset;
+  const r2 = f.radius * 0.78 - inset;
+  const d = f.radius * 1.25;
+  const n = 0.55 - inset;
+  const hn = 0.85 - inset;
+  const L = f.length - inset;
+  const neckEnd = f.length - 1.6;
+  const a = (d * d + r * r - r2 * r2) / (2 * d);
+  const h = Math.sqrt(Math.max(r * r - a * a, 0.01));
+  const pts = [];
+  const arc = (cx, cz, rad, from, to, steps = 18) => {
+    for (let i = 0; i <= steps; i++) {
+      const t = from + ((to - from) * i) / steps;
+      pts.push([cx + Math.cos(t) * rad, cz + Math.sin(t) * rad]);
+    }
+  };
+  const waist = Math.atan2(-a, h);
+  arc(0, 0, r, waist, Math.PI - waist, 28);
+  const up = Math.atan2(d - a, -h);
+  const neckA = Math.PI + Math.acos(Math.min(1, n / r2));
+  arc(0, -d, r2, up, neckA, 12);
+  pts.push([-n, -neckEnd], [-hn, -neckEnd], [-hn, -L], [hn, -L], [hn, -neckEnd], [n, -neckEnd]);
+  arc(0, -d, r2, 3 * Math.PI - neckA, 2 * Math.PI + Math.atan2(d - a, h), 12);
+  return pts.map(([x, z]) => new THREE.Vector2(x, -z));
+}
+
+function buildGuitarBasin(g, f, { stone, darkStone, basinWater, glowMat, add }) {
+  const outer = guitarOutline(f);
+  const inner = guitarOutline(f, 0.34);
+  const shape = new THREE.Shape(outer);
+  shape.holes.push(new THREE.Path(inner));
+  const wallGeo = new THREE.ExtrudeGeometry(shape, { depth: FOUNTAIN_WALL, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 1 });
+  wallGeo.rotateX(-Math.PI / 2);
+  add(g, wallGeo, stone, 0, 0, 0);
+  const pool = () => {
+    const geo = new THREE.ShapeGeometry(new THREE.Shape(inner));
+    geo.rotateX(-Math.PI / 2);
+    return geo;
+  };
+  add(g, pool(), darkStone, 0, 0.06, 0, { cast: false });
+  add(g, pool(), basinWater, 0, WATER_Y, 0, { cast: false }).name = "fountain-water";
+  add(g, new THREE.PlaneGeometry(f.radius * 1.8, f.radius * 1.8), glowMat, 0, WATER_Y + 0.01, 0, { cast: false, rotX: -Math.PI / 2 }).renderOrder = 2;
+  // Sound hole: a dark stone ring round the jet.
+  add(g, new THREE.TorusGeometry(f.radius * 0.42, 0.07, 6, 28), darkStone, 0, WATER_Y + 0.03, 0, { rotX: Math.PI / 2 });
+}
+
 /** Meshes for every fountain plus the shared animation uniforms. */
 export function buildFountains(glow, uniforms = createFountainUniforms()) {
   const grp = new THREE.Group();
@@ -176,6 +226,20 @@ export function buildFountains(glow, uniforms = createFountainUniforms()) {
     const g = new THREE.Group();
     g.name = `fountain-${f.id}`;
     g.position.set(f.x, 0, f.z);
+    if (f.shape === "guitar") {
+      g.rotation.y = Math.atan2(-f.neck[0], -f.neck[1]);
+      buildGuitarBasin(g, f, { stone, darkStone, basinWater, glowMat, add });
+      const tiers = tierLayout(f);
+      add(g, new THREE.CylinderGeometry(0.22, 0.34, f.height - 0.2, 12), stone, 0, (f.height - 0.2) / 2, 0);
+      tiers.forEach((t) => {
+        add(g, new THREE.CylinderGeometry(t.r, t.r * 0.35, 0.36, 28), stone, 0, t.y - 0.18, 0);
+        add(g, new THREE.CircleGeometry(t.r - 0.08, 28), bowlWater, 0, t.y + 0.012, 0, { cast: false, rotX: -Math.PI / 2 });
+        const drop = t.y - WATER_Y - 0.02;
+        add(g, new THREE.CylinderGeometry(t.r + 0.02, t.r + 0.1, drop, 40, 1, true), curtain, 0, WATER_Y + drop / 2, 0, { cast: false }).renderOrder = 3;
+      });
+      grp.add(g);
+      continue;
+    }
     // The visible octagon: apothem f.radius, flat sides on the axes (matches the colliders).
     const outerR = f.radius / Math.cos(Math.PI / 8);
     const wallT = 0.34;

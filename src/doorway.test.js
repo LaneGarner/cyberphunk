@@ -10,11 +10,16 @@ const DT = 1 / FPS;
  * Mirrors CityScene: one stable place drives the URL, roofs, audio and the camera memory
  * key. Counts every change of place and of camera mode (memory key).
  */
-function harness(start) {
+// Feet height for walking a space's doorway: stacked places (the rooftop on the pizzeria,
+// the pool on the gym) are told apart by height, so their doorways are walked up at their level.
+const level = (s) => (s.bounds.minY == null ? 0 : s.bounds.minY + 1);
+
+function harness(start, y = 0) {
   const tracker = createPlaceTracker(spaces);
-  tracker.sync(start[0], start[1], -Infinity);
+  tracker.sync(start[0], start[1], -Infinity, y);
   const h = {
     tracker,
+    y,
     time: 0,
     place: tracker.place,
     memoryKey: tracker.place || "city",
@@ -22,7 +27,7 @@ function harness(start) {
     cameraChanges: 0,
     step(x, z) {
       h.time += DT;
-      if (tracker.update(x, z, h.time)) h.publish(tracker.place);
+      if (tracker.update(x, z, h.time, h.y)) h.publish(tracker.place);
     },
     publish(place) {
       h.changedAt = h.time;
@@ -32,8 +37,9 @@ function harness(start) {
       if (key !== h.memoryKey) h.cameraChanges++;
       h.memoryKey = key;
     },
-    jump(x, z) {
-      const place = tracker.sync(x, z, h.time);
+    jump(x, z, y = 0) {
+      h.y = y;
+      const place = tracker.sync(x, z, h.time, y);
       h.place = place;
       h.memoryKey = place || "city";
     },
@@ -77,7 +83,7 @@ test("doorway geometry: every built space has an entrance outside and a spawn in
   assert.ok(builtSpaces.length >= 8);
   for (const s of builtSpaces) {
     assert.equal(placeAt(s.entrance[0], s.entrance[1], spaces), null, `${s.slug} entrance`);
-    assert.equal(placeAt(s.spawn[0], s.spawn[1], spaces), s.slug, `${s.slug} spawn`);
+    assert.equal(placeAt(s.spawn[0], s.spawn[1], spaces, level(s)), s.slug, `${s.slug} spawn`);
   }
 });
 
@@ -85,7 +91,7 @@ test("doorway: walking slowly back and forth over every threshold changes place 
   const slow = playerConfig.walkSpeed * 0.15;
   for (const s of builtSpaces) {
     const d = doorway(s);
-    const h = harness(d.outside);
+    const h = harness(d.outside, level(s));
     walk(h, d.outside, along(d, -0.05), playerConfig.walkSpeed);
     assert.equal(h.place, null, s.slug);
     // Dither on the threshold, never fully committing either way.
@@ -109,7 +115,7 @@ test("doorway: walking slowly back and forth over every threshold changes place 
 test("doorway: full crossings in and out change place and camera exactly once each", () => {
   for (const s of builtSpaces) {
     const d = doorway(s);
-    const h = harness(d.outside);
+    const h = harness(d.outside, level(s));
     for (let i = 0; i < 4; i++) {
       const before = h.placeChanges;
       walk(h, d.outside, d.inside, playerConfig.walkSpeed);
@@ -128,7 +134,7 @@ test("doorway: full crossings in and out change place and camera exactly once ea
 test("doorway: a jittery slow walk across the threshold is one change", () => {
   for (const s of builtSpaces) {
     const d = doorway(s);
-    const h = harness(d.outside);
+    const h = harness(d.outside, level(s));
     // Creep from 2 units outside to 2 units inside with a ±0.6 sway along the doorway.
     const frames = 4 * FPS * 8;
     for (let i = 0; i <= frames; i++) {
@@ -143,7 +149,7 @@ test("doorway: a jittery slow walk across the threshold is one change", () => {
 test("doorway: the cooldown holds the place briefly after a change", () => {
   const s = builtSpaces[0];
   const d = doorway(s);
-  const h = harness(d.outside);
+  const h = harness(d.outside, level(s));
   walk(h, d.outside, along(d, DOORWAY.enterMargin + 0.2), playerConfig.runSpeed * 3);
   assert.equal(h.place, s.slug);
   const enteredAt = h.changedAt;
@@ -166,7 +172,7 @@ test("doorway: map jumps sync the place at once and never bounce", () => {
   assert.equal(h.place, null);
   for (const s of builtSpaces) {
     // Jump into the space: the place is set immediately, with no change event to follow.
-    h.jump(...s.spawn);
+    h.jump(...s.spawn, level(s));
     assert.equal(h.place, s.slug);
     assert.equal(h.memoryKey, s.slug);
     const changes = h.placeChanges;
@@ -180,7 +186,7 @@ test("doorway: map jumps sync the place at once and never bounce", () => {
   }
   // A jump right next to a doorway (inside the hysteresis band) holds its synced place.
   const d = doorway(builtSpaces[0]);
-  h.jump(...along(d, 0.1));
+  h.jump(...along(d, 0.1), level(builtSpaces[0]));
   assert.equal(h.place, builtSpaces[0].slug);
   idle(h, along(d, -0.3), 1);
   assert.equal(h.place, builtSpaces[0].slug, "within the exit margin the place holds");

@@ -35,16 +35,17 @@ test("the map shows every fountain, the court, and keeps scenery off the buildin
   for (const f of MAP_FOUNTAINS) assert.ok(Math.hypot(f.x, f.z) < MAP_RADIUS - 10, `${f.id} off the map`);
   assert.ok(MAP_FOUNTAINS.some((f) => f.plaza), "the park fountain's plaza is not on the map");
   assert.deepEqual(rectOnly(MAP_COURT), rectOnly(COURT.surface));
-  assert.ok(MAP_PARKS.length === 2 && MAP_PARKS.some((p) => p.id === "park-west") && MAP_PARKS.some((p) => p.id === "park-east"));
+  // One public park in the town square's front row (the old east park is the music store's lot now).
+  assert.ok(MAP_PARKS.length === 1 && MAP_PARKS.some((p) => p.id === "park-west"));
   const towers = towerFootprints(buildingAABBs.filter((b) => !SCENERY_COLLIDERS.has(b)), []);
   for (const b of SCENERY_COLLIDERS) assert.ok(!towers.includes(b));
 });
 
-test("the map lists the record, the four stages and the 17 built spaces once", () => {
+test("the map lists the record, the backstage, court and park, the four stages and the 17 built spaces once", () => {
   assert.equal(spaces.length, 18);
   assert.equal(stages.length, 4);
-  assert.equal(mapTargets.length, 2 + stages.length + spaces.length);
-  assert.equal(mapTargets.filter((t) => t.kind === "landmark").length, 1);
+  assert.equal(mapTargets.length, 4 + stages.length + spaces.length);
+  assert.deepEqual(mapTargets.filter((t) => t.kind === "landmark").map((t) => t.id).sort(), ["backstage", "basketball-court", "park"]);
   assert.equal(mapTargets.filter((t) => t.kind === "stage").length, 4);
   assert.equal(mapTargets.filter((t) => t.kind === "record").length, 1);
   assert.equal(new Set(mapTargets.map((t) => t.id)).size, mapTargets.length);
@@ -61,9 +62,10 @@ test("space jumps land on the deep-link spawn and inside the space", () => {
     assert.deepEqual(t.land, space.spawn);
     assert.equal(t.place, space.slug);
     assert.equal(t.memoryKey, space.slug);
-    assert.equal(placeAt(t.land[0], t.land[1], spaces), space.slug);
     const [x, z] = t.land;
-    const floor = groundHeightAt(x, z) + playerConfig.stepHeight;
+    const y = groundHeightAt(x, z, t.landLevel + 1);
+    assert.equal(placeAt(x, z, spaces, y), space.slug);
+    const floor = y + playerConfig.stepHeight;
     assert.ok(!buildingAABBs.some((b) => b.height > floor && x > b.minX - 0.3 && x < b.maxX + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3), `${t.id} lands in something solid`);
   }
 });

@@ -8,7 +8,7 @@ import { builtSpaces, cameraConfig, playerConfig } from "./config.js";
 // Same camera placement as the rig's follow camera.
 function cameraAt(space, view, portrait) {
   const [x, z] = space.spawn;
-  const g = groundHeightAt(x, z);
+  const g = groundHeightAt(x, z, (space.bounds.minY ?? 0) + 1);
   const headY = g + 1.2 * playerConfig.scale;
   const want = Math.max(CAMERA_MIN_GAP, view.dist * (portrait ? 1.18 : 1));
   const clear = clearOrbit({ head: [x, headY, z], yaw: view.yaw, pitch: view.pitch, dist: want, boxes: buildingAABBs, maxPitch: cameraConfig.maxPitch });

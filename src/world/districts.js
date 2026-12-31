@@ -23,8 +23,8 @@ import {
   parkTreeTrunk,
 } from "./cityLayout.js";
 
-// Meshes for the two south parks (varied lawn, winding paths, swaying trees, a railed pool,
-// the basketball half court), the market square, the street lamps, trees and benches.
+// Meshes for the public park (varied lawn, winding paths, swaying trees, a railed pool),
+// the basketball half court in my space, the market square, the street lamps, trees and benches.
 // (Past the city edge there is no skyline any more: the ground fades to black and the void
 // holds only the 2022 stars.) Repeated props are instanced; every geometry, material and
 // texture lives on a mesh under the returned groups so disposeObject() frees them. `glow`
@@ -262,8 +262,8 @@ function parkShrubs(grp, sway) {
     if (parkPathDistance(x, z) < PATH_WIDTH / 2 + 0.6) return false;
     if (FOUNTAINS.some((f) => Math.hypot(f.x - x, f.z - z) < (f.plaza ?? f.radius) + 0.8)) return false;
     const s = COURT.surface;
-    if (x > s.minX - 1 && x < s.maxX + 1.5 && z > 56.5 && z < s.maxZ + 0.6) return false;
-    if (x > COURT.gap.minX - 1 && x < COURT.gap.maxX + 1 && z < 58.5) return false;
+    if (x > s.minX - 1 && x < s.maxX + 1.5 && z > s.minZ - 1.5 && z < s.maxZ + 0.6) return false;
+    if (x > COURT.gap.minX - 1 && x < COURT.gap.maxX + 1 && z < COURT.gap.z + 1.1) return false;
     if (x > POOL.minX - 1 && x < POOL.maxX + 1 && z > POOL.minZ - 1 && z < POOL.maxZ + 1) return false;
     return !PARK_BENCHES.some(([bx, bz]) => Math.hypot(bx - x, bz - z) < 1.6);
   });

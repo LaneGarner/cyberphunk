@@ -1,7 +1,9 @@
 import React, { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { palette } from "./config.js";
 import { loadDestinationAudio, prefetchDestinationAudio } from "./audio/engine.js";
-import { LOOP_HALF_X, LOOP_HALF_Z, TRAIN_STATIONS } from "./world/loopTrain.js";
+import { TRAIN_STATIONS } from "./world/loopTrain.js";
+import { cityRides } from "./world/rides.js";
+import { LOOP_PATH } from "./world/cityLayout.js";
 import { buildingAABBs, spaceExtents } from "./world/city.js";
 import { SCENERY_COLLIDERS } from "./world/cityLayout.js";
 import { handleModalKey, input, registerCommand, registerEscape, resetInput, worldState } from "./world/input.js";
@@ -104,8 +106,8 @@ const CitySketch = memo(function CitySketch({ detail, zoomed = false, figureRef,
         </mask>
       </defs>
       {/* Monochrome Tesla-style minimap with soft faded edges (!detail) and minimalist full map (detail) */}
-      <g clipPath={`url(#${clipId})`} mask={!detail ? `url(#${clipId}-mask)` : undefined}>
-        <circle r={MAP_RADIUS} fill={detail ? "#111216" : "#0a0b0d"} />
+      <g clipPath={detail ? undefined : `url(#${clipId})`} mask={!detail ? `url(#${clipId}-mask)` : undefined}>
+        {detail ? <rect x={-MAP_RADIUS} y={-MAP_RADIUS} width={2 * MAP_RADIUS} height={2 * MAP_RADIUS} fill="#111216" /> : <circle r={MAP_RADIUS} fill="#0a0b0d" />}
         <g fill="#ffffff" opacity={detail ? 0.045 : 0.07}>
           {MAP_BLOCKS.map((b) => (
             <rect key={b.id} {...rectOf(b)} />
@@ -185,14 +187,14 @@ const CitySketch = memo(function CitySketch({ detail, zoomed = false, figureRef,
             />
           ))}
         <g className="map-train-loop">
-          <rect x={-LOOP_HALF_X} y={-LOOP_HALF_Z} width={LOOP_HALF_X * 2} height={LOOP_HALF_Z * 2} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.3" strokeDasharray="5 4" />
+          <polygon points={LOOP_PATH.map(([x, z]) => `${x},${z}`).join(" ")} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.3" strokeDasharray="5 4" />
           {TRAIN_STATIONS.map((st) => (
             <circle key={st.id} cx={st.x} cy={st.z} r="2.6" fill="#ffffff" opacity={0.65} />
           ))}
         </g>
       </g>
       {detail ? (
-        <circle r={MAP_RADIUS} fill="none" stroke="#ffffff" strokeOpacity={0.22} strokeWidth={1 * INK} />
+        <rect x={-MAP_RADIUS} y={-MAP_RADIUS} width={2 * MAP_RADIUS} height={2 * MAP_RADIUS} fill="none" stroke="#ffffff" strokeOpacity={0.18} strokeWidth={1 * INK} />
       ) : (
         <circle r={MAP_RADIUS - 0.8 * INK} fill="none" stroke="#ffffff" strokeOpacity={0.34} strokeWidth={1.6 * INK} />
       )}
@@ -220,7 +222,8 @@ function PlaceButton({ target, current, layout, onPick }) {
       prefetchDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
     }, 150);
   };
-  const side = layout?.side ?? target.side;
+  const rawSide = layout?.side ?? target.side;
+  const side = rawSide === "top" ? "above" : rawSide === "bottom" ? "below" : rawSide;
   const hidden = Boolean(layout?.hidden);
   const style = { left: `${left}%`, top: `${top}%` };
   if (target.kind === "stage") {
@@ -394,14 +397,14 @@ export function CityMap({ rigRef, reducedMotion, onJump }) {
       >
         <div className="map-panel">
           <header className="map-header">
-            <h2 id={titleId} className="map-title">
-              City map
-            </h2>
-            <button type="button" className="map-close" aria-label="Close map" onClick={closeMap}>
+            <button type="button" className="map-close" aria-label="close map" onClick={closeMap}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
                 <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
               </svg>
             </button>
+            <h2 id={titleId} className="map-title">
+              map
+            </h2>
           </header>
           <div
             className="map-board"
@@ -415,9 +418,54 @@ export function CityMap({ rigRef, reducedMotion, onJump }) {
               <ul className="map-places" aria-label="Places">
                 {(() => {
                   const layouts = resolveMapLabels(mapTargets, { zoom: mapZoom, currentId, mapPx: typeof window !== "undefined" ? Math.min(620, Math.max(280, window.innerWidth - 64)) : 560 });
-                  return mapTargets.map((t) => (
-                    <PlaceButton key={t.id} target={t} current={currentId === t.id} layout={layouts[t.id]} onPick={pick} />
-                  ));
+                  return (
+                    <>
+                      {mapTargets.map((t) => (
+                        <PlaceButton key={t.id} target={t} current={currentId === t.id} layout={layouts[t.id]} onPick={pick} />
+                      ))}
+                {cityRides.vehicles
+                  .filter((v) => v.kind === "ebike" || v.kind === "scooter")
+                  .map((v) => {
+                    const [vl, vt] = mapPercent(v.x, v.z);
+                    const label = v.kind === "ebike" ? "e-bike" : "scooter";
+                    return (
+                      <li key={v.id} className="map-vehicle-item">
+                        <button
+                          type="button"
+                          className="map-vehicle"
+                          style={{ left: `${vl}%`, top: `${vt}%` }}
+                          aria-label={`jump to ${label}`}
+                          title={label}
+                          onClick={() =>
+                            pick({
+                              id: v.id,
+                              name: label,
+                              kind: "vehicle",
+                              at: [v.x, v.z],
+                              landing: { x: v.x - 1.6, z: v.z - 1.6, y: 0, facing: v.yaw ?? 0 },
+                            })
+                          }
+                        >
+                          {v.kind === "ebike" ? (
+                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                              <circle cx="6" cy="17" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                              <circle cx="18" cy="17" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                              <path d="M6 17L10.5 9.5H15L18 17M10.5 9.5L13.5 17M9 7.5h3.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          ) : (
+                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                              <circle cx="6.5" cy="17.5" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                              <circle cx="17.5" cy="17.5" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                              <path d="M6.5 17.5H15L17 7.5H14.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+
+                    </>
+                  );
                 })()}
               </ul>
             </div>

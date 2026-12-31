@@ -6,29 +6,30 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors, VINYL_RADIUS, VINYL_TOP } from "./city.js";
-import { carryOnPlatform, carryTarget, platformDt } from "./movingPlatform.js";
-import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
+import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, stepTonearm, SPACE_SITES, spaceLocal, spaceInteriors, spaceCeilings, VINYL_RADIUS, VINYL_TOP, tonearmCapsule } from "./city.js";
+import { carryOnPlatform, carryTarget, platformDt, platformVelocity, pushOutOfCapsule } from "./movingPlatform.js";
+import { aboveCeiling } from "./collision.js";
+import { createOccluderFader, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
 import { cappedPixelRatio, isCoarsePointer, shadowExtentForDistance } from "./frameBudget.js";
-import { stepTrainBoarding, trainStateAt, createSmartTrainScheduler } from "./loopTrain.js";
+import { stepTrainBoarding, trainStateAt, createSmartTrainScheduler, TRAIN_RIDER_Y } from "./loopTrain.js";
 import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
-import { applySkyLights, setSrgb } from "./timeOfDay.js";
+import { applySkyLights, cloudCoverage, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
-import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
+import { ROOFTOP, STATION, trainZAt, inListeningBooth } from "./spaces.js";
 import { createElevatorController } from "./rooftopPool.js";
-import { cityRides } from "./rides.js";
+import { cityRides, riderPose, rideMeshOrigin } from "./rides.js";
 import { buildPaddleboardMesh, sharedWaterUniforms } from "./waterway.js";
 import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
-import { createSpaceInteractions } from "./spaceInteractions.js";
-import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack } from "../audio/engine.js";
-import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, registerContextAction } from "./input.js";
-import { commandFor } from "./keys.js";
+import { createSpaceInteractions, leaveAreaActivities , isNearInteractionSpot } from "./spaceInteractions.js";
+import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack, getMixBands } from "../audio/engine.js";
+import { createClubLights } from "./clubLights.js";
+import { setPlayKeyIntercept, resetInput, registerEscape, registerContextAction } from "./input.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { buildStarGlobe } from "./starGlobe.js";
 import { detectHiddenRoom } from "./hiddenRooms.js";
@@ -40,9 +41,9 @@ import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
 import { prefersFollowCamera, prefersFirstPerson } from "./view.js";
 import { intro } from "./intro.js";
-import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageBand, playerConfig } from "../config.js";
+import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageBand, playerConfig, cameraConfig } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
-import { placeAt, createPlaceTracker, isInside } from "../places.js";
+import { placeAt, createPlaceTracker, isInside, capPlacesAtCeilings, streetExitFor } from "../places.js";
 import { smoothstep } from "../mix.js";
 import { listener, loadDestinationAudio } from "../audio/engine.js";
 
@@ -84,9 +85,9 @@ export const CITY_SHOTS = {
   "juice-bar": placedShot("juice-bar", { player: [-58.5, 61], facing: -Math.PI / 2, cam: { pos: [-51, 8, 61], target: [-62, 1.4, 61], fov: 50 } }),
   "farmers-market": placedShot("farmers-market", { player: [24, 114], facing: 0, cam: { pos: [24, 14, 102], target: [24, 1.4, 126], fov: 52 } }),
   "vegetable-garden": placedShot("vegetable-garden", { player: [-33.5, 63.75], facing: -Math.PI / 2, cam: { pos: [-22, 11, 64], target: [-34, 1.0, 64], fov: 50 } }),
-  "rooftop-pool": placedShot("rooftop-pool", { player: [115, 69.2], facing: Math.PI, cam: { pos: [115, 34, 78], target: [115, 27.2, 62], fov: 52 } }),
-  "the-boardwalk": placedShot("the-boardwalk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
-  greenbelt: placedShot("greenbelt", { player: [0, -128.5], facing: Math.PI, cam: { pos: [8, 12, -120], target: [-4, 1.2, -138], fov: 52 } }),
+  "rooftop-pool": placedShot("rooftop-pool", { player: [76, -120.8], facing: Math.PI, cam: { pos: [76, 14, -110], target: [76, 7.5, -127], fov: 52 } }),
+  "the-boardwalk": placedShot("the-boardwalk", { player: [-60, 133], facing: Math.PI / 2, cam: { pos: [-70, 10, 124], target: [-45, 1.0, 136], fov: 52 } }),
+  greenbelt: placedShot("greenbelt", { player: [-110, 70], facing: 0, cam: { pos: [-104, 12, 60], target: [-122, 1.2, 90], fov: 52 } }),
   "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
   turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
   guitar: { player: [33, 30], facing: Math.PI, cam: { pos: [24, 9, 36], target: [25.4, 3, 20.8], fov: 42 } },
@@ -101,17 +102,16 @@ export const CITY_SHOTS = {
   "stages-top": { player: [0, 11.5], facing: Math.PI, cam: { pos: [0, 88, 0.01], target: [0, 0, 0], fov: 52 } },
   "stages-eye": { player: [0, 8], facing: 0, cam: { pos: [0, 5.2, 6], target: [16, 2.5, -14], fov: 56 } },
   "park-west": { player: [-24, 68], facing: 0, cam: { pos: [-34, 14, 58], target: [-19.5, 1.5, 74], fov: 52 } },
-  "park-east": { player: [20, 74], facing: 0, cam: { pos: [12, 15, 86], target: [27, 1.5, 66], fov: 52 } },
-  "fountain-south": { player: [0, 42], facing: 0, cam: { pos: [10, 7, 39], target: [0, 1.8, 48], fov: 50 } },
-  court: { player: [24, 66], facing: Math.PI / 2, cam: { pos: [16, 11, 74], target: [30, 1.8, 64], fov: 50 } },
+  "fountain-guitar": { player: [-63, 130], facing: Math.PI, cam: { pos: [-55, 7, 134], target: [-63, 1.8, 118], fov: 50 } },
+  court: { player: [-16, -120], facing: Math.PI, cam: { pos: [-8, 11, -110], target: [-20, 1.8, -127], fov: 50 } },
   backstage: { player: [0, -57.6], facing: Math.PI, cam: { pos: [0, 12, -50], target: [0, 1.8, -80], fov: 54 } },
-  creek: { player: [-136, 0], facing: -Math.PI / 2, cam: { pos: [-126, 12, 14], target: [-142, 0.8, -4], fov: 52 } },
-  paddleboard: { player: [-134, -128], facing: Math.PI, cam: { pos: [-124, 9, -122], target: [-138, 0.8, -135], fov: 50 } },
-  scooter: { player: [134, -98], facing: Math.PI / 2, cam: { pos: [127, 5, -92], target: [137.4, 1.0, -98], fov: 46 } },
-  ebike: { player: [-96, 96], facing: -Math.PI / 2, cam: { pos: [-89, 5, 90], target: [-99.4, 1.0, 96], fov: 46 } },
-  elevator: { player: [115, 82], facing: Math.PI, cam: { pos: [122, 6, 86], target: [115, 2.2, 76], fov: 50 } },
-  "train-street": { player: [84, 24], facing: Math.PI / 2, cam: { pos: [80, 6, 26], target: [100, 8.5, 6], fov: 52 } },
-  "train-aboard": { player: [100, 2], facing: 0, cam: { pos: [100, 9.8, -8], target: [100, 8.5, 18], fov: 58 } },
+  creek: { player: [-128, 70], facing: -Math.PI / 2, cam: { pos: [-120, 12, 80], target: [-136, 0.8, 62], fov: 52 } },
+  paddleboard: { player: [-100, 136.6], facing: 0, cam: { pos: [-92, 9, 130], target: [-100, 0.8, 142], fov: 50 } },
+  scooter: { player: [133, -92.4], facing: Math.PI / 2, cam: { pos: [127, 5, -88], target: [137.4, 1.0, -92.4], fov: 46 } },
+  ebike: { player: [-92.4, 85], facing: 0, cam: { pos: [-86, 5, 82], target: [-92.4, 1.0, 89.4], fov: 46 } },
+  elevator: { player: [72.5, -125], facing: -Math.PI / 2, cam: { pos: [77, 5, -121], target: [68.8, 2.2, -125], fov: 50 } },
+  "train-street": { player: [50, 60], facing: Math.PI / 2, cam: { pos: [45, 6, 68], target: [55.5, 5, 46], fov: 52 } },
+  "train-aboard": { player: [100, -13.95], facing: -Math.PI / 2, cam: { pos: [112, 9.8, -13.95], target: [86, 5.5, -13.95], fov: 58 } },
   "figure-front": figureCam(0),
   "figure-side": figureCam(Math.PI / 2),
   "figure-threequarter": figureCam(Math.PI / 4),
@@ -223,6 +223,64 @@ function createEnvKit(gl) {
   };
 }
 
+const orbitDir = (yaw, pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+
+const fadeScratch = { m: new THREE.Matrix4(), zero: new THREE.Matrix4().makeScale(0, 0, 0), c: new THREE.Color() };
+
+// Shows a fader item at its opacity. Plain meshes swap to a transparent clone of their
+// material while faded; one instance of an instanced mesh is hidden and drawn by a
+// temporary fading copy, so its neighbours stay solid.
+function applyOccluderFade(item) {
+  const m = item.mesh;
+  if (item.instance == null) {
+    if (item.opacity < 1) {
+      if (!m.userData._origMat) {
+        m.userData._origMat = m.material;
+        m.userData._fadeMat = Array.isArray(m.material) ? m.material.map((mm) => mm.clone()) : m.material.clone();
+      }
+      m.material = m.userData._fadeMat;
+      for (const mm of Array.isArray(m.material) ? m.material : [m.material]) {
+        mm.transparent = true;
+        mm.depthWrite = false;
+        mm.opacity = item.opacity * (mm.userData._baseOpacity ?? (mm.userData._baseOpacity = mm.opacity));
+      }
+    } else if (m.userData._origMat) {
+      m.material = m.userData._origMat;
+    }
+    return;
+  }
+  if (item.opacity < 1) {
+    if (!item.proxy) {
+      const src = Array.isArray(m.material) ? m.material[0] : m.material;
+      const mat = src.clone();
+      if (m.instanceColor && mat.color) mat.color.multiply(fadeScratch.c.fromBufferAttribute(m.instanceColor, item.instance));
+      mat.transparent = true;
+      mat.depthWrite = false;
+      item.baseOpacity = src.opacity;
+      m.getMatrixAt(item.instance, fadeScratch.m);
+      item.savedMatrix = fadeScratch.m.clone();
+      const proxy = new THREE.Mesh(m.geometry, mat);
+      proxy.matrixAutoUpdate = false;
+      proxy.matrix.multiplyMatrices(m.matrix, item.savedMatrix);
+      proxy.raycast = () => null;
+      proxy.castShadow = m.castShadow;
+      proxy.receiveShadow = m.receiveShadow;
+      m.parent?.add(proxy);
+      proxy.updateMatrixWorld(true);
+      m.setMatrixAt(item.instance, fadeScratch.zero);
+      m.instanceMatrix.needsUpdate = true;
+      item.proxy = proxy;
+    }
+    item.proxy.material.opacity = item.opacity * item.baseOpacity;
+  } else if (item.proxy) {
+    m.setMatrixAt(item.instance, item.savedMatrix);
+    m.instanceMatrix.needsUpdate = true;
+    item.proxy.removeFromParent();
+    item.proxy.material.dispose();
+    item.proxy = null;
+  }
+}
+
 // Warm environment so glass towers and clearcoat finishes pick up sky reflections. With a
 // `sky` (skyClock state) it follows the time of day, re-rendering only when envSignature
 // changes; without one it is the original golden-hour environment.
@@ -318,6 +376,10 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, ena
 }
 
 const VINYL_PLATFORM = { x: 0, y: VINYL_TOP, z: 0, radius: VINYL_RADIUS };
+// Places end at their ceilings: flying out through a roof (or standing on it) is outside.
+const TRACKED_PLACES = capPlacesAtCeilings(spaces, spaceCeilings);
+const FIGURE_RADIUS = playerConfig.radius * playerConfig.scale * 0.7;
+const FIGURE_HEIGHT = 1.45;
 const DECK_VIEW = { minX: STATION.deck.minX - 0.3, maxX: STATION.deck.maxX + 0.3, minZ: STATION.deck.minZ - 0.3, maxZ: STATION.deck.maxZ + 0.3 };
 
 function approach(current, target, rate, dt) {
@@ -361,7 +423,7 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, onOpenCredits, hintAnchorRef, onReady, rigRef }) {
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onNeedleContact, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, onOpenCredits, hintAnchorRef, onReady, rigRef }) {
   const world = useMemo(() => getCityWorld(), []);
   const starGlobe = useMemo(() => buildStarGlobe(), []);
   useEffect(() => () => starGlobe.dispose(), [starGlobe]);
@@ -419,7 +481,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const byId = new Map();
     for (const v of cityRides.vehicles) {
       const mesh = v.kind === "scooter" ? buildScooterMesh() : v.kind === "ebike" ? buildEbikeMesh() : buildPaddleboardMesh();
-      mesh.position.set(v.x, 0.04, v.z);
+      const [mx, mz] = rideMeshOrigin(v.kind, v.x, v.z, v.yaw);
+      mesh.position.set(mx, riderPose(v.kind, 0).meshY, mz);
       mesh.rotation.y = v.yaw;
       grp.add(mesh);
       byId.set(v.id, mesh);
@@ -431,6 +494,11 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const bballVis = useMemo(() => buildBasketballVisuals(), []);
   const lastBallHeldRef = useRef(false);
   const lastPlayPromptRef = useRef(null);
+  const autopilotRef = useRef(null);
+  const skyProjVec = useMemo(() => new THREE.Vector3(), []);
+  const skyTimerRef = useRef(0);
+  const cullTimerRef = useRef(0);
+  const spaceInteriorsRef = useRef(null);
   const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayDown(id, pad), onRelease: (id, pad) => triggerPlayUp(id, pad), onReleaseAll: () => releaseAllPlayNotes(), onStateChange: (st) => onPlayState?.(st) }), []);
   const spaceInteractions = useMemo(() => createSpaceInteractions(), []);
   const fadeElRef = useRef(null);
@@ -463,8 +531,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const [initialSky] = useState(currentSky);
   const [envSky, setEnvSky] = useState(initialSky);
   const envSig = useRef(envSignature(initialSky));
+  const skyStateRef = useRef(initialSky);
   const applySky = useCallback(
     (sky) => {
+      skyStateRef.current = sky;
       world.setTimeOfDay(sky);
       applySkyLights(
         {
@@ -489,6 +559,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   useSkyClock(applySky);
   const initialFog = useMemo(() => setSrgb(new THREE.Color(), initialSky.fog), [initialSky]);
 
+  const clubLightState = useMemo(() => createClubLights(), []);
   const anim = useRef({
     spin: paused ? 0 : turntable.playingSpin,
     yaw: paused ? TONEARM.restingYaw : TONEARM.playingYaw,
@@ -501,8 +572,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     time: 0,
   });
 
-  const handlers = useRef({ onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange });
-  handlers.current = { onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange };
+  const handlers = useRef({ onTogglePlayback, onEngageRecord, onNeedleContact, onEnterRealm, onPlaceChange });
+  handlers.current = { onTogglePlayback, onEngageRecord, onNeedleContact, onEnterRealm, onPlaceChange };
 
   const onTap = useMemo(() => {
     const hits = [];
@@ -522,13 +593,16 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
   }, [world]);
 
-  const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces), [spawn.position]);
+  // A stacked place (the pizzeria under the rooftop) spawns on its own level.
+  const spawnFromY = spawn.level != null ? spawn.level + 1 : Infinity;
+  const spawnY = useMemo(() => groundHeightAt(spawn.position[0], spawn.position[1], spawnFromY), [spawn.position, spawnFromY]);
+  const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces, spawnY), [spawn.position, spawnY]);
 
   // The one stable place (doorway hysteresis + cooldown). Roofs, the ?place= URL, camera
   // memory / room-entry zoom and the space audio all follow it.
   const placeTracker = useMemo(() => {
-    const t = createPlaceTracker(spaces);
-    t.sync(spawn.position[0], spawn.position[1], -Infinity);
+    const t = createPlaceTracker(TRACKED_PLACES);
+    t.sync(spawn.position[0], spawn.position[1], -Infinity, spawnY);
     return t;
     // A new spawn remounts the scene; teleports go through syncPlace.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -536,7 +610,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
 
   // Ground lookups know the player's current level (street vs. elevated deck).
   // While teleporting (or before the rig exists) the upper level wins.
-  const level = useRef(null);
+  const level = useRef(spawn.level != null ? { groundY: spawnFromY } : null);
   const groundAt = useMemo(() => (x, z) => {
     const fy = level.current ? level.current.groundY : Infinity;
     const hrY = world.hiddenRooms?.groundHeightAt(x, z, fy);
@@ -566,36 +640,41 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     return false;
   }, []);
 
-  // Index thin occluders (poles, signs, trees, railings, string lights) once per built world
-  // so they fade partly transparent when between camera and figure instead of pushing the camera.
-  const thinOccluders = useMemo(() => {
-    const items = [];
+  // Everything that can block the view of the figure (trees, lamps, signs, awnings, props),
+  // indexed once per built world. Ground, floors, roofs and room shells are left out.
+  const occluderFader = useMemo(() => {
+    const entries = [];
     const tmpBox = new THREE.Box3();
-    const THIN_NAME = /(lamp|pole|tree|trunk|canopy|sign|rail|string|light|fence|post|charger|banner)/i;
+    const instM = new THREE.Matrix4();
+    const worldM = new THREE.Matrix4();
+    const roofObjs = new Set();
+    for (const r of world.roofs) for (const o of r.objects) roofObjs.add(o);
+    const excludedUnder = (obj) => {
+      for (let cur = obj; cur && cur !== world.root; cur = cur.parent) {
+        if (cur === world.skyRig || roofObjs.has(cur) || cur.userData?.noFade) return true;
+        if (typeof cur.name === "string" && cur.name.endsWith("-shell-walls")) return true;
+      }
+      return false;
+    };
+    const toBox = (b) => ({ minX: b.min.x, maxX: b.max.x, minY: b.min.y, height: b.max.y, minZ: b.min.z, maxZ: b.max.z });
     world.root.updateMatrixWorld(true);
     world.root.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
-      let tagged = THIN_NAME.test(obj.name || "");
-      let cur = obj.parent;
-      while (!tagged && cur && cur !== world.root) {
-        if (THIN_NAME.test(cur.name || "")) tagged = true;
-        cur = cur.parent;
+      const excluded = excludedUnder(obj);
+      if (obj.isInstancedMesh) {
+        if (excluded || obj.count > 4000) return;
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        for (let i = 0; i < obj.count; i++) {
+          obj.getMatrixAt(i, instM);
+          tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(worldM.multiplyMatrices(obj.matrixWorld, instM));
+          if (!tmpBox.isEmpty()) entries.push({ mesh: obj, instance: i, name: obj.name, box: toBox(tmpBox) });
+        }
+        return;
       }
       tmpBox.setFromObject(obj);
-      if (tmpBox.isEmpty()) return;
-      const sx = tmpBox.max.x - tmpBox.min.x;
-      const sy = tmpBox.max.y - tmpBox.min.y;
-      const sz = tmpBox.max.z - tmpBox.min.z;
-      const isThinGeom = (sx < 1.3 && sz < 1.3 && sy >= 0.8 && sy <= 14) || (Math.min(sx, sz) < 0.25 && sy <= 2.2);
-      if (!tagged && !isThinGeom) return;
-      if (sx > 12 || sz > 12) return;
-      items.push({
-        mesh: obj,
-        box: { minX: tmpBox.min.x, maxX: tmpBox.max.x, minY: tmpBox.min.y, height: tmpBox.max.y, minZ: tmpBox.min.z, maxZ: tmpBox.max.z },
-        opacity: 1,
-      });
+      if (!tmpBox.isEmpty()) entries.push({ mesh: obj, instance: null, name: obj.name, box: toBox(tmpBox), excluded });
     });
-    return items;
+    return createOccluderFader(entries);
   }, [world]);
 
   // Index indoor shell wall groups so tight rooms can cut away their near wall instead of clipping.
@@ -628,6 +707,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     active,
     rides: cityRides,
     start: spawn.position,
+    // Deep links and landmark links land facing in from the entrance.
+    startFacing: spawn.facing ?? spaces.find((sp) => sp.slug === initialPlace && sp.spawn === spawn.position)?.facing ?? Math.PI,
     startDistance: startView.dist,
     startYaw: startView.yaw,
     startPitch: startView.pitch,
@@ -645,6 +726,84 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const toggleRide = useCallback(() => {
     if (playMode.isActive()) return;
     const p = rig.state.pos;
+    // Item 63: Smooth autopilot flight to sky-marker target (canceled immediately by movement or Esc)
+    const ap = autopilotRef.current;
+    if (ap) {
+      const moved = input.forward || input.backward || input.left || input.right || input.jump;
+      if (moved) {
+        autopilotRef.current = null;
+      } else {
+        const dx = ap.x - p.x;
+        const dz = ap.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        const targetY = dist > 6 ? Math.max(ap.y + 4, p.y - dt * 12) : ap.y;
+        const step = Math.min(dist, dt * 36);
+        if (dist > 0.6) {
+          p.x += (dx / dist) * step;
+          p.z += (dz / dist) * step;
+          p.y += (targetY - p.y) * Math.min(1, dt * 5);
+          rig.state.facing = Math.atan2(dx, dz);
+          rig.state.jump.air = p.y > ap.y + 0.15;
+          rig.state.jump.vy = 0;
+        } else {
+          p.x = ap.x;
+          p.z = ap.z;
+          p.y = ap.y;
+          rig.state.facing = ap.facing;
+          rig.state.jump.air = false;
+          rig.state.jump.vy = 0;
+          autopilotRef.current = null;
+        }
+      }
+    }
+    cullTimerRef.current += dt;
+    if (cullTimerRef.current >= 0.25) {
+      cullTimerRef.current = 0;
+      if (!spaceInteriorsRef.current) {
+        const list = [];
+        (scene).traverse((obj) => {
+          if (obj.name && obj.name.startsWith("space-")) {
+            const slug = obj.name.slice(6);
+            const sp = spaces.find((s) => s.slug === slug && !s.outdoor);
+            if (sp) list.push({ obj, slug, cx: sp.center[0], cz: sp.center[1] });
+          }
+        });
+        spaceInteriorsRef.current = list;
+      }
+      for (const item of spaceInteriorsRef.current) {
+        const dx = p.x - item.cx;
+        const dz = p.z - item.cz;
+        item.obj.visible = !shouldCullInterior(dx * dx + dz * dz, anim.current.place, item.slug);
+      }
+    }
+    skyTimerRef.current += dt;
+    if (skyTimerRef.current >= 0.1) {
+      skyTimerRef.current = 0;
+      if (p.y >= SKY_MARKER_ALTITUDE && active) {
+        const out = [];
+        for (const s of spaces) {
+          const [ex, ez] = s.entrance;
+          const sy = (s.bounds?.minY ?? 0) + 2.5;
+          skyProjVec.set(ex, sy, ez).project(camera);
+          if (skyProjVec.z >= -1 && skyProjVec.z <= 1) {
+            const sx = (skyProjVec.x * 0.5 + 0.5) * 100;
+            const syPct = (-skyProjVec.y * 0.5 + 0.5) * 100;
+            if (sx >= 6 && sx <= 94 && syPct >= 8 && syPct <= 90) {
+              out.push({
+                id: s.slug,
+                name: (s.name || s.slug).toLowerCase(),
+                x: Number(sx.toFixed(1)),
+                y: Number(syPct.toFixed(1)),
+                landing: { x: ex, y: s.bounds?.minY ?? 0, z: ez, facing: Math.atan2(s.center[0] - ex, s.center[1] - ez) },
+              });
+            }
+          }
+        }
+        window.__cyberphunkSkyMarkers = out;
+      } else if (window.__cyberphunkSkyMarkers?.length) {
+        window.__cyberphunkSkyMarkers = [];
+      }
+    }
     // Check elevated loop train boarding/alighting first (at stations when stopped)
     const tr = trainStateAt(trainClockRef.current);
     const tRes = stepTrainBoarding({ riding: trainRidingRef.current, wantToggle: true, pos: p, train: tr });
@@ -664,19 +823,24 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   }, [rig, playMode]);
   useEffect(() => {
     window.__cyberphunkToggleRide = toggleRide;
-    const onKey = (e) => {
-      if (!input.enabled || e.repeat || playMode.isActive()) return;
-      if (commandFor(e) === "ride") {
-        e.preventDefault();
-        toggleRide();
-      }
+    const canToggleRide = () => {
+      if (playMode.isActive()) return false;
+      const p = rig.state.pos;
+      if (trainRidingRef.current) return true;
+      if (stepTrainBoarding({ riding: false, wantToggle: true, pos: p, train: trainStateAt(trainClockRef.current) }).changed) return true;
+      return Boolean(cityRides.promptAt(p.x, p.z));
     };
-    window.addEventListener("keydown", onKey);
+    const unreg = registerContextAction({
+      id: "ride",
+      priority: CONTEXT_PRIORITY.ride,
+      available: canToggleRide,
+      run: () => toggleRide(),
+    });
     return () => {
       delete window.__cyberphunkToggleRide;
-      window.removeEventListener("keydown", onKey);
+      unreg();
     };
-  }, [toggleRide, playMode]);
+  }, [toggleRide, playMode, rig]);
   useEffect(() => {
     const startShoot = () => bball.startCharge();
     const releaseShoot = () => {
@@ -709,7 +873,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       const st = findNearbyStage(p.x, p.z, stages);
       if (st) return st;
       const spaceInst = spaceInteractions.instrumentFor(anim.current.place);
-      if (spaceInst) return { id: spaceInst.id, name: spaceInst.name };
+      if (spaceInst) return { id: spaceInst.id, name: spaceInst.name, songKey: spaces.find((s) => s.slug === anim.current.place)?.key ?? null };
       return null;
     };
     const enterInstrument = () => {
@@ -721,11 +885,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
     const isInListeningRoom = () => {
       if (anim.current.place !== "record-shop") return false;
-      const sp = spaces.find((s) => s.slug === "record-shop");
-      if (!sp) return false;
       const p = rig.state.pos;
-      // Listening booth sits in the back-right quadrant of the record shop
-      return Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5);
+      return inListeningBooth(...spaceLocal("record-shop", p.x, p.z));
     };
     const isNearTacoTruck = () => {
       const p = rig.state.pos;
@@ -782,7 +943,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         }
         onHoldingRecord?.(spaceInteractions.carriedRecord ? spaceInteractions.carriedRecord.title : null);
         const nextText = spaceInteractions.promptFor(pl, { inListeningRoom });
-        const nextP = nextText ? { text: nextText, key: spaceInteractions.instrumentFor(pl) ? "p" : "e" } : null;
+        const nextP = nextText ? { text: nextText, key: "e" } : null;
         lastPlayPromptRef.current = nextP ? `${nextP.text}:${nextP.key}` : null;
         onPlayPrompt?.(nextP);
         return true;
@@ -796,9 +957,11 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
     window.__cyberphunkEnterPlay = enterNearby;
     window.__cyberphunkExitPlay = exitPlay;
-    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPadDown(group, idx);
-    window.__cyberphunkTriggerPadUp = (group, idx) => playMode.triggerPadUp(group, idx);
+    window.__cyberphunkTriggerPad = (idx) => playMode.triggerPadDown(idx);
+    window.__cyberphunkTriggerPadUp = (idx) => playMode.triggerPadUp(idx);
     window.__cyberphunkShiftOctave = (delta) => playMode.shiftOctave(delta);
+    window.__cyberphunkShiftVelocity = (delta) => playMode.shiftVelocity(delta);
+    window.__cyberphunkToggleChords = () => playMode.toggleMode();
     const onPlayKeyUp = (e) => {
       if (playMode.isActive() || playMode.heldCount() > 0) playMode.handleKeyUp(e.code);
     };
@@ -813,18 +976,20 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       if (res.exited) resetInput();
       return res.handled;
     });
-    const unregPlayCmd = registerCommand("play", () => {
-      if (playMode.isActive()) return true;
-      return enterInstrument();
-    });
     const unregInteract = registerContextAction({
       id: "play",
       priority: CONTEXT_PRIORITY.play,
       available: () => {
+        if (playMode.isActive()) return false;
+        if (rig.state.jump.air) return false;
+        if (findInstrumentTarget()) return true;
         const pl = isNearTacoTruck() ? "taco-truck" : anim.current.place;
-        return !playMode.isActive() && !spaceInteractions.instrumentFor(pl) && Boolean(spaceInteractions.promptFor(pl, { inListeningRoom: isInListeningRoom() }));
+        if (!pl) return false;
+        const sp = spaces.find((s) => s.slug === pl);
+        if (sp && Math.abs(rig.state.pos.y - (sp.bounds?.minY ?? 0)) > 2.2) return false;
+        return Boolean(spaceInteractions.promptFor(pl, { inListeningRoom: isInListeningRoom() }));
       },
-      run: () => runInteract(),
+      run: () => enterNearby(),
     });
     const unregEsc = registerEscape({
       id: "play",
@@ -834,12 +999,13 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     });
     return () => {
       setPlayKeyIntercept(null);
-      unregPlayCmd();
       unregInteract();
       unregEsc();
       delete window.__cyberphunkEnterPlay;
       delete window.__cyberphunkExitPlay;
       delete window.__cyberphunkShiftOctave;
+      delete window.__cyberphunkShiftVelocity;
+      delete window.__cyberphunkToggleChords;
       window.removeEventListener("keyup", onPlayKeyUp);
       window.removeEventListener("blur", onPlayBlur);
       document.removeEventListener("visibilitychange", onPlayVis);
@@ -849,15 +1015,28 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
   }, [rig, playMode]);
 
+  // Leaving a space or area cancels its activity; a held instrument (play mode) carries on.
+  const leaveArea = useCallback(
+    (place) => {
+      const p = rig.state.pos;
+      const cancelled = leaveAreaActivities({ place, interactions: spaceInteractions, x: p.x, z: p.z });
+      if (!cancelled.length) return;
+      if (cancelled.includes("turntable")) setRecordShopTrack(null);
+      if (cancelled.includes("coffee")) world.spaces?.["coffee-shop"]?.coffeeAnim?.skip();
+      if (cancelled.includes("pizza")) world.spaces?.pizzeria?.pizzeriaAnim?.skip();
+      if (cancelled.includes("gym")) world.spaces?.gym?.gymAnim?.skip();
+      if (cancelled.includes("taco")) world.root.userData?.tacoAnim?.skip();
+      if (cancelled.includes("record")) onHoldingRecord?.(null);
+    },
+    [rig.state, spaceInteractions, world, onHoldingRecord],
+  );
+
   // Publishes a stable place change. `enterDist` glides a first visit in from a wide view.
   const applyPlace = useCallback(
     (place, memory) => {
       const a = anim.current;
       if (memory) rig.api.setMemoryKey(place || "city", memory);
-      if (a.place && a.place !== place) {
-        const left = spaceInteractions.onLeavePlace?.(a.place);
-        if (left?.kind === "turntable-stop") setRecordShopTrack(null);
-      }
+      if (a.place && a.place !== place) leaveArea(a.place);
       a.place = place;
       worldState.place = place;
       listener.place = place;
@@ -867,22 +1046,22 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
       handlers.current.onPlaceChange(place);
     },
-    [rig.api],
+    [rig.api, leaveArea],
   );
 
   // Teleports land on the upper level (e.g. the elevated platform), like shots do, and set
   // the stable place at once (no doorway bounce on landing).
   const exposedApi = useMemo(() => {
     const syncPlace = (x, z) => {
-      const place = placeTracker.sync(x, z, anim.current.time);
+      const place = placeTracker.sync(x, z, anim.current.time, groundAt(x, z));
       applyPlace(place, { instant: true });
       return place;
     };
     return {
       ...rig.api,
       syncPlace,
-      teleport(x, z) {
-        level.current = null;
+      teleport(x, z, landLevel) {
+        level.current = typeof landLevel === "number" ? { groundY: landLevel + 1 } : null;
         rig.api.teleport(x, z);
         level.current = rig.state;
         syncPlace(rig.state.pos.x, rig.state.pos.z);
@@ -890,12 +1069,34 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
   }, [rig.api, rig.state, placeTracker, applyPlace]);
 
+  // Esc inside a space (after play mode and any open menu, dialog or map): back out on the
+  // street at the space's entrance, facing out.
+  useEffect(() => {
+    if (!active) return undefined;
+    return registerEscape({
+      id: "space",
+      priority: ESCAPE_PRIORITY.space,
+      available: () => input.enabled && !rig.state.shot && Boolean(anim.current.place && streetExitFor(spaces.find((s) => s.slug === anim.current.place))),
+      run: () => {
+        const exit = streetExitFor(spaces.find((s) => s.slug === anim.current.place));
+        if (!exit) return;
+        if (cityRides.active) cityRides.forceDismount();
+        trainRidingRef.current = false;
+        resetInput();
+        exposedApi.teleport(exit.x, exit.z, 0);
+        rig.state.facing = exit.facing;
+        exposedApi.setView({ yaw: exit.facing + Math.PI });
+      },
+    });
+  }, [active, exposedApi, rig.state]);
+
   const wasActive = useRef(active);
   useEffect(() => {
     const resumed = active && !wasActive.current;
     wasActive.current = active;
     if (!resumed || !spawn?.position) return;
-    exposedApi.teleport(spawn.position[0], spawn.position[1]);
+    exposedApi.teleport(spawn.position[0], spawn.position[1], spawn.level);
+    if (typeof spawn.facing === "number") rig.state.facing = spawn.facing;
     if (spawn.dist) exposedApi.setView?.({ dist: spawn.dist, yaw: spawn.yaw, pitch: spawn.pitch });
   }, [active, spawn, exposedApi]);
 
@@ -939,6 +1140,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
           rig.state._prevRideFacing = (rig.state._prevRideFacing ?? f - delta) + delta;
         }
       }
+      // A jump off the spinning record keeps the record's surface speed.
+      const pv = carried && dt > 0 ? platformVelocity(rig.state.pos, VINYL_PLATFORM, delta / dt) : null;
+      rig.state.platformVX = pv ? pv.vx : 0;
+      rig.state.platformVZ = pv ? pv.vz : 0;
+      // The record carries Dude round into the tonearm: the arm blocks and pushes him.
+      pushOutOfCapsule(rig.state.pos, tonearmCapsule(a.yaw, a.lift), FIGURE_RADIUS, FIGURE_HEIGHT);
     }
   }, -0.5);
 
@@ -1008,7 +1215,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const ga = world.spaces?.gym?.gymAnim;
     if (ga) {
       const wasActive = ga.active;
-      ga.update(dt);
+      ga.update(dt, rig.state.pos, window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false);
       if (wasActive && !ga.active) spaceInteractions.finishGym();
     }
     const ta = world.root.userData?.tacoAnim;
@@ -1061,6 +1268,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         if (sunRef.current) sunRef.current.intensity += lightningRef.current * 4.5;
       }
     }
+    if (world.clouds) {
+      world.clouds.setCoverage(cloudCoverage(wv.cloudCover));
+      world.clouds.update(dt, reducedMotion);
+    }
     if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
     const starU = world.stars.material.uniforms;
     if (starU.uReducedMotion) starU.uReducedMotion.value = reducedMotion ? 1 : 0;
@@ -1092,7 +1303,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         const z0 = Math.sin(az) * R;
         world.shootingStar.position.set(x0 - Math.sin(az) * u * 110, 175 - u * 48, z0 + Math.cos(az) * u * 110);
         world.shootingStar.rotation.y = -az;
-        world.shootingStar.material.opacity = Math.sin(u * Math.PI) * 0.85;
+        world.shootingStar.material.opacity = Math.sin(u * Math.PI) * 0.85 * (skyStateRef.current.stars ?? 1);
       } else {
         world.shootingStar.material.opacity = 0;
       }
@@ -1101,14 +1312,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     // Shots and the pre-launch view never trigger walk-on interactions.
     const frozen = Boolean(rig.state.shot) || !input.enabled;
 
-    // Tonearm: lift then swing out on pause; swing in then lower on play.
-    const liftedEnough = a.lift < TONEARM.restingLift * 0.6;
-    const overRecord = Math.abs(a.yaw - TONEARM.playingYaw) < 0.02;
-    const yawTarget = paused ? (liftedEnough ? TONEARM.restingYaw : a.yaw) : TONEARM.playingYaw;
-    const liftTarget = paused ? TONEARM.restingLift : overRecord ? TONEARM.playingLift : TONEARM.restingLift;
-    const rate = reducedMotion ? 20 : 1;
-    a.lift = approach(a.lift, liftTarget, 3 * rate, dt);
-    a.yaw = approach(a.yaw, yawTarget, 1.8 * rate, dt);
+    // Music starts only on the frame the needle touches the vinyl.
+    const { contact } = stepTonearm(a, { paused, reducedMotion, dt });
+    if (contact) handlers.current.onNeedleContact?.();
+    if (!trainRidingRef.current) pushOutOfCapsule(p, tonearmCapsule(a.yaw, a.lift), FIGURE_RADIUS, FIGURE_HEIGHT);
     world.tonearmYaw.rotation.y = a.yaw;
     world.tonearmLift.rotation.x = a.lift;
     world.switchLever.rotation.x = approach(world.switchLever.rotation.x, paused ? -0.55 : 0.55, 10, dt);
@@ -1172,11 +1379,13 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     if (world.ovenGlow?.userData?.light) {
       const pulse = reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(a.time * 5.2) * Math.cos(a.time * 3.1);
       world.ovenGlow.userData.light.intensity = world.ovenGlow.userData.baseIntensity * pulse;
+      const flames = world.ovenGlow.userData.flames;
+      if (flames) for (let i = 0; i < flames.length; i++) flames[i].scale.y = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(a.time * (6.1 + i * 1.7) + i);
     }
 
     // The stable place: changes at most once per doorway crossing.
     if (a.place === undefined) applyPlace(placeTracker.place, null);
-    else if (placeTracker.update(p.x, p.z, a.time)) {
+    else if (placeTracker.update(p.x, p.z, a.time, p.y)) {
       const place = placeTracker.place;
       applyPlace(place, { enterDist: place ? placeEntryDistance(place) : undefined });
     }
@@ -1192,14 +1401,15 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       const interior = spaceInteriors[r.slug];
       const camInside = interior && camPos[0] >= interior.minX - 0.8 && camPos[0] <= interior.maxX + 0.8 && camPos[2] >= interior.minZ - 0.8 && camPos[2] <= interior.maxZ + 0.8 && camPos[1] <= 12;
       // Keep building roofs visible when the player has jumped onto the rooftop above ceiling height.
-      const standingOnRoof = p.y >= 3.2;
+      const roofY = spaceCeilings[r.slug];
+      const standingOnRoof = roofY != null ? aboveCeiling(r.slug, p.y, spaceCeilings) && camPos[1] >= roofY + 0.2 : p.y >= 3.2;
       const show = standingOnRoof || (shotSpace !== r.slug && a.place !== r.slug && !camInside);
       for (const o of r.objects) o.visible = show;
       const wallEntry = shellWallGroups.get(r.slug);
       if (wallEntry) {
         const isTightIndoor = a.place === r.slug && rig.state.dist < 16 && shouldCutawayWall({
           head: headPos,
-          dir: [Math.sin(rig.state.yaw) * Math.cos(rig.state.pitch), Math.sin(rig.state.pitch), Math.cos(rig.state.yaw) * Math.cos(rig.state.pitch)],
+          dir: orbitDir(rig.state.yaw, Math.max(rig.state.pitch, cameraConfig.orbitFloorPitch)),
           want: Math.max(4.5, rig.state.dist),
           wallBox: wallEntry.box,
           margin: CAMERA_MARGIN,
@@ -1209,39 +1419,22 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
     }
 
-    // Thin occluder fade: poles, signs, trees, railings, string lights between camera and figure
-    // fade partly transparent instead of pushing the camera.
-    for (let i = 0; i < thinOccluders.length; i++) {
-      const item = thinOccluders[i];
-      const hit = !shot && segmentHitsBox(headPos, camPos, item.box, 0.5);
-      const targetOp = hit ? 0.22 : 1;
-      if (Math.abs(item.opacity - targetOp) > 0.01) {
-        item.opacity = reducedMotion ? targetOp : item.opacity + (targetOp - item.opacity) * Math.min(1, dt * 10);
-        const m = item.mesh;
-        if (item.opacity < 0.98) {
-          if (!m.userData._origMat) {
-            m.userData._origMat = m.material;
-            m.userData._fadeMat = Array.isArray(m.material) ? m.material.map((mm) => mm.clone()) : m.material.clone();
-          }
-          m.material = m.userData._fadeMat;
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mm of mats) {
-            mm.transparent = true;
-            mm.opacity = item.opacity;
-            mm.depthWrite = false;
-          }
-        } else if (m.userData._origMat) {
-          m.material = m.userData._origMat;
-          item.opacity = 1;
-        }
-      }
-    }
+    // Anything between the camera and the figure fades out, and back in once clear.
+    const fadedNow = occluderFader.update({
+      head: headPos,
+      chest: [p.x, p.y + 0.7 * playerConfig.scale, p.z],
+      cam: camPos,
+      dt,
+      reducedMotion,
+      skip: Boolean(shot) || rig.state.dist > 140 || rig.state.viewBlend > 0.5,
+    });
+    for (let i = 0; i < fadedNow.length; i++) applyOccluderFade(fadedNow[i]);
     const [sx, sz] = spaceLocal("elevated-train-platform", p.x, p.z);
     world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, sx, sz));
 
     // Phase-2 ambient motion (reduced motion: beam slows, everything else holds still)
     world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);
-    world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
+    if (world.trainGroup) world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
     if (!reducedMotion && world.rainLines) {
       const rain = world.rainLines;
       const { base, height, speed } = rain.userData;
@@ -1254,9 +1447,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
       rain.geometry.attributes.position.needsUpdate = true;
     }
-    for (const l of world.clubLights) {
-      const k = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(a.time * 2.2 + l.phase);
-      l.material.color.copy(l.base).multiplyScalar(k);
+    if (world.clubLights) {
+      const inClub = anim.current.place === "underground-club";
+      clubLightState.step(inClub ? getMixBands() : null, dt, { reducedMotion });
+      if (inClub || !clubLightState.state.idle) world.clubLights.apply(clubLightState.state);
     }
 
     // Park trees sway in the wind; fountain spray and ripples run. Reduced motion: no sway,
@@ -1273,9 +1467,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     if (!reducedMotion) {
       world.sway.uTime.value = a.time;
       world.fountainWater.uTime.value = a.time;
+    }
     const sched = trainScheduler.step(dt, { pos: p, riding: trainRidingRef.current });
     trainClockRef.current = sched.trainTime;
-    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(sched.trainTime) : null;
+    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(sched.trainTime, { riding: trainRidingRef.current }) : null;
     if (trainRidingRef.current && trainNow) {
       const station = trainNow.stoppedAt;
       if (station && trainAudioStationRef.current !== station.id) {
@@ -1283,11 +1478,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
       trainAudioStationRef.current = station?.id ?? null;
       p.x = trainNow.x;
-      p.y = 7.85;
+      p.y = TRAIN_RIDER_Y;
       p.z = trainNow.z;
     } else {
       trainAudioStationRef.current = null;
-    }
     }
 
     // The camera's heading pans the fountain water ambience (audio engine).
@@ -1313,10 +1507,13 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     }
     if (fadeElRef.current) fadeElRef.current.style.opacity = String(elevator.fade);
 
+    const activeRideId = cityRides.active?.id ?? null;
     for (const v of cityRides.vehicles) {
       const m = rideMeshes.byId.get(v.id);
       if (m) {
-        m.position.set(v.x, v.kind === "paddleboard" ? 0.04 : 0, v.z);
+        // The seat sits under Dude; the active ride leaves the ground with him on a hop.
+        const [mx, mz] = rideMeshOrigin(v.kind, v.x, v.z, v.yaw);
+        m.position.set(mx, riderPose(v.kind, v.id === activeRideId ? p.y : 0).meshY, mz);
         m.rotation.y = v.yaw;
         m.rotation.z = v.lean || 0;
       }
@@ -1326,6 +1523,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       lastPromptRef.current = prompt;
       onRidePrompt?.(prompt);
     }
+    if (!frozen) bball.leaveCourtIfAway(p.x, p.z);
+    const nearTaco = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4;
+    if (a.nearTaco && !nearTaco) leaveArea("taco-truck");
+    a.nearTaco = nearTaco;
     bball.step(dt, { x: p.x, y: p.y, z: p.z, facing: rig.state.facing });
     bballVis.ballMesh.position.set(bball.ball.x, bball.ball.y, bball.ball.z);
     const glow = bball.swishGlow;
@@ -1347,7 +1548,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const nearStage = findNearbyStage(p.x, p.z, stages);
     const nearSpaceInst = spaceInteractions.instrumentFor(a.place);
     if (playMode.isActive()) {
-      const target = nearStage ?? (nearSpaceInst ? { id: nearSpaceInst.id, name: nearSpaceInst.name } : null);
+      const target = nearStage ?? (nearSpaceInst ? { id: nearSpaceInst.id, name: nearSpaceInst.name, songKey: spaces.find((s) => s.slug === a.place)?.key ?? null } : null);
       const cur = playMode.activeStage();
       if (target && cur && (target.id !== cur.id || target.name !== cur.name)) {
         playMode.enter(target);
@@ -1355,19 +1556,23 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     }
     const promptObj = playMode.isActive()
       ? null
-      : nearStage
-        ? { text: `play ${nearStage.name.toLowerCase()}`, key: "p" }
-        : nearSpaceInst
-          ? { text: nearSpaceInst.prompt.toLowerCase(), key: "p" }
-          : (() => {
-              const inLR = a.place === "record-shop" && (() => {
-                const sp = spaces.find((s) => s.slug === "record-shop");
-                return sp ? (Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5)) : false;
+      : rig.state.jump.air
+        ? null
+        : nearStage
+          ? { text: `play ${nearStage.name.toLowerCase()}`, key: "e" }
+          : nearSpaceInst
+            ? { text: nearSpaceInst.prompt.toLowerCase(), key: "e" }
+            : (() => {
+                const inLR = a.place === "record-shop" && inListeningBooth(...spaceLocal("record-shop", p.x, p.z));
+                const effPl = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4 ? "taco-truck" : a.place;
+                if (!effPl) return null;
+                const sp = spaces.find((s) => s.slug === effPl);
+                if (sp && Math.abs(p.y - (sp.bounds?.minY ?? 0)) > 2.2) return null;
+                const spot = sp ? { x: sp.center[0], z: sp.center[1], y: sp.bounds?.minY ?? 0, radius: 5.5, exitRadius: 6.4 } : null;
+                if (spot && !inLR && !isNearInteractionSpot({ pos: p, facing: rig.state.facing, spot, airborne: rig.state.jump.air, wasActive: Boolean(lastPlayPromptRef.current) })) return null;
+                const t = spaceInteractions.promptFor(effPl, { inListeningRoom: inLR });
+                return t ? { text: t.toLowerCase(), key: "e" } : null;
               })();
-              const effPl = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4 ? "taco-truck" : a.place;
-              const t = spaceInteractions.promptFor(effPl, { inListeningRoom: inLR });
-              return t ? { text: t.toLowerCase(), key: "e" } : null;
-            })();
     const promptKey = promptObj ? `${promptObj.text}:${promptObj.key}` : null;
     if (promptKey !== lastPlayPromptRef.current) { lastPlayPromptRef.current = promptKey; onPlayPrompt?.(promptObj); }
     if (hintAnchorRef?.current) {
@@ -1403,7 +1608,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
     }
 
-    setDroneEnvironment({ weather: a.weather || "clear", hour: a.hour ?? 18, place: a.place });
+    setDroneEnvironment({ weather: weatherRef.current.kind || "clear", hour: skyStateRef.current.minutes / 60, place: a.place });
     listener.mode = "city";
     listener.x = p.x;
     listener.y = p.y;

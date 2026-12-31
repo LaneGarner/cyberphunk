@@ -135,3 +135,88 @@ test("Round 4 Phase 2: landing grip stops horizontal slide within a short distan
   assert.ok(x < 0.35, `figure should stick landing within 0.35 units, slid ${x.toFixed(3)}`);
   assert.equal(j.carryX, 0, "horizontal carry bleeds cleanly to zero");
 });
+
+test("flight model: smooth acceleration to a steady cruise, boost on run, gliding momentum", async () => {
+  const { createFlight, stepFlight, FLIGHT } = await import("./world/motion.js");
+  const { playerConfig } = await import("./config.js");
+  const dt = 1 / 60;
+  const f = createFlight(0, 0);
+  stepFlight(f, { dirX: 0, dirZ: -1, throttle: 1, dt });
+  assert.ok(f.speed > 0 && f.speed < FLIGHT.cruiseSpeed * 0.1, "no instant jump to cruise speed");
+  let prev = f.speed;
+  for (let i = 0; i < 60 * 6; i++) {
+    stepFlight(f, { dirX: 0, dirZ: -1, throttle: 1, dt });
+    assert.ok(f.speed >= prev - 1e-9, "speed rises smoothly");
+    prev = f.speed;
+  }
+  assert.ok(Math.abs(f.speed - FLIGHT.cruiseSpeed) < 0.3, `steady cruise ${f.speed}`);
+  assert.ok(Math.abs(f.vz + f.speed) < 1e-6 && Math.abs(f.vx) < 1e-6, "flies where forward points");
+  for (let i = 0; i < 60 * 6; i++) stepFlight(f, { dirX: 0, dirZ: -1, throttle: 1, boost: true, dt });
+  assert.ok(Math.abs(f.speed - FLIGHT.boostSpeed) < 0.5, `boost ${f.speed}`);
+  assert.ok(FLIGHT.boostSpeed > FLIGHT.cruiseSpeed && FLIGHT.cruiseSpeed >= playerConfig.walkSpeed);
+
+  // Let go: momentum glides on, slowing gently, still heading the same way.
+  const top = f.speed;
+  for (let i = 0; i < 60; i++) stepFlight(f, { dt });
+  assert.ok(f.speed < top && f.speed > top * 0.6, `glides after one second: ${f.speed}`);
+  assert.ok(f.vz < 0 && Math.abs(f.vx) < 1e-6);
+
+  // A take-off keeps the ground velocity it launched with.
+  const launch = createFlight(3, 4);
+  assert.ok(Math.abs(launch.speed - 5) < 1e-9);
+  const v = stepFlight(launch, { dt });
+  assert.ok(v.vx > 2.9 && v.vz > 3.9);
+});
+
+test("flight model: wide banked turns at an air-tuned turn rate, flat under reduced motion", async () => {
+  const { createFlight, stepFlight, FLIGHT, TURN_TUNING } = await import("./world/motion.js");
+  const dt = 1 / 60;
+  const f = createFlight(0, -FLIGHT.cruiseSpeed);
+  const startHeading = f.heading;
+  let maxRate = 0;
+  let maxBank = 0;
+  let last = f.heading;
+  for (let i = 0; i < 30; i++) {
+    stepFlight(f, { dirX: 1, dirZ: 0, throttle: 1, dt });
+    const turned = Math.abs(Math.atan2(Math.sin(f.heading - last), Math.cos(f.heading - last))) / dt;
+    maxRate = Math.max(maxRate, turned);
+    maxBank = Math.max(maxBank, Math.abs(f.bank));
+    last = f.heading;
+  }
+  assert.ok(maxRate <= FLIGHT.turnRate + 1e-6, "never turns faster than the air turn rate");
+  assert.ok(FLIGHT.turnRate < TURN_TUNING.maxRate, "air turns are wider than ground turns");
+  const halfSecond = Math.abs(Math.atan2(Math.sin(f.heading - startHeading), Math.cos(f.heading - startHeading)));
+  assert.ok(halfSecond > 0.05 && halfSecond < Math.PI / 2, `no instant snap to the new heading (${halfSecond})`);
+  assert.ok(maxBank > 0.1 && maxBank <= FLIGHT.bankMax + 1e-9, `banks into the turn (${maxBank})`);
+  for (let i = 0; i < 60 * 4; i++) stepFlight(f, { dirX: 1, dirZ: 0, throttle: 1, dt });
+  assert.ok(Math.abs(Math.sin(f.heading) - 1) < 0.01, "settles on the new heading");
+  assert.ok(Math.abs(f.bank) < 0.05, "levels out after the turn");
+
+  const rm = createFlight(0, -FLIGHT.cruiseSpeed);
+  for (let i = 0; i < 20; i++) stepFlight(rm, { dirX: 1, dirZ: 0, throttle: 1, dt, reducedMotion: true });
+  assert.equal(rm.bank, 0, "reduced motion: no banking roll");
+});
+
+test("flight camera trails further back while flying; tap-to-climb, cruise and fast drop still apply", async () => {
+  const { stepFlightCamera, FLIGHT } = await import("./world/motion.js");
+  let pull = 1;
+  for (let i = 0; i < 240; i++) pull = stepFlightCamera(pull, true, 1 / 60);
+  assert.ok(Math.abs(pull - FLIGHT.cameraPull) < 0.01 && FLIGHT.cameraPull > 1);
+  assert.ok(stepFlightCamera(1, true, 1 / 60) < FLIGHT.cameraPull, "eases out");
+  assert.equal(stepFlightCamera(1, true, 1 / 60, true), FLIGHT.cameraPull, "reduced motion: no camera glide");
+  for (let i = 0; i < 240; i++) pull = stepFlightCamera(pull, false, 1 / 60);
+  assert.ok(Math.abs(pull - 1) < 0.01, "back to the walking distance after landing");
+
+  const jump = createJump();
+  for (let i = 0; i < HOLD_TO_FLY_TAPS; i++) triggerJump(jump, 0, 0, { now: i * 0.2 });
+  let y = 0;
+  for (let i = 0; i < 60; i++) y = stepJump(jump, y, 0, 1 / 60, { holdJump: true }).y;
+  assert.equal(jump.holdFlying, true, "hold-to-cruise after 7 taps");
+  stepJump(jump, y, 0, 1 / 60, { fastDrop: true });
+  assert.equal(jump.fastDropping, true, "C / hold still drops fast");
+
+  const fs = await import("node:fs");
+  const rig = fs.readFileSync(new URL("./world/rig.js", import.meta.url), "utf8");
+  assert.match(rig, /stepFlight\(state\.flight/, "the rig flies with the flight model");
+  assert.match(rig, /state\.camPull = stepFlightCamera\(/);
+});

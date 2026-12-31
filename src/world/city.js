@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { FOOD_TRUCK } from "./cityLayout.js";
+import { FOOD_TRUCK, PIZZERIA_ROOF_Y, ROOFTOP_RAMP, rampHeightAt } from "./cityLayout.js";
 import { buildHiddenRooms } from "./hiddenRooms.js";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
 import { computeStageLevels, equalPower, stageProximity } from "../mix.js";
@@ -18,7 +18,7 @@ import {
 import { buildSpaces, spaceColliders, spaceGround } from "./spaces.js";
 import { buildChargerPosts, CHARGER_POST_COLLIDERS } from "./vehicles.js";
 import { buildSignsAndWindows } from "./signsAndWindows.js";
-import { buildLoopTrain, LOOP_TRAIN_COLLIDERS } from "./loopTrain.js";
+import { buildLoopTrain, LOOP_TRAIN_COLLIDERS, VIADUCT_DECKS, STATION_PLATFORMS, TRACK_Y } from "./loopTrain.js";
 import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILINGS } from "./shells.js";
 import {
   ROAD_HALF,
@@ -39,6 +39,8 @@ import {
   lampSpots,
   streetFurniture,
   furnitureColliders,
+  treeCanopyColliders,
+  parkTreeCanopyColliders,
   blockBuildings,
   districtGround,
   districtColliders,
@@ -64,7 +66,7 @@ export const STAGES = stages.map((st) => {
 /** The only solid box on the record plaza: the tonearm pedestal. */
 
 // Tight axis-aligned collider boxes for a piece of stage gear (long angled gear uses segments so players can walk right up to it).
-function rotatedGearBoxes(st, { kind, x, z, rot = 0, w, d, h, segments = 1 }) {
+function rotatedGearBoxes(st, { kind, x, z, rot = 0, w, d, h, segments = 1, gearSound }) {
   const cosR = Math.cos(rot);
   const sinR = Math.sin(rot);
   const c = Math.abs(cosR);
@@ -84,6 +86,7 @@ function rotatedGearBoxes(st, { kind, x, z, rot = 0, w, d, h, segments = 1 }) {
       maxZ: wz + hz,
       height: stageBand.height + h,
       stageId: st.id,
+      ...(gearSound ? { gearSound } : {}),
       kind,
     });
   }
@@ -106,7 +109,9 @@ export const STAGE_GEAR = {
     { kind: "amp-head-cab", x: -3.8, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
   ],
   drums: [
-    { kind: "drum-kit", x: -1.2, z: 1.4, rot: DRUMS_TO_CENTER, w: 7.8, d: 2.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
+    { kind: "drum-kit", x: -1.2, z: 1.4, rot: DRUMS_TO_CENTER, w: 7.8, d: 2.8, h: 6.5, segments: 2, gearSound: "kick", build: () => buildDrumKit() },
+    { kind: "drum-cymbal", x: 1.4, z: 2.6, rot: DRUMS_TO_CENTER, w: 2.2, d: 2.2, h: 5.8, gearSound: "crash", build: null },
+    { kind: "drum-snare", x: -2.4, z: 0.4, rot: DRUMS_TO_CENTER, w: 2.0, d: 2.0, h: 3.4, gearSound: "snare", build: null },
   ],
   keys: [
     { kind: "electric-piano", x: -2.0, z: -3.2, rot: KEYS_TO_CENTER, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },
@@ -167,8 +172,26 @@ export function spaceLocal(slug, x, z) {
   return siteToLocal(SPACE_SITES[slug], x, z);
 }
 
-const placedColliders = builtSpaces.flatMap((s) => [...(spaceColliders[s.slug] ?? []), ...(shellColliders[s.slug] ?? [])].map((b) => siteBox(s.site, b)));
+/** Height a space is lifted onto a roof by (0 for spaces on the street). */
+export const siteLift = (site) => site?.y ?? 0;
+// Lifted spaces (on a roof) raise their colliders by the lift and never reach below it.
+const liftBox = (site, b) => {
+  const y = siteLift(site);
+  const out = siteBox(site, b);
+  if (!y) return out;
+  return { ...out, minY: (b.minY ?? 0) + y, height: b.height + y };
+};
+const placedColliders = builtSpaces.flatMap((s) => [...(spaceColliders[s.slug] ?? []), ...(shellColliders[s.slug] ?? [])].map((b) => liftBox(s.site, b)));
 const groundSpaces = builtSpaces.filter((s) => spaceGround[s.slug]);
+
+const rooftopSpace = groundSpaces.find((s) => s.slug === "rooftop");
+function spaceGroundAt(s, x, z, fromY) {
+  const lift = siteLift(s.site);
+  if (lift && fromY < lift + 1) return null;
+  const [lx, lz] = siteToLocal(s.site, x, z);
+  const g = spaceGround[s.slug](lx, lz, fromY - lift);
+  return g === null ? null : g + lift;
+}
 
 function insideBox(b, x, z) {
   return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
@@ -177,10 +200,18 @@ function insideBox(b, x, z) {
 // `fromY` (the player's current ground height) only matters under the elevated deck.
 export function groundHeightAt(x, z, fromY = Infinity) {
   if (Math.hypot(x, z) < VINYL_RADIUS) return VINYL_TOP;
+  // Up on the pizzeria roof (reached by the back ramp) the rooftop deck sits on top of it.
+  if (fromY >= PIZZERIA_ROOF_Y - 1 && spaceExtents.pizzeria?.some((b) => insideBox(b, x, z))) {
+    const deck = rooftopSpace ? spaceGroundAt(rooftopSpace, x, z, fromY) : null;
+    return deck ?? PIZZERIA_ROOF_Y;
+  }
   for (const s of groundSpaces) {
+    const lift = siteLift(s.site);
+    // A space on a roof only counts once you are up at its level.
+    if (lift && fromY < lift + 1) continue;
     const [lx, lz] = siteToLocal(s.site, x, z);
-    const g = spaceGround[s.slug](lx, lz, fromY);
-    if (g !== null) return g;
+    const g = spaceGround[s.slug](lx, lz, fromY - lift);
+    if (g !== null) return g + lift;
   }
   for (const st of STAGES) if (insideBox(st.box, x, z)) return stageBand.height;
   return districtGround(x, z) ?? 0;
@@ -231,51 +262,19 @@ for (const [slug, ceil] of Object.entries(spaceCeilings)) {
     });
   }
 }
-// Station tunnel annex roofs sit a little below the hall roof.
-roofSlabs.push(
-  { minX: 56.6, maxX: 81, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
-  { minX: 119, maxX: 143.4, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
-);
-// Elevated loop viaduct deck and station platforms, top at TRACK_Y.
-const TRACK_TOP = 7.4;
-roofSlabs.push(
-  { minX: 98.4, maxX: 101.6, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: -101.6, maxX: -98.4, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: -101.6, maxX: 101.6, minZ: 96.4, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: -101.6, maxX: 101.6, minZ: -99.6, maxZ: -96.4, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: 89.5, maxX: 103.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-  { minX: -103.5, maxX: -89.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-  { minX: -1.6, maxX: 1.6, minZ: 87.5, maxZ: 101.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-  { minX: -1.6, maxX: 1.6, minZ: -101.5, maxZ: -87.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-);
-// Station canopies above the platforms.
-const CANOPY_TOP = TRACK_TOP + 3.1 + 0.08;
-roofSlabs.push(
-  { minX: 90.5, maxX: 102.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-  { minX: -102.5, maxX: -90.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-  { minX: -1.4, maxX: 1.4, minZ: 88.5, maxZ: 100.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-  { minX: -1.4, maxX: 1.4, minZ: -100.5, maxZ: -88.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-);
-// Overhead arcade beams.
-const arcade = [
-  { x: 70, z: 19, len: 10, rot: 0 },
-  { x: 94, z: 24, len: 14, rot: 0 },
-  { x: -78, z: -52, len: 14, rot: 1 },
-  { x: -102, z: -78, len: 16, rot: 0 },
-  { x: 97, z: -78, len: 16, rot: 0 },
-  { x: 48, z: 94, len: 14, rot: 0 },
-];
-for (const a of arcade) {
-  const half = a.len / 2;
-  const thick = 0.2;
-  const top = 4.6 + 0.07;
-  if (a.rot) roofSlabs.push({ minX: a.x - thick, maxX: a.x + thick, minZ: a.z - half, maxZ: a.z + half, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
-  else roofSlabs.push({ minX: a.x - half, maxX: a.x + half, minZ: a.z - thick, maxZ: a.z + thick, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
+// Elevated loop viaduct decks, loop platforms (top at TRACK_Y) and their canopies; every
+// landable slab is exactly the visible one in loopTrain.js.
+for (const b of VIADUCT_DECKS) roofSlabs.push({ ...b, height: TRACK_Y, minY: TRACK_Y - 0.5, roof: true, slug: "viaduct" });
+for (const p of STATION_PLATFORMS) {
+  const { deck: d, canopy: c } = p;
+  roofSlabs.push({ minX: d.minX, maxX: d.maxX, minZ: d.minZ, maxZ: d.maxZ, height: d.maxY, minY: d.minY, roof: true, slug: "train-platform" });
+  roofSlabs.push({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, height: c.maxY, minY: c.minY, roof: true, slug: "station-canopy" });
 }
 
 export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS, ...poleAndTrunkCylinders];
 /** Player collision includes walkable roof slabs and loop-train support columns. Camera list stays unchanged. */
-export const playerColliders = [...buildingAABBs, ...roofSlabs, ...LOOP_TRAIN_COLLIDERS];
+export const treeCanopies = [...treeCanopyColliders(streetProps), ...parkTreeCanopyColliders];
+export const playerColliders = [...buildingAABBs, ...roofSlabs, ...LOOP_TRAIN_COLLIDERS, ...treeCanopies];
 
 /** Camera clamping keeps small stage gear colliders separate so props do not snap the camera. */
 export const cameraAABBs = baseAABBs;
@@ -502,6 +501,66 @@ export const TONEARM = {
   restingLift: -0.12,
 };
 
+// Arm geometry (matches buildTurntable): the yaw pivot sits TONEARM_PIVOT_Y above the base and
+// the arm runs along its local +Z, tipped down by the lift angle, out to the headshell.
+export const TONEARM_PIVOT_Y = 1.9;
+export const TONEARM_ARM_RADIUS = 0.42;
+
+/**
+ * The swinging arm as a solid capsule in world space for the current yaw / lift:
+ * { ax, az, bx, bz, radius, topAt(t), bottomAt(t) } with t = 0 at the pivot and 1 at the head.
+ */
+export function tonearmCapsule(yaw, lift) {
+  const [bx, bz] = turntable.tonearmBase;
+  const L = turntable.tonearmLength;
+  const dx = Math.sin(yaw);
+  const dz = Math.cos(yaw);
+  const drop = Math.sin(lift) * L;
+  return {
+    ax: bx,
+    az: bz,
+    bx: bx + dx * L * Math.cos(lift),
+    bz: bz + dz * L * Math.cos(lift),
+    radius: TONEARM_ARM_RADIUS,
+    topAt: (t) => TONEARM_PIVOT_Y - drop * t + 0.25,
+    bottomAt: (t) => TONEARM_PIVOT_Y - drop * t - 0.45,
+  };
+}
+
+const NEEDLE_YAW_EPS = 0.02;
+const NEEDLE_LIFT_EPS = 0.004;
+
+export function needleOnRecord(arm) {
+  return Math.abs(arm.yaw - TONEARM.playingYaw) < NEEDLE_YAW_EPS && Math.abs(arm.lift - TONEARM.playingLift) < NEEDLE_LIFT_EPS;
+}
+
+function approachArm(current, target, rate, dt) {
+  return current + (target - current) * Math.min(1, dt * rate);
+}
+
+/**
+ * Advances the tonearm one frame: lift then swing out on pause, swing in then lower on play.
+ * Returns contact=true on the single frame the needle first touches the vinyl while playing.
+ * Reduced motion skips the swing and drops the needle at once.
+ */
+export function stepTonearm(arm, { paused, reducedMotion = false, dt }) {
+  if (reducedMotion) {
+    arm.yaw = paused ? TONEARM.restingYaw : TONEARM.playingYaw;
+    arm.lift = paused ? TONEARM.restingLift : TONEARM.playingLift;
+  } else {
+    const liftedEnough = arm.lift < TONEARM.restingLift * 0.6;
+    const overRecord = Math.abs(arm.yaw - TONEARM.playingYaw) < NEEDLE_YAW_EPS;
+    const yawTarget = paused ? (liftedEnough ? TONEARM.restingYaw : arm.yaw) : TONEARM.playingYaw;
+    const liftTarget = paused ? TONEARM.restingLift : overRecord ? TONEARM.playingLift : TONEARM.restingLift;
+    arm.lift = approachArm(arm.lift, liftTarget, 3, dt);
+    arm.yaw = approachArm(arm.yaw, yawTarget, 1.8, dt);
+  }
+  const down = !paused && needleOnRecord(arm);
+  const contact = down && !arm.needleDown;
+  arm.needleDown = down;
+  return { contact, down };
+}
+
 function buildVinylPlaza() {
   const grp = new THREE.Group();
   const M = getInstrumentMaterials();
@@ -554,7 +613,7 @@ function buildVinylPlaza() {
   const pedestal = addMesh(base, new THREE.CylinderGeometry(1.15, 1.35, 1.4, 32), M.blackMetal, [0, 0.7, 0]);
   addMesh(base, new THREE.CylinderGeometry(0.72, 0.72, 0.5, 24), M.chrome, [0, 1.6, 0]);
   const yawPivot = new THREE.Group();
-  yawPivot.position.y = 1.9;
+  yawPivot.position.y = TONEARM_PIVOT_Y;
   yawPivot.rotation.y = TONEARM.playingYaw;
   const liftPivot = new THREE.Group();
   liftPivot.rotation.x = TONEARM.playingLift;
@@ -632,7 +691,7 @@ function buildStages() {
     stage.name = `stage-${st.id}`;
     stage.position.set(st.position[0], 0, st.position[1]);
     for (const item of STAGE_GEAR[st.id] ?? []) {
-      placeOn(stage, item.build(), item.x, item.z, item.rot);
+      if (item.build) placeOn(stage, item.build(), item.x, item.z, item.rot);
     }
     // Modest neutral overhead key so unlit stages stay readable without glowing
     const key = new THREE.PointLight("#ffd6b0", 22, 24, 1.6);
@@ -666,7 +725,7 @@ function placeSpaces(spaces) {
   for (const s of builtSpaces) {
     const holder = new THREE.Group();
     holder.name = `site-${s.slug}`;
-    holder.position.set(s.site.at[0], 0, s.site.at[1]);
+    holder.position.set(s.site.at[0], siteLift(s.site), s.site.at[1]);
     holder.rotation.y = (s.site.turn * Math.PI) / 2;
     const inner = new THREE.Group();
     inner.position.set(-s.site.anchor[0], 0, -s.site.anchor[1]);
@@ -681,8 +740,40 @@ function placeSpaces(spaces) {
   return { group: grp, roofs };
 }
 
+// Back ramp up the pizzeria's west side to the rooftop (surface matches rampHeightAt).
+function buildRooftopRamp() {
+  const r = ROOFTOP_RAMP;
+  const grp = new THREE.Group();
+  grp.name = "rooftop-ramp";
+  const planks = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#b98154", dark: "#6b4127", lines: 60, seed: 61, vertical: true, repeat: [1, 6] }), roughness: 0.6 });
+  const steel = new THREE.MeshStandardMaterial({ color: "#3a3134", metalness: 0.8, roughness: 0.35 });
+  const run = r.maxZ - r.minZ;
+  const len = Math.hypot(run, r.topY);
+  const ang = Math.atan2(r.topY, run);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(r.maxX - r.minX, 0.2, len), planks);
+  deck.position.set((r.minX + r.maxX) / 2, r.topY / 2 - 0.1, (r.minZ + r.maxZ) / 2);
+  deck.rotation.x = ang;
+  deck.receiveShadow = true;
+  grp.add(deck);
+  for (let z = r.maxZ - 3; z > r.minZ; z -= 3.5) {
+    const h = rampHeightAt(z);
+    for (const x of [r.minX + 0.3, r.maxX - 0.3]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, h, 0.2), steel);
+      post.position.set(x, h / 2, z);
+      grp.add(post);
+    }
+  }
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), steel);
+  rail.position.set(r.minX + 0.05, r.topY / 2 + 1, (r.minZ + r.maxZ) / 2);
+  rail.rotation.x = ang;
+  rail.userData.nonSolid = true;
+  grp.add(rail);
+  return grp;
+}
+
 export function buildCityWorld() {
   const root = new THREE.Group();
+  root.add(buildRooftopRamp());
   // Phase 11: Outdoor retro-cyberpunk food truck at the Farmer's Market north plaza
   {
     const ft = new THREE.Group();
@@ -826,14 +917,8 @@ export function buildCityWorld() {
     };
     // Shared continuous pedestrian plaza aprons linking neighboring spaces (flush walkable y = 0.024)
     const plazas = [
-      // East Music & Coffee Promenade (Coffee Shop <-> Music Store <-> Rain-Soaked Plaza)
-      { x: 76, z: 22, w: 36, d: 28 },
-      // West Arts & Vinyl Passage (Record Shop <-> Pizzeria <-> Music Hall)
-      { x: -84, z: -56, w: 28, d: 44 },
-      // Northeast Nightlife & Studio Link (Underground Club <-> Recording Studio <-> Union Station)
-      { x: 96, z: -64, w: 46, d: 28 },
-      // South Park & Market Commons (East Park <-> Food Truck <-> Farmer's Market <-> Gym)
-      { x: 46, z: 98, w: 48, d: 22 },
+      // East square promenade between the train stop and the coffee shop
+      { x: 73, z: 32, w: 30, d: 13 },
     ];
     for (const p of plazas) {
       add(new THREE.BoxGeometry(p.w, 0.03, p.d), plazaMat, p.x, 0.018, p.z);
@@ -841,14 +926,7 @@ export function buildCityWorld() {
       add(new THREE.BoxGeometry(p.w + 0.5, 0.025, 0.28), trimMat, p.x, 0.02, p.z + p.d / 2);
     }
     // Overhead illuminated passage arches & string-light beams linking neighboring blocks (y >= 4.4, walk-clear)
-    const passages = [
-      { x: 70, z: 19, len: 10, rotY: 0 },
-      { x: 94, z: 24, len: 14, rotY: 0 },
-      { x: -78, z: -52, len: 14, rotY: Math.PI / 2 },
-      { x: -102, z: -78, len: 16, rotY: 0 },
-      { x: 97, z: -78, len: 16, rotY: 0 },
-      { x: 48, z: 94, len: 14, rotY: 0 },
-    ];
+    const passages = [];
     for (const ps of passages) {
       const g = new THREE.Group();
       g.position.set(ps.x, 4.6, ps.z);
@@ -896,6 +974,7 @@ export function buildCityWorld() {
     hiddenRooms,
     skyRig: sky.group,
     stars: sky.stars,
+    clouds: sky.clouds,
     /** Applies a skyClock state to the sky dome, stars and every night light. */
     stageGlows: stageRig.stageGlows,
     setStageGlow: stageRig.setStageGlow,
@@ -918,6 +997,7 @@ export function buildCityWorld() {
     originMonument: spaces.originMonument,
     originCube: spaces.originCube,
     ovenGlow: spaces.ovenGlow,
+    spaces: spaces.anims,
     roofs: placed.roofs,
     stationCanopy: spaces.stationCanopy,
     clubLights: spaces.clubLights,

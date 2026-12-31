@@ -1,14 +1,12 @@
 import { useLayoutEffect, useRef } from "react";
-import { parseTimeParam, skyForDate } from "../skyClock.js";
+import { skyForDate } from "../skyClock.js";
 import { effectiveTimeOverride, subscribeEnvSettings } from "./weather.js";
 
 export const SKY_TICK_MS = 60_000;
 
 /** ?time=HH:MM pins the sky for testing; otherwise manual time setting or visitor's clock. */
 export function skyTimeOverride() {
-  if (typeof window === "undefined") return null;
-  const fromUrl = parseTimeParam(window.location.search);
-  if (fromUrl !== null) return fromUrl;
+  if (typeof window === "undefined") return effectiveTimeOverride("");
   return effectiveTimeOverride(window.location.search);
 }
 
