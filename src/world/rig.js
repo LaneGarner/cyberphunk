@@ -310,8 +310,9 @@ export function usePlayerRig({
       saveView() {
         saveViewRef.current();
       },
-      teleport(x, z) {
-        state.pos.set(x, groundAt(x, z), z);
+      teleport(x, z, y) {
+        const gy = typeof y === "number" ? y : groundAt(x, z);
+        state.pos.set(x, gy, z);
         state.groundY = state.pos.y;
         state.hop = createHop();
         state.look = state.tLook = DEFAULT_LOOK;

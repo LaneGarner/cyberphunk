@@ -9,9 +9,9 @@ import { mapTargets } from "./mapData.js";
 
 const PLACEHOLDERS = ["rooftop", "noodle-alley", "record-shop"];
 
-test("declares the 14 current spaces as built", () => {
-  assert.equal(spaces.length, 14);
-  assert.equal(builtSpaces.length, 14);
+test("declares the 15 current spaces as built", () => {
+  assert.equal(spaces.length, 15);
+  assert.equal(builtSpaces.length, 15);
   assert.equal(spaces.filter((s) => s.status !== "built").length, 0);
 });
 
@@ -96,6 +96,7 @@ const EXPECTED = {
   "juice-bar": { center: [-61, 61], entrance: [-53.2, 61] },
   "farmers-market": { center: [24, 125], entrance: [24, 146.5] },
   "vegetable-garden": { center: [-33.5, 63.75], entrance: [-33.5, 72] },
+  "rooftop-pool": { center: [115, 65], entrance: [103.2, 65] },
 };
 
 test("place detection works at every space's new building position", () => {

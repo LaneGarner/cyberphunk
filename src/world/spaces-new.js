@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { palette } from "../config.js";
 import { woodTexture, concreteTexture, glowTexture, rng } from "./textures.js";
 import { getInstrumentMaterials } from "./instruments.js";
+import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool } from "./rooftopPool.js";
 
 // Indoor spaces added from Phase 7 on, each designed straight in world coordinates (their
 // config.js site is the identity). Every space is one entry in NEW_SPACES:
@@ -1090,10 +1091,18 @@ export const NEW_SPACES = {
     colliders: Object.values(GARDEN_ITEMS),
     build: buildVegetableGarden,
   },
+  "rooftop-pool": {
+    interior: POOL_SITE,
+    extents: [POOL_SITE],
+    colliders: ROOFTOP_POOL_COLLIDERS,
+    ground: rooftopPoolGround,
+    build: buildRooftopPool,
+  },
 };
 
 /** Solid boxes per new space (design coordinates), merged into spaceColliders. */
 export const newColliders = Object.fromEntries(Object.entries(NEW_SPACES).map(([slug, s]) => [slug, s.colliders]));
+export const newGround = Object.fromEntries(Object.entries(NEW_SPACES).filter(([, s]) => s.ground).map(([slug, s]) => [slug, s.ground]));
 
 /** Groups and hiding roofs of every new space, merged into buildSpaces(). */
 export function buildNewSpaces(M = getInstrumentMaterials()) {

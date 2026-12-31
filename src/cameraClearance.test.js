@@ -63,7 +63,7 @@ test("anywhere in the city the camera ends up outside every building and clear o
 });
 
 test("walking into a space glides to a comfortable distance that fits the room", () => {
-  assert.equal(builtSpaces.length, 14);
+  assert.equal(builtSpaces.length, 15);
   for (const space of builtSpaces) {
     const d = placeEntryDistance(space.slug);
     assert.ok(d >= minDistance && d <= placeDistance, `${space.slug} ${d}`);

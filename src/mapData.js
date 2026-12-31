@@ -41,6 +41,7 @@ const SPACE_LABELS = {
   "juice-bar": { name: "Juice Bar", side: "left" },
   "farmers-market": { name: "Market", side: "below" },
   "vegetable-garden": { name: "Garden", side: "left" },
+  "rooftop-pool": { name: "Roof Pool", side: "right" },
 };
 
 const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };

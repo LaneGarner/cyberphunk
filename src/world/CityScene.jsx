@@ -12,6 +12,7 @@ import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
 import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
+import { createElevatorController } from "./rooftopPool.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
@@ -61,6 +62,7 @@ export const CITY_SHOTS = {
   "juice-bar": placedShot("juice-bar", { player: [-58.5, 61], facing: -Math.PI / 2, cam: { pos: [-51, 8, 61], target: [-62, 1.4, 61], fov: 50 } }),
   "farmers-market": placedShot("farmers-market", { player: [24, 114], facing: 0, cam: { pos: [24, 14, 102], target: [24, 1.4, 126], fov: 52 } }),
   "vegetable-garden": placedShot("vegetable-garden", { player: [-33.5, 63.75], facing: -Math.PI / 2, cam: { pos: [-22, 11, 64], target: [-34, 1.0, 64], fov: 50 } }),
+  "rooftop-pool": placedShot("rooftop-pool", { player: [115, 69.2], facing: Math.PI, cam: { pos: [115, 34, 78], target: [115, 27.2, 62], fov: 52 } }),
   "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
   turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
   guitar: { player: [33, 30], facing: Math.PI, cam: { pos: [24, 9, 36], target: [25.4, 3, 20.8], fov: 42 } },
@@ -253,6 +255,19 @@ function approach(current, target, rate, dt) {
 
 export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
+  const elevator = useMemo(() => createElevatorController(), []);
+  const fadeElRef = useRef(null);
+  useEffect(() => {
+    const el = document.createElement("div");
+    el.setAttribute("aria-hidden", "true");
+    Object.assign(el.style, {
+      position: "fixed", inset: "0", background: "#09070d",
+      opacity: "0", pointerEvents: "none", zIndex: "40",
+    });
+    document.body.appendChild(el);
+    fadeElRef.current = el;
+    return () => { el.remove(); fadeElRef.current = null; };
+  }, []);
   useEffect(() => () => disposeObject(world.root), [world]);
 
   // Time-of-day sky from the visitor's clock (?time=HH:MM pins it for testing). Lights,
@@ -550,6 +565,24 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     camera.getWorldDirection(heading);
     listener.headX = heading.x;
     listener.headZ = heading.z;
+
+    // Rooftop pool water shimmer + elevator ride (ground lobby <-> roof deck)
+    const poolWater = world.root.getObjectByName("rooftop-pool-water");
+    if (poolWater && !reducedMotion) {
+      const pos = poolWater.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const wx = pos.getX(i);
+        const wy = pos.getY(i);
+        pos.setZ(i, 0.04 * Math.sin(wx * 0.9 + a.time * 2.1) + 0.03 * Math.cos(wy * 1.1 - a.time * 1.7));
+      }
+      pos.needsUpdate = true;
+    }
+    const elevAction = elevator.step(p.x, p.y, p.z, dt);
+    if (elevAction?.teleport) {
+      const [tx, tz, ty] = elevAction.teleport;
+      rig.teleport(tx, tz, ty);
+    }
+    if (fadeElRef.current) fadeElRef.current.style.opacity = String(elevator.fade);
 
     world.setStageGlow(computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion }));
 

@@ -495,6 +495,30 @@ const designedSpaces = [
     bars: 2,
     placeholder: "noodle-alley",
   },
+  {
+    slug: "rooftop-pool",
+    name: "Rooftop Pool",
+    status: "built",
+    outdoor: true,
+    site: { anchor: [0, 0], at: [0, 0], turn: 0 },
+    design: {
+      center: [115, 65],
+      bounds: { minX: 105, maxX: 125, minZ: 55, maxZ: 75 },
+      spawn: [115, 69.2],
+      entrance: [103.2, 65],
+    },
+    bpm: 98,
+    groove: "skyline-pool shimmer",
+    innerRadius: 10,
+    outerRadius: 19,
+    volume: 0.68,
+    accent: palette.seafoam,
+    slotDir: "public/stems/rooftop-pool/",
+    file: null,
+    key: "D major",
+    bars: 2,
+    placeholder: "rooftop",
+  },
 ];
 
 // World-space center / bounds / spawn / entrance used by place detection, the mix and spawns.

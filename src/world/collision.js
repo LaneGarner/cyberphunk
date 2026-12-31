@@ -6,6 +6,7 @@ export function resolveCircle(p, radius, boxes, stepHeight) {
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
     if (b.height <= p.y + stepHeight) continue;
+    if (b.minY != null && p.y + stepHeight < b.minY) continue;
     const cx = Math.max(b.minX, Math.min(p.x, b.maxX));
     const cz = Math.max(b.minZ, Math.min(p.z, b.maxZ));
     const dx = p.x - cx;
@@ -52,7 +53,7 @@ export function rayClamp(ox, oy, oz, dx, dy, dz, maxLen, boxes) {
     span.tmin = 0;
     span.tmax = best;
     if (!slab(ox, dx, b.minX, b.maxX)) continue;
-    if (!slab(oy, dy, 0, b.height)) continue;
+    if (!slab(oy, dy, b.minY ?? 0, b.height)) continue;
     if (!slab(oz, dz, b.minZ, b.maxZ)) continue;
     if (span.tmin > 0 && span.tmin < best) best = span.tmin;
   }

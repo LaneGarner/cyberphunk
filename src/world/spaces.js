@@ -3,7 +3,7 @@ import { palette, originMonument } from "../config.js";
 import { woodTexture, brickTexture, cobbleTexture, sleeveAtlasTexture, glowTexture } from "./textures.js";
 import { getInstrumentMaterials, buildStratStyleGuitar, buildPBassStyleBass, buildComboAmp } from "./instruments.js";
 import { buildPhase2Spaces, phase2Colliders, phase2Ground } from "./spaces-phase2.js";
-import { buildNewSpaces, newColliders } from "./spaces-new.js";
+import { buildNewSpaces, newColliders, newGround } from "./spaces-new.js";
 
 export { CLUB, STATION, PLAZA, PIER, PAWN, trainZAt } from "./spaces-phase2.js";
 export { COFFEE, GYM } from "./spaces-new.js";
@@ -83,6 +83,7 @@ export const spaceColliders = {
 // `fromY` is the player's current ground height (lets the elevated station deck sit
 // over a floor you can still walk along underneath).
 export const spaceGround = {
+  ...newGround,
   rooftop(x, z) {
     const d = ROOFTOP.deck;
     if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) return d.y;
