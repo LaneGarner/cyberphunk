@@ -256,7 +256,7 @@ body,
   border-radius: 50%;
   background: none;
   cursor: pointer;
-  opacity: 0.82;
+  opacity: 0.94;
   transition: opacity 160ms ease, transform 160ms ease;
 }
 
@@ -889,8 +889,16 @@ html, body, button, input, select, option, kbd, h1, h2, h3, th, td, span, a { te
   top: calc(max(1rem, env(safe-area-inset-top)) + 0.85rem);
   left: calc(max(1rem, env(safe-area-inset-left)) + 9.4rem);
   transform: translate(-50%, -50%) scale(0.32);
-  text-shadow: 0 0 10px rgba(240, 179, 118, 0.32);
-  opacity: 0.9;
+  color: #fff8ee;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7), 0 0 6px rgba(0, 0, 0, 0.45), 0 0 12px rgba(240, 179, 118, 0.42);
+  opacity: 1;
+}
+/* Narrow screens: the docked word has room beside the mini-map, so show it at a readable size. Center stays put. */
+@media (max-width: 719px) {
+  .city-wordmark--glide,
+  .city-wordmark--docked {
+    transform: translate(-50%, -50%) scale(0.44);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .city-wordmark { transition: opacity 200ms ease; }
@@ -900,6 +908,13 @@ html, body, button, input, select, option, kbd, h1, h2, h3, th, td, span, a { te
     top: calc(max(1rem, env(safe-area-inset-top)) + 0.85rem);
     left: calc(max(1rem, env(safe-area-inset-left)) + 9.4rem);
     transform: translate(-50%, -50%) scale(0.32);
+  }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 719px) {
+  .city-wordmark--grow,
+  .city-wordmark--glide,
+  .city-wordmark--docked {
+    transform: translate(-50%, -50%) scale(0.44);
   }
 }
 
