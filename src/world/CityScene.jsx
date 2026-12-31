@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
+import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
@@ -17,7 +17,7 @@ import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
 import { intro } from "./intro.js";
-import { turntable, vinylPortal, originMonument, spaces, palette } from "../config.js";
+import { turntable, vinylPortal, originMonument, spaces, palette , stages, stageBand } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
 import { placeAt, createPlaceTracker } from "../places.js";
 import { smoothstep } from "../mix.js";
@@ -530,6 +530,8 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       const k = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(a.time * 2.2 + l.phase);
       l.material.color.copy(l.base).multiplyScalar(k);
     }
+
+    world.setStageGlow(computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion }));
 
     listener.mode = "city";
     listener.x = p.x;

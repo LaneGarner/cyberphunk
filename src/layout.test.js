@@ -10,6 +10,7 @@ import {
   streetPropColliders,
   STAGES,
   TONEARM_BOX,
+  stageGearColliders,
   VINYL_RADIUS,
 } from "./world/city.js";
 import {
@@ -88,7 +89,7 @@ test("every block is bounded by streets on all four sides, and blocks never touc
 test("no building footprint or collider touches the central stage and record square", () => {
   for (const b of [...towerBoxes, ...perimeterBoxes, ...spaceEntries.map(([, e]) => e)]) assert.ok(!overlaps(b, CENTRAL_SQUARE), `building at ${at(b)} in the square`);
   for (const b of buildingAABBs) {
-    if (b === TONEARM_BOX) continue;
+    if (b === TONEARM_BOX || stageGearColliders.includes(b)) continue;
     assert.ok(!overlaps(b, CENTRAL_SQUARE), `collider at ${at(b)} (h ${b.height.toFixed(1)}) in the square`);
   }
   // The square holds the four stages and the record; every avenue runs into it.
