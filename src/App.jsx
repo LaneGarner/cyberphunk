@@ -128,6 +128,7 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const [paused, setPaused] = useState(false);
   const [ridePrompt, setRidePrompt] = useState(null);
+  const [ballState, setBallState] = useState(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
   // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
@@ -264,6 +265,7 @@ export default function App() {
             onEnterRealm={enterRealm}
             onPlaceChange={onPlaceChange}
             onRidePrompt={setRidePrompt}
+            onBallState={setBallState}
             rigRef={rigRef}
           />
         )}
@@ -284,6 +286,25 @@ export default function App() {
         <>
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
+          {realm === "city" && ballState?.held && (
+            <button
+              type="button"
+              className="shoot-button"
+              onPointerDown={() => window.__cyberphunkShootStart?.()}
+              onPointerUp={() => window.__cyberphunkShootRelease?.()}
+              onPointerCancel={() => window.__cyberphunkShootRelease?.()}
+              style={{
+                position: "fixed", right: "18px", bottom: "136px", zIndex: 25,
+                padding: "10px 18px", borderRadius: "999px", border: "1px solid rgba(255,215,165,0.45)",
+                background: ballState.charging
+                  ? `linear-gradient(90deg, rgba(217,120,85,0.92) ${Math.round(ballState.charge * 100)}%, rgba(22,16,28,0.84) ${Math.round(ballState.charge * 100)}%)`
+                  : "rgba(22,16,28,0.84)",
+                color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)",
+              }}
+            >
+              Hold to Shoot (E)
+            </button>
+          )}
           {realm === "city" && ridePrompt && (
             <button
               type="button"

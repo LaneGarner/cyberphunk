@@ -16,6 +16,9 @@ import { createElevatorController } from "./rooftopPool.js";
 import { cityRides } from "./rides.js";
 import { buildPaddleboardMesh } from "./waterway.js";
 import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
+import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
+import { CONTEXT_KEY, CONTEXT_PRIORITY } from "./keys.js";
+import { registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
@@ -241,6 +244,32 @@ export function SunsetEnv({ intensity = 1, sky = null }) {
       window.removeEventListener("keydown", onKey);
     };
   }, [toggleRide]);
+  useEffect(() => {
+    const startShoot = () => bball.startCharge();
+    const releaseShoot = () => {
+      if (!bball.charging) return;
+      const p = rig.state.pos;
+      bball.releaseShot(p.x, p.y, p.z, rig.state.facing);
+    };
+    window.__cyberphunkShootStart = startShoot;
+    window.__cyberphunkShootRelease = releaseShoot;
+    const unreg = registerContextAction({
+      id: "shoot",
+      priority: CONTEXT_PRIORITY.shoot,
+      available: () => bball.held,
+      run: () => startShoot(),
+    });
+    const onKeyUp = (e) => {
+      if (e.code === CONTEXT_KEY && bball.charging) releaseShoot();
+    };
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      unreg();
+      delete window.__cyberphunkShootStart;
+      delete window.__cyberphunkShootRelease;
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [bball, rig]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, scene, intensity, signature]);
   return null;
@@ -285,7 +314,7 @@ function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, dt * rate);
 }
 
-export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, rigRef }) {
+export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
   const elevator = useMemo(() => createElevatorController(), []);
   const rideMeshes = useMemo(() => {
@@ -302,6 +331,9 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     return { group: grp, byId };
   }, []);
   const lastPromptRef = useRef(null);
+  const bball = useMemo(() => createBasketballGame(), []);
+  const bballVis = useMemo(() => buildBasketballVisuals(), []);
+  const lastBallHeldRef = useRef(false);
   const fadeElRef = useRef(null);
   useEffect(() => {
     const el = document.createElement("div");
@@ -648,6 +680,15 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       lastPromptRef.current = prompt;
       onRidePrompt?.(prompt);
     }
+    bball.step(dt, { x: p.x, y: p.y, z: p.z, facing: rig.state.facing });
+    bballVis.ballMesh.position.set(bball.ball.x, bball.ball.y, bball.ball.z);
+    const glow = bball.swishGlow;
+    bballVis.swishMat.emissiveIntensity = glow * 2.4;
+    bballVis.swishMat.opacity = glow * 0.85;
+    if (bball.held !== lastBallHeldRef.current || bball.charging) {
+      lastBallHeldRef.current = bball.held;
+      onBallState?.(bball.held ? { held: true, charge: bball.charge, charging: bball.charging } : null);
+    }
     world.setStageGlow(computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion }));
 
     listener.mode = "city";
@@ -680,6 +721,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       <pointLight ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
       <primitive object={world.root} />
       <primitive object={rideMeshes.group} />
+      <primitive object={bballVis.group} />
       <PlayerFigure ref={rig.figure} scale={1.45} />
       <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <ringGeometry args={[0.45, 0.65, 32]} />
