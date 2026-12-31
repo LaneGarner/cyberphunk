@@ -87,7 +87,7 @@ export const CITY_SHOTS = {
   "elevated-train-platform": placedShot("elevated-train-platform", { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 17, -27], target: [56, 4.5, -1], fov: 46 } }),
   "rain-soaked-plaza": placedShot("rain-soaked-plaza", { player: [0, -43], facing: Math.PI, cam: { pos: [0, 14.5, -39.5], target: [0, 1.2, -54], fov: 58 } }),
   "pier-lighthouse": placedShot("pier-lighthouse", { player: [-24, 44], facing: 0, cam: { pos: [-24, 7, 34.2], target: [-24, 6, 58], fov: 56 } }),
-  "pawn-shop": placedShot("pawn-shop", { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } }),
+  "music-store": placedShot("music-store", { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } }),
   "figure-front": figureCam(0),
   "figure-side": figureCam(Math.PI / 2),
   "figure-threequarter": figureCam(Math.PI / 4),

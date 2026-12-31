@@ -333,8 +333,8 @@ const designedSpaces = [
     placeholder: "rooftop",
   },
   {
-    slug: "pawn-shop",
-    name: "Pawn Shop",
+    slug: "music-store",
+    name: "Music Store",
     status: "built",
     site: { anchor: [52, -50], at: [81.4, 24], turn: 1 },
     design: {
@@ -349,7 +349,7 @@ const designedSpaces = [
     outerRadius: 12,
     volume: 0.7,
     accent: palette.terracotta,
-    slotDir: "public/stems/pawn-shop/",
+    slotDir: "public/stems/music-store/",
     file: null,
     key: "E minor",
     bars: 2,

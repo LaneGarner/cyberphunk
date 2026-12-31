@@ -19,7 +19,7 @@ const EXPECTED_17_SPACES = [
   "elevated-train-platform",
   "rain-soaked-plaza",
   "pier-lighthouse",
-  "pawn-shop",
+  "music-store",
   "coffee-shop",
   "gym",
   "library",

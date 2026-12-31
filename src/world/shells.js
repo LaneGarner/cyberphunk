@@ -44,7 +44,7 @@ export const SPACE_INTERIORS = {
   "elevated-train-platform": inset(STATION_SHELL.box, STATION_SHELL.wall),
   "rain-soaked-plaza": inset(PLAZA_SHELL.box, PLAZA_SHELL.wall),
   "pier-lighthouse": inset(PIER_SHELL.box, PIER_SHELL.wall),
-  "pawn-shop": box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ),
+  "music-store": box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ),
 };
 
 // Roof height of each space's building (y, from street level).
@@ -57,7 +57,7 @@ export const SPACE_CEILINGS = {
   "elevated-train-platform": STATION_SHELL.height,
   "rain-soaked-plaza": PLAZA_SHELL.height,
   "pier-lighthouse": PIER_SHELL.height,
-  "pawn-shop": PAWN.height,
+  "music-store": PAWN.height,
 };
 
 export const SPACE_EXTENTS = {
@@ -73,7 +73,7 @@ export const SPACE_EXTENTS = {
   ],
   "rain-soaked-plaza": [PLAZA_SHELL.box],
   "pier-lighthouse": [PIER_SHELL.box],
-  "pawn-shop": [box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ + 0.6)],
+  "music-store": [box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ + 0.6)],
 };
 
 // ---------- wall layout (pure numbers) ----------

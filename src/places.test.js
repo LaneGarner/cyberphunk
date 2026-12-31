@@ -89,7 +89,7 @@ const EXPECTED = {
   "elevated-train-platform": { center: [100, -17.7], entrance: [112.25, -37.1] },
   "rain-soaked-plaza": { center: [125, 27.2], entrance: [125, 41.6] },
   "pier-lighthouse": { center: [-128, 69.4], entrance: [-128, 92.4] },
-  "pawn-shop": { center: [81.4, 24], entrance: [91, 24] },
+  "music-store": { center: [81.4, 24], entrance: [91, 24] },
   "coffee-shop": { center: [61, 14.5], entrance: [63.1, 5.2] },
   gym: { center: [73, 83], entrance: [73, 93] },
   library: { center: [-22, -114.5], entrance: [-42, -114.5] },

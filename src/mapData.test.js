@@ -87,7 +87,7 @@ test("stage and record jumps land on the street, clear of the portal and power s
 });
 
 test("currentTargetId finds spaces, stages and the record", () => {
-  assert.equal(currentTargetId(0, 0, "pawn-shop"), "pawn-shop");
+  assert.equal(currentTargetId(0, 0, "music-store"), "music-store");
   assert.equal(currentTargetId(stages[0].position[0], stages[0].position[1], null), `stage-${stages[0].id}`);
   assert.equal(currentTargetId(0, 5, null), "record");
   assert.equal(currentTargetId(0, 95, null), null);
