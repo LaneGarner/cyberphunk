@@ -266,8 +266,11 @@ function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, dt * rate);
 }
 
-export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, rigRef }) {
+export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
+  useEffect(() => {
+    onReady?.();
+  }, [world, onReady]);
   const elevator = useMemo(() => createElevatorController(), []);
   const rideMeshes = useMemo(() => {
     const grp = new THREE.Group();

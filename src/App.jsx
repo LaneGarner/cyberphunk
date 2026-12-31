@@ -9,7 +9,7 @@ import { IntroSky } from "./world/IntroSky.jsx";
 import { beginFlight, resetIntro } from "./world/intro.js";
 import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
 import { queueTouchJump } from "./world/input.js";
-import { startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
+import { preloadAudio, startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
 import { CityMap } from "./CityMap.jsx";
@@ -128,6 +128,14 @@ export default function App() {
 
   const [started, setStarted] = useState(Boolean(shot));
   const [starting, setStarting] = useState(false);
+  const [preloadSteps, setPreloadSteps] = useState(() => ({
+    scene: Boolean(shot),
+    shaders: Boolean(shot),
+    audio: Boolean(shot),
+    timedOut: Boolean(shot),
+  }));
+  const markSceneReady = useCallback(() => setPreloadSteps((s) => (s.scene ? s : { ...s, scene: true })), []);
+  const markShadersReady = useCallback(() => setPreloadSteps((s) => (s.shaders ? s : { ...s, shaders: true })), []);
   const [paused, setPaused] = useState(false);
   const [ridePrompt, setRidePrompt] = useState(null);
   const [ballState, setBallState] = useState(null);
@@ -154,6 +162,39 @@ export default function App() {
   useEffect(() => {
     setEnginePaused(paused);
   }, [paused]);
+
+  // Mark non-city realms' scene step ready immediately on mount.
+  useEffect(() => {
+    if (realm !== "city") markSceneReady();
+  }, [realm, markSceneReady]);
+
+  // Safety timeout: never let the launch screen get stuck if preload fails or takes >10s.
+  useEffect(() => {
+    if (started) return undefined;
+    const id = setTimeout(() => setPreloadSteps((s) => ({ ...s, timedOut: true })), 10000);
+    return () => clearTimeout(id);
+  }, [started]);
+
+  // Preload Tone synths & effects in idle time after scene/shaders so the intro sky stays smooth.
+  useEffect(() => {
+    if (started || preloadSteps.audio || !preloadSteps.scene) return undefined;
+    const schedule = window.requestIdleCallback
+      ? (fn) => window.requestIdleCallback(fn, { timeout: 350 })
+      : (fn) => setTimeout(fn, 100);
+    const cancel = window.cancelIdleCallback
+      ? (id) => window.cancelIdleCallback(id)
+      : (id) => clearTimeout(id);
+    const id = schedule(() => {
+      preloadAudio();
+      setPreloadSteps((s) => (s.audio ? s : { ...s, audio: true }));
+    });
+    return () => cancel(id);
+  }, [started, preloadSteps.scene, preloadSteps.audio]);
+
+  const preloadPct = preloadSteps.timedOut
+    ? 100
+    : 12 + (preloadSteps.scene ? 35 : 0) + (preloadSteps.shaders ? 33 : 0) + (preloadSteps.audio ? 20 : 0);
+  const preloadReady = preloadSteps.timedOut || (preloadSteps.scene && preloadSteps.shaders && preloadSteps.audio);
 
   const togglePlayback = useCallback(() => setPaused((p) => !p), []);
 
@@ -272,19 +313,36 @@ export default function App() {
             onBallState={setBallState}
             onPlayState={setPlayState}
             onPlayPrompt={setPlayPrompt}
+            onReady={markSceneReady}
             rigRef={rigRef}
           />
         )}
         {realm === "hidden" && <HiddenWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
         {realm === "origin" && <OriginWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("origin")} rigRef={rigRef} />}
-        {!unlocked && <IntroSky renderWorld={realm !== "city"} reducedMotion={reducedMotion} />}
+        {!unlocked && <IntroSky renderWorld={realm !== "city"} reducedMotion={reducedMotion} onShadersReady={markShadersReady} />}
       </Canvas>
 
       {!started && (
         <div className="overlay overlay--intro">
-          <button type="button" className="start-button" onClick={handleStart} disabled={starting} aria-busy={starting}>
-            Launch Cyberphunk
-          </button>
+          <span className="sr-only" aria-live="polite">
+            {preloadReady ? "Launch Cyberphunk ready" : ""}
+          </span>
+          {preloadReady ? (
+            <button type="button" className="start-button start-button--ready" onClick={handleStart} disabled={starting} aria-busy={starting}>
+              Launch Cyberphunk
+            </button>
+          ) : (
+            <div
+              className="launch-progress"
+              role="progressbar"
+              aria-label="Loading Cyberphunk"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={preloadPct}
+            >
+              <div className="launch-progress__fill" style={{ width: `${preloadPct}%` }} />
+            </div>
+          )}
         </div>
       )}
 

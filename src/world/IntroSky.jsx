@@ -75,7 +75,7 @@ function buildIntroSky() {
  * the flight the world renders underneath (BloomPost for the city, here for the hidden
  * worlds) while the veil and stars fade out in step with the camera.
  */
-export function IntroSky({ renderWorld = false, reducedMotion = false }) {
+export function IntroSky({ renderWorld = false, reducedMotion = false, onShadersReady }) {
   const { gl, scene, camera, size } = useThree();
   const sky = useMemo(buildIntroSky, []);
 
@@ -89,13 +89,39 @@ export function IntroSky({ renderWorld = false, reducedMotion = false }) {
     [sky]
   );
 
-  // Warm the world's shaders while the stars are up, so the flight does not start on a hitch.
+  // Warm the world's shaders and materials in idle time behind the Launch screen so the
+  // intro stars stay smooth and clicking Launch reveals the ready city without a hitch.
   useEffect(() => {
-    const id = setTimeout(() => {
-      if (intro.phase === "pre") gl.compileAsync?.(scene, camera)?.catch?.(() => {});
-    }, 60);
-    return () => clearTimeout(id);
-  }, [gl, scene, camera]);
+    let cancelled = false;
+    const done = () => {
+      if (!cancelled) onShadersReady?.();
+    };
+    const schedule = window.requestIdleCallback
+      ? (fn) => window.requestIdleCallback(fn, { timeout: 280 })
+      : (fn) => setTimeout(fn, 60);
+    const cancel = window.cancelIdleCallback
+      ? (id) => window.cancelIdleCallback(id)
+      : (id) => clearTimeout(id);
+    const id = schedule(() => {
+      if (cancelled) return;
+      if (intro.phase !== "pre") {
+        done();
+        return;
+      }
+      if (typeof gl.compileAsync === "function") {
+        gl.compileAsync(scene, camera).catch(() => {}).finally(done);
+      } else {
+        try {
+          gl.compile(scene, camera);
+        } catch {}
+        done();
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancel(id);
+    };
+  }, [gl, scene, camera, onShadersReady]);
 
   // Before the rig (priority 0) so the camera and overlays share this frame's progress.
   useFrame((_, delta) => advanceIntro(delta), -1);

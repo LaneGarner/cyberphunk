@@ -745,64 +745,86 @@ function setOutputs(on, seconds) {
   setParam(engine.songMaster.gain, on ? 1 : 0, seconds / 4);
 }
 
+let preloadedGraph = null;
+
+function buildAudioGraph() {
+  if (preloadedGraph) return preloadedGraph;
+  const meter = new Tone.Meter({ normalRange: false, smoothing: masterBus.meterSmoothing }).toDestination();
+  const limiter = new Tone.Limiter(masterBus.limiterDb).connect(meter);
+  const compressor = new Tone.Compressor(masterBus.compressor).connect(limiter);
+  const peakTap = Tone.getContext().rawContext.createAnalyser();
+  peakTap.fftSize = 4096;
+  limiter.connect(peakTap);
+  const master = nativeGain(0);
+  Tone.connect(master, compressor);
+
+  // Space layers share a bus with a lowpass that the hidden world sweeps with speed.
+  const spaceFilter = Tone.getContext().rawContext.createBiquadFilter();
+  spaceFilter.type = "lowpass";
+  spaceFilter.frequency.value = 18000;
+  spaceFilter.connect(master);
+
+  // Space songs: the same speed-swept lowpass, then a unity output gain straight into
+  // the limiter (mastered songs bypass the bus compressor).
+  const songMaster = nativeGain(0);
+  Tone.connect(songMaster, limiter);
+  const songFilter = Tone.getContext().rawContext.createBiquadFilter();
+  songFilter.type = "lowpass";
+  songFilter.frequency.value = 18000;
+  songFilter.connect(songMaster);
+
+  const drone = buildSlot("drone", droneCfg.file, master, makeDrone);
+  const realmDrone = buildSynthLayer("realm-drone", master, buildRealmDrone);
+  const stageSlots = stages.map((st) => buildSlot(st.id, st.file, master, STAGE_BUILDERS[st.id]));
+  const shimmer = buildSynthLayer("shimmer", master, buildShimmer);
+  const { grooves, grooveBySpace } = buildGrooves(spaceFilter);
+  const water = buildWater(master);
+
+  preloadedGraph = {
+    water,
+    master,
+    songMaster,
+    meter,
+    peakTap,
+    peakBuffer: new Float32Array(peakTap.fftSize),
+    spaceFilter,
+    songFilter,
+    drone,
+    realmDrone,
+    stageSlots,
+    shimmer,
+    grooves,
+    grooveBySpace,
+    fileLayers: new Map(),
+    filterHz: 18000,
+    timer: null,
+  };
+  return preloadedGraph;
+}
+
+/**
+ * Pre-build Tone synths, buses and effects behind the Launch screen without starting
+ * or resuming the AudioContext (no user gesture required).
+ */
+export function preloadAudio() {
+  if (engine || preloadedGraph) return true;
+  try {
+    buildAudioGraph();
+    preloadPlayRack();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function startAudio() {
   if (engine) return Promise.resolve(engine);
   if (starting) return starting;
   starting = (async () => {
-    // Resumed synchronously inside the Launch click. Audio files never hold this up.
+    // Resumed synchronously inside the Launch click. Preloaded synths/buses are reused immediately.
     await Tone.start();
     const transport = Tone.getTransport();
-
-    const meter = new Tone.Meter({ normalRange: false, smoothing: masterBus.meterSmoothing }).toDestination();
-    const limiter = new Tone.Limiter(masterBus.limiterDb).connect(meter);
-    const compressor = new Tone.Compressor(masterBus.compressor).connect(limiter);
-    const peakTap = Tone.getContext().rawContext.createAnalyser();
-    peakTap.fftSize = 4096;
-    limiter.connect(peakTap);
-    const master = nativeGain(0);
-    Tone.connect(master, compressor);
-
-    // Space layers share a bus with a lowpass that the hidden world sweeps with speed.
-    const spaceFilter = Tone.getContext().rawContext.createBiquadFilter();
-    spaceFilter.type = "lowpass";
-    spaceFilter.frequency.value = 18000;
-    spaceFilter.connect(master);
-
-    // Space songs: the same speed-swept lowpass, then a unity output gain straight into
-    // the limiter (mastered songs bypass the bus compressor).
-    const songMaster = nativeGain(0);
-    Tone.connect(songMaster, limiter);
-    const songFilter = Tone.getContext().rawContext.createBiquadFilter();
-    songFilter.type = "lowpass";
-    songFilter.frequency.value = 18000;
-    songFilter.connect(songMaster);
-
-    const drone = buildSlot("drone", droneCfg.file, master, makeDrone);
-    const realmDrone = buildSynthLayer("realm-drone", master, buildRealmDrone);
-    const stageSlots = stages.map((st) => buildSlot(st.id, st.file, master, STAGE_BUILDERS[st.id]));
-    const shimmer = buildSynthLayer("shimmer", master, buildShimmer);
-    const { grooves, grooveBySpace } = buildGrooves(spaceFilter);
-    const water = buildWater(master);
-
-    engine = {
-      water,
-      master,
-      songMaster,
-      meter,
-      peakTap,
-      peakBuffer: new Float32Array(peakTap.fftSize),
-      spaceFilter,
-      songFilter,
-      drone,
-      realmDrone,
-      stageSlots,
-      shimmer,
-      grooves,
-      grooveBySpace,
-      fileLayers: new Map(),
-      filterHz: 18000,
-      timer: null,
-    };
+    engine = buildAudioGraph();
 
     applyMix(true);
     if (!paused) {
