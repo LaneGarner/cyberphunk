@@ -333,25 +333,38 @@ export default function App() {
 
       {!started && (
         <div className="overlay overlay--intro">
-          <span className="sr-only" aria-live="polite">
-            {preloadReady ? "Launch Cyberphunk ready" : ""}
+          <span className="sr-only" role="status" aria-live="polite">
+            {preloadReady ? "cyberphunk ready" : ""}
           </span>
-          {preloadReady ? (
-            <button type="button" className="start-button start-button--ready" onClick={handleStart} disabled={starting} aria-busy={starting}>
-              Launch Cyberphunk
-            </button>
-          ) : (
+          <div className="launch-slot">
+            {preloadReady ? (
+              <button
+                type="button"
+                className="start-button start-button--ready launch-word"
+                aria-label="enter cyberphunk"
+                onClick={handleStart}
+                disabled={starting}
+                aria-busy={starting}
+              >
+                cyberphunk
+              </button>
+            ) : (
+              <span className="launch-word launch-word--loading" aria-hidden="true">
+                loading
+              </span>
+            )}
             <div
-              className="launch-progress"
+              className={`launch-progress${preloadReady ? " launch-progress--done" : ""}`}
               role="progressbar"
-              aria-label="Loading Cyberphunk"
+              aria-label="loading cyberphunk"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={preloadPct}
+              aria-valuenow={preloadReady ? 100 : preloadPct}
+              aria-hidden={preloadReady || undefined}
             >
-              <div className="launch-progress__fill" style={{ width: `${preloadPct}%` }} />
+              <div className="launch-progress__fill" style={{ width: `${preloadReady ? 100 : preloadPct}%` }} />
             </div>
-          )}
+          </div>
         </div>
       )}
 

@@ -746,3 +746,70 @@ html[data-dev-site="1"] {
     transition: none !important;
   }
 }
+
+/* Self-hosted OFL Space Mono (400) used exclusively on the launch control */
+@font-face {
+  font-family: "Space Mono";
+  src: url("/fonts/SpaceMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+:root { --launch-tracking: 0.04em; }
+/* Global lowercase across all visible DOM UI */
+html, body, button, input, select, option, kbd, h1, h2, h3, th, td, span, a { text-transform: lowercase; }
+/* Let launch-screen drags pass straight through to the star canvas */
+.overlay--intro { pointer-events: none; }
+.launch-slot { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.launch-word {
+  font-family: "Space Mono", ui-monospace, monospace;
+  font-weight: 400;
+  font-size: clamp(1.35rem, 3.2vw, 1.85rem);
+  letter-spacing: var(--launch-tracking, 0.04em);
+  line-height: 1.2;
+  min-width: 44px; min-height: 44px;
+  padding: 0.55rem 1.25rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  text-transform: lowercase;
+}
+.launch-word--loading {
+  color: transparent;
+  background: linear-gradient(105deg, rgba(255,244,232,0.38) 32%, rgba(255,248,238,0.92) 50%, rgba(255,244,232,0.38) 68%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: launch-sweep 2.4s ease-in-out infinite;
+}
+.start-button.launch-word {
+  pointer-events: auto;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  color: #fff6ea;
+  cursor: pointer;
+  box-shadow: none;
+  text-shadow: 0 0 14px rgba(240, 179, 118, 0.55), 0 0 32px rgba(240, 179, 118, 0.25);
+  animation: launch-breathe 3.2s ease-in-out infinite;
+  transition: color 180ms ease, text-shadow 180ms ease, transform 140ms ease;
+}
+.start-button.launch-word:hover {
+  color: #ffffff;
+  text-shadow: 0 0 18px rgba(255, 210, 156, 0.9), 0 0 40px rgba(240, 179, 118, 0.45);
+}
+.start-button.launch-word:active { transform: scale(0.97); }
+.start-button.launch-word:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 5px;
+  box-shadow: 0 0 0 4px rgba(240, 179, 118, 0.55);
+}
+.launch-progress--done { opacity: 0; pointer-events: none; transition: opacity 260ms ease; }
+@keyframes launch-sweep { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@keyframes launch-breathe {
+  0%, 100% { text-shadow: 0 0 10px rgba(240, 179, 118, 0.42), 0 0 24px rgba(240, 179, 118, 0.18); }
+  50% { text-shadow: 0 0 20px rgba(255, 206, 148, 0.85), 0 0 42px rgba(240, 179, 118, 0.42); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .launch-word--loading { animation: none; background: none; color: rgba(255, 244, 232, 0.65); }
+  .start-button.launch-word { animation: none; text-shadow: 0 0 14px rgba(240, 179, 118, 0.6); }
+  .launch-progress--done { transition: none; }
+}
