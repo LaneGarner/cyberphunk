@@ -187,30 +187,34 @@ body,
 }
 
 .joystick {
-  display: none;
+  position: fixed;
+  right: calc(max(1rem, env(safe-area-inset-right)) + 3.85rem);
+  bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--dev-bottom-inset, 0px));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 7.5rem;
+  height: 7.5rem;
+  border: 1px solid rgb(244 227 200 / 0.4);
+  border-radius: 50%;
+  background: rgb(42 28 34 / 0.35);
+  touch-action: none;
+  cursor: grab;
+}
+
+.knob {
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 50%;
+  background: rgb(240 179 118 / 0.6);
+  pointer-events: none;
 }
 
 @media (pointer: coarse) {
   .joystick {
-    position: fixed;
     left: max(1.25rem, env(safe-area-inset-left));
-    bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--dev-bottom-inset, 0px));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 7.5rem;
-    height: 7.5rem;
-    border: 1px solid rgb(244 227 200 / 0.4);
-    border-radius: 50%;
-    background: rgb(42 28 34 / 0.35);
-    touch-action: none;
-  }
-
-  .knob {
-    width: 3.25rem;
-    height: 3.25rem;
-    border-radius: 50%;
-    background: rgb(240 179 118 / 0.6);
+    right: auto;
   }
 
   .touch-jump {
