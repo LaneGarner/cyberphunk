@@ -801,7 +801,7 @@ function buildLibrary() {
 // ---------- 4. Juice Bar (corner storefront facing west park, x=-67..-55, z=55..67) ----------
 export const JUICE = {
   minX: -67, maxX: -55, minZ: 55, maxZ: 67,
-  height: 4.8, wall: 0.4,
+  height: 5.6, wall: 0.4,
   doorMinZ: 59.2, doorMaxZ: 62.8, doorHeight: 3.1,
 };
 const JI = {

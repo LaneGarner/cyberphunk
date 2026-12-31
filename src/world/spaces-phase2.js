@@ -64,7 +64,7 @@ export const PIER = {
   hall: { minX: -33, maxX: -15, minZ: 32.6, maxZ: 68.4, wall: 0.4 },
 };
 
-export const PAWN = { minX: 44, maxX: 60, minZ: -58, maxZ: -42, wall: 0.4, height: 5, doorMinX: 49, doorMaxX: 55 };
+export const PAWN = { minX: 44, maxX: 60, minZ: -58, maxZ: -42, wall: 0.4, height: 6.4, doorMinX: 49, doorMaxX: 55 };
 
 function aabb(minX, maxX, minZ, maxZ, height) {
   return { minX, maxX, minZ, maxZ, height };

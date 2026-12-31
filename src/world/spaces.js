@@ -47,7 +47,7 @@ const PIZZERIA_FURNITURE = {
   fridge: { minX: -16.2, maxX: PR.maxX, minZ: 19, maxZ: PR.maxZ, height: 2.1 },
 };
 
-export const SHOP = { minX: 18.5, maxX: 33.5, minZ: -33, maxZ: -17, wall: 0.4, height: 5, doorMinX: 23, doorMaxX: 29 };
+export const SHOP = { minX: 18.5, maxX: 33.5, minZ: -33, maxZ: -17, wall: 0.4, height: 6.2, doorMinX: 23, doorMaxX: 29 };
 
 const BOOTH = { minX: 28.5, maxX: 33.1, minZ: -32.6, maxZ: -28.5, doorMinX: 29, doorMaxX: 30.6 };
 
