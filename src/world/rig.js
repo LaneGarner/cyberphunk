@@ -1,8 +1,22 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { input } from "./input.js";
-import { resolveCircle, rayClamp } from "./collision.js";
+import { input, pollKeys, consumeHop, disarmHop } from "./input.js";
+import { clearOrbit, CAMERA_MIN_GAP } from "./cameraClearance.js";
+import {
+  keySpeedFraction,
+  moveWithSubsteps,
+  hopPhysics,
+  createHop,
+  startHop,
+  stepHop,
+  stepSquash,
+  wheelZoomLog,
+  recordTap,
+  stepTapSpeed,
+  clickWalkFraction,
+} from "./motion.js";
+import { intro, introProgress, flightCamera, FLIGHT_START } from "./intro.js";
 import { cameraConfig, playerConfig } from "../config.js";
 
 const clamp = THREE.MathUtils.clamp;
@@ -45,11 +59,13 @@ function wrapAngle(a) {
 
 /**
  * Shared figure + orbit camera rig (the original 2022 OrbitControls feel, rebuilt):
- * - WASD / arrows (+Shift) or the touch stick move relative to the camera yaw
+ * - WASD / arrows (+Shift run, +Cmd/Ctrl+Shift ultra) or the touch stick move relative to the camera yaw
+ * - a lone Command (Ctrl off Mac) tap hops; the hop is visual, collisions use the ground position
  * - left-drag / one-finger drag orbits yaw + pitch, wheel / pinch zooms
  * - a short click / tap (< 6px) walks to that ground point (or hits onTap first)
- * - slide collision against building boxes, step limits from groundAt(), and the
- *   camera ray is clamped so it never ends up inside a building or under the ground
+ * - slide collision against building boxes, step limits from groundAt(); the camera keeps
+ *   the chosen distance even with a building in the way, and only eases out when it would
+ *   sit inside a building itself
  */
 export function usePlayerRig({
   start,
@@ -58,6 +74,7 @@ export function usePlayerRig({
   startPitch = cameraConfig.initialPitch,
   groundAt = flatGround,
   colliders = [],
+  cameraColliders = colliders,
   bounds = cameraConfig.bounds,
   scale = playerConfig.scale,
   walkSpeed = playerConfig.walkSpeed,
@@ -70,6 +87,7 @@ export function usePlayerRig({
   minPitch = cameraConfig.minPitch,
   maxPitch = cameraConfig.maxPitch,
   allowUnderground = false,
+  ignoreSavedView = false,
   onTap,
 }) {
   const { camera, gl, size } = useThree();
@@ -80,7 +98,7 @@ export function usePlayerRig({
 
   const state = useMemo(() => {
     const y = groundAt(start[0], start[1]);
-    const saved = memoryKey && cameraMemory.has(memoryKey) ? cameraMemory.get(memoryKey) : null;
+    const saved = !ignoreSavedView && memoryKey && cameraMemory.has(memoryKey) ? cameraMemory.get(memoryKey) : null;
     const yaw = saved?.yaw ?? startYaw;
     const pitch = saved?.pitch ?? startPitch;
     const dist = saved?.dist ?? startDistance;
@@ -95,6 +113,9 @@ export function usePlayerRig({
       tPitch: pitch,
       tDist: dist,
       speed: 0,
+      vx: 0,
+      vz: 0,
+      hop: createHop(),
       shot: null,
     };
     // The rig is created once per scene mount; later starts go through api.teleport.
@@ -107,6 +128,11 @@ export function usePlayerRig({
       plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
       hit: new THREE.Vector3(),
       ndc: new THREE.Vector2(),
+      gaze: new THREE.Quaternion(),
+      gazeDir: new THREE.Vector3(),
+      gazeMatrix: new THREE.Matrix4(),
+      origin: new THREE.Vector3(),
+      lookQuat: new THREE.Quaternion(),
     }),
     []
   );
@@ -132,6 +158,8 @@ export function usePlayerRig({
       scratch.plane.constant = -state.groundY;
       if (scratch.raycaster.ray.intersectPlane(scratch.plane, scratch.hit)) {
         input.target = { x: scratch.hit.x, z: scratch.hit.z };
+        // Mouse clicks and touch taps share this path, so both set the same rhythm.
+        recordTap(input.tapCadence, performance.now() / 1000);
       }
     };
 
@@ -198,10 +226,12 @@ export function usePlayerRig({
       }
     };
 
+    // Trackpad, pinch (ctrlKey) and mouse wheel all zoom by a percentage of the distance.
     const onWheel = (e) => {
       e.preventDefault();
       if (!input.enabled) return;
-      zoomBy(Math.exp(e.deltaY * 0.0011));
+      disarmHop();
+      zoomBy(Math.exp(wheelZoomLog(e)));
     };
 
     dom.addEventListener("pointerdown", onDown);
@@ -229,9 +259,14 @@ export function usePlayerRig({
   const api = useMemo(
     () => ({
       state,
+      /** Persists the current view under the active memory key (e.g. after a map jump). */
+      saveView() {
+        saveViewRef.current();
+      },
       teleport(x, z) {
         state.pos.set(x, groundAt(x, z), z);
         state.groundY = state.pos.y;
+        state.hop = createHop();
         input.target = null;
       },
       setView({ dist, yaw, pitch, instant = true } = {}) {
@@ -244,7 +279,8 @@ export function usePlayerRig({
           state.pitch = state.tPitch;
         }
       },
-      setMemoryKey(nextKey, { instant = false } = {}) {
+      // `enterDist`: a first visit to this key from a wider view glides in to that distance.
+      setMemoryKey(nextKey, { instant = false, enterDist } = {}) {
         const key = nextKey || null;
         if (key === activeKeyRef.current) return;
         saveViewRef.current(activeKeyRef.current);
@@ -253,6 +289,8 @@ export function usePlayerRig({
         const saved = cameraMemory.get(key);
         if (saved) {
           api.setView({ dist: saved.dist, yaw: saved.yaw, pitch: saved.pitch, instant });
+        } else if (typeof enterDist === "number" && state.tDist > enterDist) {
+          api.setView({ dist: enterDist, instant });
         }
       },
       setShot(shot) {
@@ -267,15 +305,20 @@ export function usePlayerRig({
     [state]
   );
 
+  const hopPhys = useMemo(() => hopPhysics(scale), [scale]);
+  const squashBody = useRef(null);
+
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const p = state.pos;
     const k = input.keys;
     const shot = state.shot;
+    const hop = state.hop;
     let vx = 0;
     let vz = 0;
 
     if (!shot && input.enabled) {
+      pollKeys(performance.now());
       saveView();
       if (k.has("zoomIn")) state.tDist = Math.max(minDistance, state.tDist * (1 - dt * 1.4));
       if (k.has("zoomOut")) state.tDist = Math.min(maxDistance, state.tDist * (1 + dt * 1.4));
@@ -288,7 +331,7 @@ export function usePlayerRig({
       if (k.has("back")) inZ += 1;
       if (k.has("left")) inX -= 1;
       if (k.has("right")) inX += 1;
-      if (inX !== 0 || inZ !== 0) speedFrac = k.has("run") ? 1 : walkFrac;
+      if (inX !== 0 || inZ !== 0) speedFrac = keySpeedFraction(k, walkFrac);
 
       const stickLen = Math.min(1, Math.hypot(input.stick.x, input.stick.y));
       if (speedFrac === 0 && stickLen > 0.08) {
@@ -296,6 +339,8 @@ export function usePlayerRig({
         inZ = input.stick.y;
         speedFrac = walkFrac + (1 - walkFrac) * Math.max(0, (stickLen - 0.5) / 0.5);
       }
+
+      if (consumeHop()) startHop(hop, hopPhys.speed, state.vx, state.vz);
 
       let dx = 0;
       let dz = 0;
@@ -316,29 +361,55 @@ export function usePlayerRig({
           len = 0;
         } else {
           fromTarget = true;
-          speedFrac = walkFrac;
+          // Quicker clicks/taps walk faster; Shift or Cmd/Ctrl+Shift still force jog / ultra.
+          const tapFrac = stepTapSpeed(input.tapCadence, performance.now() / 1000, dt, walkFrac);
+          speedFrac = clickWalkFraction(tapFrac, k, walkFrac);
         }
+      }
+      // Not walking to a spot: the next click-walk starts from walking pace again.
+      if (!fromTarget) input.tapCadence.frac = null;
+
+      let sx = 0;
+      let sz = 0;
+      let step = 0;
+      if (len > 0) {
+        step = speedFrac * runSpeed * dt;
+        if (fromTarget) step = Math.min(step, len);
+        sx = (dx / len) * step;
+        sz = (dz / len) * step;
+      } else if (hop.air) {
+        // Airborne with no input: keep the takeoff momentum.
+        sx = hop.carryX * dt;
+        sz = hop.carryZ * dt;
       }
 
-      if (len > 0) {
-        let step = speedFrac * runSpeed * dt;
-        if (fromTarget) step = Math.min(step, len);
-        const sx = (dx / len) * step;
-        const sz = (dz / len) * step;
+      if (sx !== 0 || sz !== 0) {
         const x0 = p.x;
         const z0 = p.z;
-        if (Math.abs(groundAt(p.x + sx, p.z) - state.groundY) <= playerConfig.stepHeight) p.x += sx;
-        if (Math.abs(groundAt(p.x, p.z + sz) - state.groundY) <= playerConfig.stepHeight) p.z += sz;
-        resolveCircle(p, playerConfig.radius * scale * 0.7, colliders, playerConfig.stepHeight);
-        const r = Math.hypot(p.x, p.z);
-        if (r > bounds) {
-          p.x *= bounds / r;
-          p.z *= bounds / r;
-        }
+        moveWithSubsteps(p, state, sx, sz, {
+          groundAt,
+          colliders,
+          radius: playerConfig.radius * scale * 0.7,
+          stepHeight: playerConfig.stepHeight,
+          bounds,
+        });
         vx = (p.x - x0) / dt;
         vz = (p.z - z0) / dt;
+        if (hop.air) {
+          hop.carryX = vx;
+          hop.carryZ = vz;
+        }
         if (fromTarget && (step >= len || Math.hypot(vx, vz) < 0.2 * speedFrac * runSpeed)) input.target = null;
       }
+    }
+    state.vx = vx;
+    state.vz = vz;
+
+    let landed = false;
+    if (shot) {
+      if (hop.air || hop.squash) state.hop = createHop();
+    } else {
+      landed = stepHop(hop, dt, hopPhys.gravity);
     }
 
     const g = groundAt(p.x, p.z);
@@ -354,7 +425,15 @@ export function usePlayerRig({
 
     if (figure.current) {
       figure.current.position.copy(p);
+      figure.current.position.y += state.hop.y;
       figure.current.rotation.y = state.facing;
+      if (!squashBody.current) squashBody.current = figure.current.getObjectByName("squash") ?? null;
+      const sq = reducedMotion ? 0 : stepSquash(state.hop, dt, hopPhys.speed, landed);
+      if (squashBody.current) {
+        const sy = 1 + sq;
+        const sxz = 1 / Math.sqrt(sy);
+        squashBody.current.scale.set(sxz, sy, sxz);
+      }
     }
     if (marker.current) {
       marker.current.visible = Boolean(input.target);
@@ -374,16 +453,29 @@ export function usePlayerRig({
     state.yaw += (state.tYaw - state.yaw) * damp;
     state.pitch += (state.tPitch - state.pitch) * damp;
 
+    // Launch intro: the same orbit, flown in from high overhead and landing exactly on this view.
+    const flight = intro.phase !== "done" ? flightCamera(introProgress(), state, intro.reduced) : null;
+    const yaw = flight ? flight.yaw : state.yaw;
+    const pitch = flight ? flight.pitch : state.pitch;
+    const dist = flight ? flight.dist : state.dist;
+
     const portrait = size.width / size.height < 0.9;
     const wide = wideLift ? clamp((state.dist - 20) / (maxDistance - 20), 0, 1) : 0;
     const headY = p.y + 1.2 * scale;
-    const cp = Math.cos(state.pitch);
-    const dirX = Math.sin(state.yaw) * cp;
-    const dirY = Math.sin(state.pitch);
-    const dirZ = Math.cos(state.yaw) * cp;
-    const want = state.dist * (portrait ? 1.18 : 1);
-    const free = rayClamp(p.x, headY, p.z, dirX, dirY, dirZ, want, colliders);
-    const camDist = free < want ? Math.max(1.2, free - 0.35) : want;
+    const want = Math.max(CAMERA_MIN_GAP, dist * (portrait ? 1.18 : 1));
+    // Buildings between camera and figure are left alone (the figure just goes out of
+    // sight); only a camera that would sit inside a building eases out of it.
+    const clear = clearOrbit({ head: [p.x, headY, p.z], yaw, pitch, dist: want, boxes: cameraColliders, maxPitch, prev: state.clear });
+    state.clear = clear;
+    const ease = (cur, target) => (reducedMotion ? target : cur + (target - cur) * Math.min(1, dt * (Math.abs(target) > Math.abs(cur) ? 10 : 4)));
+    state.clearDist = ease(state.clearDist ?? 0, clear.dist - want);
+    state.clearPitch = ease(state.clearPitch ?? 0, clear.pitch - pitch);
+    const camDist = Math.max(CAMERA_MIN_GAP, want + state.clearDist);
+    const camPitch = pitch + state.clearPitch;
+    const cp = Math.cos(camPitch);
+    const dirX = Math.sin(yaw) * cp;
+    const dirY = Math.sin(camPitch);
+    const dirZ = Math.cos(yaw) * cp;
 
     camera.fov = portrait ? 54 : 44;
     camera.position.set(
@@ -393,6 +485,19 @@ export function usePlayerRig({
     );
     // Zoomed out, look a little ahead and up so the skyline frames the plaza.
     camera.lookAt(p.x - Math.sin(state.yaw) * wide * 12, headY + wide * 4, p.z - Math.cos(state.yaw) * wide * 12);
+    if (flight && !intro.reduced) {
+      // Start gazing out at the horizon (the stars), then tip down onto the figure.
+      scratch.gazeDir.set(-Math.sin(flight.startYaw), FLIGHT_START.gazeLift, -Math.cos(flight.startYaw)).normalize();
+      scratch.gazeMatrix.lookAt(scratch.origin, scratch.gazeDir, camera.up);
+      scratch.gaze.setFromRotationMatrix(scratch.gazeMatrix);
+      intro.gaze = scratch.gaze;
+      if (flight.look < 1) {
+        scratch.lookQuat.copy(camera.quaternion);
+        camera.quaternion.slerpQuaternions(scratch.gaze, scratch.lookQuat, flight.look);
+      }
+    } else if (flight) {
+      intro.gaze = null;
+    }
     camera.updateProjectionMatrix();
   });
 

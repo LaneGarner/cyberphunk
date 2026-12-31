@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
 import { siteBox, siteToLocal } from "../sites.js";
-import { asphaltTexture, concreteTexture, vinylTexture, woodTexture, glassFacadeTextures, glowTexture, rng } from "./textures.js";
+import { asphaltTexture, concreteTexture, vinylTexture, woodTexture, glassFacadeTextures, rng } from "./textures.js";
 import {
   getInstrumentMaterials,
   resetInstrumentMaterials,
@@ -13,12 +13,30 @@ import {
   buildHeadAndCab,
 } from "./instruments.js";
 import { buildSpaces, spaceColliders, spaceGround } from "./spaces.js";
-import { buildHarbor, harborColliders, HARBOR } from "./spaces-phase2.js";
 import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILINGS } from "./shells.js";
+import {
+  ROAD_HALF,
+  WALK,
+  RING_ROAD,
+  CITY_EDGE,
+  GROUND_RADIUS,
+  STREETS,
+  streetRect,
+  streetBands,
+  sidewalkRuns,
+  laneDashes,
+  lampSpots,
+  districtGround,
+  districtColliders,
+  districtClear,
+  PERIMETER_BLOCKS,
+  distantCameraBoxes,
+} from "./cityLayout.js";
+import { buildDistrict, buildDistantSkyline, buildLamps } from "./districts.js";
+import { buildCitySky } from "./timeOfDay.js";
 
 export const VINYL_RADIUS = 15;
 export const VINYL_TOP = 0.65;
-const ROAD_HALF = 4;
 const RING = [16.5, 21];
 
 // Four instrument stages around the record (5174 layout), axis aligned.
@@ -66,20 +84,23 @@ export function groundHeightAt(x, z, fromY = Infinity) {
     if (g !== null) return g;
   }
   for (const st of STAGES) if (insideBox(st.box, x, z)) return stageBand.height;
-  return 0;
+  return districtGround(x, z) ?? 0;
 }
 
 // ---------- Skyline layout (pure numbers, computed once) ----------
 const grow = (b, m) => ({ minX: b.minX - m, maxX: b.maxX + m, minZ: b.minZ - m, maxZ: b.maxZ + m });
 
 // Each building keeps a walkable apron all round so its doorway can be found by
-// walking around it; stages keep a margin; the harbor stays open water.
+// walking around it; stages keep a margin; streets, sidewalks, the park and the market
+// square stay open. Towers stay inside the ring road.
 export const SPACE_APRON = 5;
 const keepClear = [
   ...allExtents.map((b) => grow(b, SPACE_APRON)),
   ...STAGES.map((st) => grow(st.box, 4)),
-  { minX: -140, maxX: 140, minZ: HARBOR.seawallZ - 1, maxZ: 200 },
+  ...streetBands.map((b) => grow(b, 1)),
+  ...districtClear.map((b) => grow(b, 1.5)),
 ];
+const TOWER_LIMIT = RING_ROAD - ROAD_HALF - WALK - 1;
 
 function overlaps(a, b) {
   return a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
@@ -102,11 +123,11 @@ function layoutSkyline() {
       const setback = h > 24 && r() < 0.48 ? { w: 0.64 + r() * 0.14, d: 0.64 + r() * 0.14, h: 5 + r() * 10 } : null;
       const extras = { penthouse: r() < 0.65, antenna: r() < 0.35 ? 6 + r() * 9 : 0, crown: r() < 0.12, crownColor: r(), gap: r() < 0.14 };
 
-      if (rad < 27 || rad > 118 || extras.gap) continue;
-      if (z > 28 && Math.abs(x) < 58) continue;
+      if (rad < 27 || extras.gap) continue;
       const hx = Math.abs(Math.cos(rotY)) * (w / 2) + Math.abs(Math.sin(rotY)) * (d / 2);
       const hz = Math.abs(Math.sin(rotY)) * (w / 2) + Math.abs(Math.cos(rotY)) * (d / 2);
       const box = { minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz };
+      if (Math.abs(x) + hx > TOWER_LIMIT || Math.abs(z) + hz > TOWER_LIMIT) continue;
       if (Math.abs(x) - hx < ROAD_HALF + 3 || Math.abs(z) - hz < ROAD_HALF + 3) continue;
       if (keepClear.some((k) => overlaps(box, k))) continue;
 
@@ -117,10 +138,34 @@ function layoutSkyline() {
   return towers;
 }
 
-const towers = layoutSkyline();
+// The closed ring of perimeter blocks just outside the ring road: the walkable city ends
+// at their walls, never at an invisible line in open space.
+function layoutPerimeterTowers() {
+  return PERIMETER_BLOCKS.map((p) => ({
+    x: p.x,
+    z: p.z,
+    w: p.w,
+    d: p.d,
+    h: p.h,
+    rotY: 0,
+    style: p.style,
+    setback: null,
+    topY: p.h,
+    extras: { penthouse: p.penthouse, antenna: 0, crown: p.crown, crownColor: p.crownColor, gap: false },
+    perimeter: p.face,
+    box: { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, height: p.h },
+  }));
+}
+
+const towers = [...layoutSkyline(), ...layoutPerimeterTowers()];
 
 /** Every solid building footprint in the city, for player slide collision + camera clamping. */
-export const buildingAABBs = [...towers.map((t) => t.box), ...placedColliders, ...harborColliders, TONEARM_BOX];
+export const buildingAABBs = [...towers.map((t) => t.box), ...placedColliders, ...districtColliders, TONEARM_BOX];
+
+/** Camera clamping also stops in front of the distant skyline beyond the perimeter. */
+export const cameraAABBs = [...buildingAABBs, ...distantCameraBoxes];
+
+export { CITY_EDGE };
 
 // ---------- helpers ----------
 function addMesh(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], cast = true) {
@@ -147,58 +192,9 @@ function glowRing(radius, color, tube, opacity) {
   return m;
 }
 
-function groundDecal(parent, tex, x, z, size, opacity, y = 0.03) {
-  const m = new THREE.Mesh(
-    new THREE.PlaneGeometry(size, size),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending })
-  );
-  m.rotation.x = -Math.PI / 2;
-  m.position.set(x, y, z);
-  parent.add(m);
-  return m;
-}
-
-// ---------- Golden-hour sky dome ----------
-function buildSky() {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    vertexShader: `
-      varying vec3 vP;
-      void main() {
-        vP = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec3 vP;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      void main() {
-        vec3 dir = normalize(vP);
-        float h = dir.y;
-        vec3 hor = vec3(0.91, 0.58, 0.29);
-        vec3 peach = vec3(0.85, 0.47, 0.33);
-        vec3 rose = vec3(0.48, 0.30, 0.36);
-        vec3 plum = vec3(0.17, 0.11, 0.18);
-        vec3 night = vec3(0.05, 0.04, 0.08);
-        vec3 col = mix(hor, peach, smoothstep(-0.02, 0.07, h));
-        col = mix(col, rose, smoothstep(0.06, 0.17, h));
-        col = mix(col, plum, smoothstep(0.15, 0.3, h));
-        col = mix(col, night, smoothstep(0.28, 0.62, h));
-        // Low sun glow toward the west horizon
-        float sun = max(dot(dir, normalize(vec3(-0.8, 0.06, -0.6))), 0.0);
-        col += vec3(1.0, 0.62, 0.32) * pow(sun, 18.0) * 0.45 * (1.0 - smoothstep(0.0, 0.3, h));
-        col += (hash(gl_FragCoord.xy * 0.5) - 0.5) * 0.016;
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(620, 48, 24), mat);
-  sky.renderOrder = -2;
-  return sky;
-}
-
+// The city sky (time-of-day dome + 2022-style stars around the camera) lives in
+// timeOfDay.js. This older origin-centred star field is still used by the hidden and
+// origin realms.
 // Crisp star field that only lives in the darkened upper sky (dir.y > 0.25).
 export function buildStarField({ count = 2600, radius = 560, minY = 0.25, seed = 2022, color = "#fff4e6" } = {}) {
   const r = rng(seed);
@@ -248,10 +244,15 @@ export function buildStarField({ count = 2600, radius = 560, minY = 0.25, seed =
 }
 
 // ---------- Wet streets, sidewalks, crosswalks, amber streetlamps ----------
-function buildStreets() {
+function buildStreets(glow) {
   const grp = new THREE.Group();
-  const groundMat = new THREE.MeshStandardMaterial({ map: asphaltTexture(), color: "#8a7a80", roughness: 0.42, metalness: 0.25 });
-  const ground = addMesh(grp, new THREE.PlaneGeometry(920, 920), groundMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
+  // One round ground disc, far larger than anything the camera can reach: its rim is
+  // deep inside full fog, so no edge ever shows against the sky.
+  const asphalt = asphaltTexture();
+  const tile = 920 / 26;
+  asphalt.repeat.set((GROUND_RADIUS * 2) / tile, (GROUND_RADIUS * 2) / tile);
+  const groundMat = new THREE.MeshStandardMaterial({ map: asphalt, color: "#8a7a80", roughness: 0.42, metalness: 0.25 });
+  const ground = addMesh(grp, new THREE.CircleGeometry(GROUND_RADIUS, 96), groundMat, [0, 0, 0], [-Math.PI / 2, 0, 0], false);
   ground.name = "city-ground";
 
   const roadMat = new THREE.MeshStandardMaterial({ color: "#2a2228", roughness: 0.16, metalness: 0.55 });
@@ -265,51 +266,62 @@ function buildStreets() {
   addMesh(grp, new THREE.RingGeometry(RING[0], RING[1], 96), roadMat, [0, 0.015, 0], [-Math.PI / 2, 0, 0], false);
   addMesh(grp, new THREE.RingGeometry(RING[1], RING[1] + 1.6, 96), pavingMat, [0, 0.03, 0], [-Math.PI / 2, 0, 0], false);
 
-  const lampTex = glowTexture(palette.sunsetAmber);
-  const poleMat = new THREE.MeshStandardMaterial({ color: "#2a2326", metalness: 0.7, roughness: 0.4 });
-  const bulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc27e").multiplyScalar(1.6), toneMapped: false });
-  const lamps = [];
-  const inSpace = (x, z) => allExtents.some((b) => x > b.minX - 1 && x < b.maxX + 1 && z > b.minZ - 1 && z < b.maxZ + 1);
-  const lampAllowed = (x, z) => !inSpace(x, z) && z <= 34 && z >= -37;
-
-  // East & West avenues run out to 70; the South avenue meets the seawall promenade and the
-  // North avenue opens straight into the rain plaza.
-  const armEnd = (along, sign) => (along === "x" ? 70 : sign === 1 ? 35.5 : 38);
-  for (let arm = 0; arm < 4; arm++) {
-    const along = arm % 2 === 0 ? "x" : "z";
-    const sign = arm < 2 ? 1 : -1;
-    const end = armEnd(along, sign);
-    const len = end - RING[1];
-    const mid = (RING[1] + end) / 2;
-    const g = new THREE.Group();
-    // Local +x maps to world +x (East/West) or world +z (South/North), mirrored by sign.
-    g.rotation.y = along === "x" ? 0 : -Math.PI / 2;
-    g.scale.x = sign;
-    addMesh(g, new THREE.PlaneGeometry(len, ROAD_HALF * 2), roadMat, [mid, 0.015, 0], [-Math.PI / 2, 0, 0], false);
-    for (const side of [-1, 1]) {
-      addMesh(g, new THREE.BoxGeometry(len, 0.08, 2.5), walkMat, [mid, 0.04, side * (ROAD_HALF + 1.25)], [0, 0, 0], false);
-    }
-    for (let d = RING[1] + 7; d < end - 1; d += 4.5) addMesh(g, new THREE.PlaneGeometry(2, 0.14), stripeMat, [d, 0.025, 0], [-Math.PI / 2, 0, 0], false);
-    for (let i = -3; i <= 3; i++) addMesh(g, new THREE.PlaneGeometry(2.6, 0.55), stripeMat, [RING[1] + 2.2, 0.026, i * 1.1], [-Math.PI / 2, 0, 0], false);
-    grp.add(g);
-    for (let d = RING[1] + 5; d < Math.min(68, end - 2); d += 14) {
-      for (const side of [-1, 1]) {
-        const lx = along === "x" ? sign * d : side * (ROAD_HALF + 1.6);
-        const lz = along === "x" ? side * (ROAD_HALF + 1.6) : sign * d;
-        if (lampAllowed(lx, lz)) lamps.push([lx, lz, along === "x" ? -side : 0, along === "z" ? -side : 0]);
-      }
-    }
+  // Roads: the four avenues run out from the record ring, the East and South avenues all
+  // the way to the ring road, which closes the city just inside the perimeter blocks.
+  for (const s of STREETS) {
+    const b = streetRect(s);
+    const y = s.id.startsWith("ring") ? 0.014 : 0.016;
+    addMesh(grp, new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ), roadMat, [(b.minX + b.maxX) / 2, y, (b.minZ + b.maxZ) / 2], [-Math.PI / 2, 0, 0], false);
   }
 
-  for (const [x, z, ox, oz] of lamps) {
-    const lamp = new THREE.Group();
-    lamp.position.set(x, 0, z);
-    addMesh(lamp, new THREE.CylinderGeometry(0.08, 0.12, 5.2, 8), poleMat, [0, 2.6, 0]);
-    addMesh(lamp, new THREE.BoxGeometry(0.08, 0.08, 1.2), poleMat, [ox * 0.55, 5.15, oz * 0.55], [0, Math.atan2(ox, oz), 0], false);
-    addMesh(lamp, new THREE.SphereGeometry(0.2, 12, 8), bulbMat, [ox * 1.1, 5.0, oz * 1.1], [0, 0, 0], false);
-    grp.add(lamp);
-    groundDecal(grp, lampTex, x + ox * 1.1, z + oz * 1.1, 7, 0.32);
+  const dummy = new THREE.Object3D();
+  const instanced = (geo, mat, items, place) => {
+    const inst = new THREE.InstancedMesh(geo, mat, items.length);
+    inst.receiveShadow = true;
+    items.forEach((it, i) => {
+      dummy.position.set(0, 0, 0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      place(it);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    grp.add(inst);
+    return inst;
+  };
+
+  // Sidewalks with gaps at every junction.
+  instanced(new THREE.BoxGeometry(1, 0.08, WALK), walkMat, sidewalkRuns(), ({ axis, along: [a, b], lateral }) => {
+    const mid = (a + b) / 2;
+    if (axis === "x") {
+      dummy.position.set(mid, 0.04, lateral);
+    } else {
+      dummy.position.set(lateral, 0.04, mid);
+      dummy.rotation.y = Math.PI / 2;
+    }
+    dummy.scale.x = b - a;
+  });
+
+  // Centre dashes, plus zebra crossings where the avenues meet the record ring.
+  instanced(new THREE.PlaneGeometry(2, 0.14), stripeMat, laneDashes(), ([x, z, axis]) => {
+    dummy.position.set(x, 0.025, z);
+    dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
+  });
+  const zebra = [];
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (let i = -3; i <= 3; i++) {
+      const along = RING[1] + 2.2;
+      zebra.push(dx ? [dx * along, i * 1.1, "x"] : [i * 1.1, dz * along, "z"]);
+    }
   }
+  instanced(new THREE.PlaneGeometry(2.6, 0.55), stripeMat, zebra, ([x, z, axis]) => {
+    dummy.position.set(x, 0.026, z);
+    dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
+  });
+
+  grp.add(buildLamps(lampSpots(allExtents), glow));
 
   // Rain puddles: glossy mirror-like patches on the roads
   const puddleMat = new THREE.MeshStandardMaterial({ color: "#1a1418", roughness: 0.03, metalness: 0.9 });
@@ -323,7 +335,7 @@ function buildStreets() {
     const size = 0.6 + r() * 1.3;
     const spin = r() * 3;
     const squash = 0.45 + r() * 0.4;
-    if ((arm === 1 && d > 33.5) || (arm === 3 && d > 36)) continue;
+    if (arm === 3 && d > 36) continue;
     const p = addMesh(grp, new THREE.CircleGeometry(size, 18), puddleMat, [x, 0.02, z], [-Math.PI / 2, 0, spin], false);
     p.scale.set(1, squash, 1);
   }
@@ -439,7 +451,7 @@ function buildVinylPlaza() {
 }
 
 // ---------- Glass skyline (instanced) ----------
-function buildGlassSkyline() {
+function buildGlassSkyline(glow) {
   const grp = new THREE.Group();
   const styles = [
     glassFacadeTextures({ seed: 1, glassTint: "#3a3442", mullionColor: "#16121a", accentColor: palette.sunsetAmber, cols: 8, rows: 16, litChance: 0.44 }),
@@ -458,6 +470,10 @@ function buildGlassSkyline() {
       metalness: 0.55,
       clearcoat: 1.0,
       clearcoatRoughness: 0.08,
+    });
+    // Lit windows: faint by day, glowing after dark.
+    glow.push((g) => {
+      facade.emissiveIntensity = 0.3 + 1.3 * g;
     });
     return [facade, facade, roofMat, roofMat, facade, facade];
   });
@@ -502,23 +518,44 @@ function buildGlassSkyline() {
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, t.extras.antenna, 1);
   });
-  instanced(new THREE.SphereGeometry(0.22, 8, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color("#d9614a").multiplyScalar(1.4), toneMapped: false }), tall, (t) => {
+  const glowing = (hex, scale) => {
+    const base = new THREE.Color(hex).multiplyScalar(scale);
+    const mat = new THREE.MeshBasicMaterial({ color: base.clone(), toneMapped: false });
+    glow.push((g) => mat.color.copy(base).multiplyScalar(0.55 + 0.7 * g));
+    return mat;
+  };
+  instanced(new THREE.SphereGeometry(0.22, 8, 8), glowing("#d9614a", 1.4), tall, (t) => {
     dummy.position.set(t.x, t.topY + t.extras.antenna + 1.3, t.z);
     dummy.scale.set(1, 1, 1);
   });
 
-  // Soft, sparse warm crown lights on a few towers
+  // Soft, sparse warm crown lights on a few towers (one shared material per colour)
   const crownColors = [palette.sunsetAmber, palette.apricot, palette.terracotta, palette.seafoam];
+  const crownMats = crownColors.map((c) => glowing(c, 1.2));
   for (const t of towers.filter((tw) => tw.extras.crown)) {
-    const color = crownColors[Math.floor(t.extras.crownColor * crownColors.length)];
     const g = new THREE.Group();
     g.position.set(t.x, t.topY + 0.1, t.z);
     g.rotation.y = t.rotY;
     const w = t.setback ? t.w * t.setback.w : t.w;
     const d = t.setback ? t.d * t.setback.d : t.d;
-    addMesh(g, new THREE.BoxGeometry(w + 0.1, 0.1, 0.1), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.2), toneMapped: false }), [0, 0, d / 2], [0, 0, 0], false);
+    // Perimeter crowns face into the city.
+    const faceZ = t.perimeter === "south" ? -d / 2 : t.perimeter === "north" ? d / 2 : null;
+    const faceX = t.perimeter === "east" ? -w / 2 : t.perimeter === "west" ? w / 2 : null;
+    const mat = crownMats[Math.floor(t.extras.crownColor * crownColors.length)];
+    if (faceX !== null) addMesh(g, new THREE.BoxGeometry(0.1, 0.1, d + 0.1), mat, [faceX, 0, 0], [0, 0, 0], false);
+    else addMesh(g, new THREE.BoxGeometry(w + 0.1, 0.1, 0.1), mat, [0, 0, faceZ ?? d / 2], [0, 0, 0], false);
     grp.add(g);
   }
+
+  // Warm storefront bands along the street face of the perimeter blocks.
+  const fronts = towers.filter((t) => t.perimeter && (t.perimeter === "east" || t.perimeter === "west" ? Math.abs(t.z) : Math.abs(t.x)) < CITY_EDGE);
+  instanced(new THREE.BoxGeometry(1, 1, 1), glowing("#ffc98e", 0.9), fronts, (t) => {
+    dummy.rotation.set(0, 0, 0);
+    const sx = t.perimeter === "east" ? -1 : t.perimeter === "west" ? 1 : 0;
+    const sz = t.perimeter === "south" ? -1 : t.perimeter === "north" ? 1 : 0;
+    dummy.position.set(t.x + (sx * t.w) / 2 + sx * 0.06, 3.3, t.z + (sz * t.d) / 2 + sz * 0.06);
+    dummy.scale.set(sx ? 0.12 : t.w * 0.82, 0.32, sz ? 0.12 : t.d * 0.82);
+  });
   return grp;
 }
 
@@ -616,19 +653,29 @@ function placeSpaces(spaces) {
 
 export function buildCityWorld() {
   const root = new THREE.Group();
-  root.add(buildSky());
-  root.add(buildStarField());
-  root.add(buildStreets());
+  // Night-light callbacks (glow 0 = midday .. 1 = night), driven by the sky clock.
+  const glow = [];
+  const sky = buildCitySky();
+  root.add(sky.group);
+  root.add(buildStreets(glow));
   const plaza = buildVinylPlaza();
   root.add(plaza.group);
-  root.add(buildGlassSkyline());
+  root.add(buildGlassSkyline(glow));
   root.add(buildStages());
-  root.add(buildHarbor());
+  root.add(buildDistrict(glow));
+  root.add(buildDistantSkyline(glow));
   const spaces = buildSpaces();
   const placed = placeSpaces(spaces);
   root.add(placed.group);
   return {
     root,
+    skyRig: sky.group,
+    stars: sky.stars,
+    /** Applies a skyClock state to the sky dome, stars and every night light. */
+    setTimeOfDay(state) {
+      sky.apply(state);
+      for (const fn of glow) fn(state.glow, state);
+    },
     disc: plaza.disc,
     portalCue: plaza.cue,
     portalParticles: plaza.particles,

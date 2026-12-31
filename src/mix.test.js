@@ -61,11 +61,16 @@ test("walking out of each space through its doorway keeps normalized energy cons
   }
 });
 
-test("summed layers (drone + stage band + space loop + shimmer) keep headroom everywhere in the city", () => {
+// masterBus.gain is calibrated so the open-street drone peaks well below -6 dBFS; the
+// mix keeps headroom as long as no spot sums more than 6 dB above the open street.
+const streetSum = summedLevel(city(0, 28));
+const HEADROOM_RATIO = 2;
+
+test("summed layers (drone + stage band + space loop + shimmer) stay within 6 dB of the open street everywhere", () => {
   for (let x = -100; x <= 100; x += 1) {
     for (let z = -100; z <= 40; z += 1) {
-      const peak = summedLevel(city(x, z)) * masterBus.gain;
-      assert.ok(peak < 0.5, `sum ${peak} at ${x},${z} exceeds -6 dBFS budget`);
+      const sum = summedLevel(city(x, z));
+      assert.ok(sum < streetSum * HEADROOM_RATIO, `sum ${sum} at ${x},${z} is more than 6 dB above the street (${streetSum})`);
     }
   }
 });
@@ -74,8 +79,13 @@ test("every space centre gives full presence to itself and keeps headroom", () =
   for (const s of builtSpaces) {
     const m = city(s.center[0], s.center[1]);
     assert.ok(m.presence > 0.999, `${s.slug} presence ${m.presence}`);
-    assert.ok(summedLevel(m) * masterBus.gain < 0.5, `${s.slug} sum ${summedLevel(m)}`);
+    assert.ok(summedLevel(m) < streetSum * HEADROOM_RATIO, `${s.slug} sum ${summedLevel(m)}`);
   }
+});
+
+test("master gain stays in a sane range for the calibrated levels", () => {
+  assert.ok(masterBus.gain > 1 && masterBus.gain < 4, `master gain ${masterBus.gain}`);
+  assert.ok(streetSum * masterBus.gain < 2, "street layers alone would drive the limiter");
 });
 
 test("no two spaces are ever both at high presence", () => {

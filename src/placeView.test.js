@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildingAABBs, groundHeightAt, spaceCeilings, spaceInteriors } from "./world/city.js";
-import { rayClamp } from "./world/collision.js";
+import { clearOrbit, CAMERA_MIN_GAP } from "./world/cameraClearance.js";
 import { placeStartView } from "./world/placeView.js";
 import { builtSpaces, cameraConfig, playerConfig } from "./config.js";
 
@@ -10,11 +10,11 @@ function cameraAt(space, view, portrait) {
   const [x, z] = space.spawn;
   const g = groundHeightAt(x, z);
   const headY = g + 1.2 * playerConfig.scale;
-  const cp = Math.cos(view.pitch);
-  const dir = [Math.sin(view.yaw) * cp, Math.sin(view.pitch), Math.cos(view.yaw) * cp];
-  const want = view.dist * (portrait ? 1.18 : 1);
-  const free = rayClamp(x, headY, z, ...dir, want, buildingAABBs);
-  const d = free < want ? Math.max(1.2, free - 0.35) : want;
+  const want = Math.max(CAMERA_MIN_GAP, view.dist * (portrait ? 1.18 : 1));
+  const clear = clearOrbit({ head: [x, headY, z], yaw: view.yaw, pitch: view.pitch, dist: want, boxes: buildingAABBs, maxPitch: cameraConfig.maxPitch });
+  const cp = Math.cos(clear.pitch);
+  const dir = [Math.sin(view.yaw) * cp, Math.sin(clear.pitch), Math.cos(view.yaw) * cp];
+  const d = clear.dist;
   return [x + dir[0] * d, Math.max(headY + dir[1] * d, g + cameraConfig.minHeightAbovePlayer), z + dir[2] * d];
 }
 

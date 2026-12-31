@@ -1,0 +1,179 @@
+import * as THREE from "three";
+import { rng } from "./textures.js";
+import { SKY_RADIUS, STAR_RADIUS } from "./cityLayout.js";
+
+/** Sets a THREE.Color from an sRGB triple (0..1). */
+export function setSrgb(color, rgb) {
+  return color.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+}
+
+// Sky dome around the camera. Directions are measured from the camera (the dome moves
+// with it), so the horizon always sits at eye level and meets the fog colour exactly:
+// below the horizon the dome is pure fog, the same colour the distant ground fades to.
+function buildSkyDome() {
+  const uniforms = {
+    uZenith: { value: new THREE.Color() },
+    uMid: { value: new THREE.Color() },
+    uHorizon: { value: new THREE.Color() },
+    uFog: { value: new THREE.Color() },
+    uSunColor: { value: new THREE.Color() },
+    uSunDir: { value: new THREE.Vector3(-0.8, 0.06, -0.6).normalize() },
+    uSunGlow: { value: 1 },
+  };
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms,
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uZenith;
+      uniform vec3 uMid;
+      uniform vec3 uHorizon;
+      uniform vec3 uFog;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform float uSunGlow;
+      varying vec3 vDir;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      void main() {
+        vec3 dir = normalize(vDir);
+        float h = dir.y;
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.02, 0.24, h));
+        col = mix(col, uZenith, smoothstep(0.2, 0.8, h));
+        vec3 sunDir = normalize(uSunDir);
+        float s = max(dot(dir, sunDir), 0.0);
+        float low = 1.0 - smoothstep(0.0, 0.45, h);
+        col += uSunColor * uSunGlow * (pow(s, 22.0) * 0.5 + pow(s, 5.0) * 0.14 * low);
+        col += uSunColor * uSunGlow * smoothstep(0.9993, 0.9997, s) * step(0.0, sunDir.y);
+        col = mix(uFog, col, smoothstep(-0.015, 0.09, h));
+        col += (hash(gl_FragCoord.xy * 0.5) - 0.5) * 0.012;
+        gl_FragColor = vec4(max(col, 0.0), 1.0);
+      }
+    `,
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(SKY_RADIUS, 48, 24), material);
+  dome.name = "city-sky";
+  dome.renderOrder = -2;
+  dome.frustumCulled = false;
+  dome.raycast = () => null;
+  return dome;
+}
+
+// 2022-style star field (drei <Stars />: white / light-grey points of varying size,
+// soft round falloff, additive) on a full dome around the camera down to the horizon.
+// Stars sit beyond every building, and none sit below eye level, so they can never be
+// drawn over the ground.
+export function buildSkyStars({ count = 5000, radius = STAR_RADIUS, seed = 2022 } = {}) {
+  const r = rng(seed);
+  const pos = new Float32Array(count * 3);
+  const size = new Float32Array(count);
+  const color = new Float32Array(count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    const y = r();
+    const theta = r() * Math.PI * 2;
+    const ring = Math.sqrt(1 - y * y);
+    pos[i * 3] = Math.cos(theta) * ring * radius;
+    pos[i * 3 + 1] = y * radius;
+    pos[i * 3 + 2] = Math.sin(theta) * ring * radius;
+    // drei: (0.5 + 0.5 * rand) * factor, scaled by 30 / depth for a 100..150 shell.
+    size[i] = (0.5 + 0.5 * r()) * 4 * (30 / (100 + 50 * r()));
+    const l = 0.78 + r() * 0.17;
+    const tint = (r() - 0.5) * 0.05;
+    c.setRGB(l + tint, l, l - tint, THREE.SRGBColorSpace);
+    color[i * 3] = c.r;
+    color[i * 3 + 1] = c.g;
+    color[i * 3 + 2] = c.b;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("size", new THREE.BufferAttribute(size, 1));
+  geo.setAttribute("starColor", new THREE.BufferAttribute(color, 3));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 1 } },
+    vertexShader: `
+      attribute float size;
+      attribute vec3 starColor;
+      uniform float uTime;
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        vColor = starColor;
+        vFade = smoothstep(0.0, 0.07, normalize(position).y);
+        gl_PointSize = size * (3.0 + sin(uTime + 100.0));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        float d = distance(gl_PointCoord, vec2(0.5));
+        float a = (1.0 / (1.0 + exp(16.0 * (d - 0.25)))) * uOpacity * vFade;
+        if (a < 0.003) discard;
+        gl_FragColor = vec4(vColor, a);
+      }
+    `,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.name = "city-stars";
+  points.renderOrder = -1;
+  points.frustumCulled = false;
+  points.raycast = () => null;
+  return points;
+}
+
+/** Sky dome + stars in one group that CityScene keeps centred on the camera. */
+export function buildCitySky() {
+  const dome = buildSkyDome();
+  const stars = buildSkyStars();
+  const group = new THREE.Group();
+  group.name = "sky-rig";
+  group.add(dome, stars);
+  const u = dome.material.uniforms;
+  return {
+    group,
+    stars,
+    apply(sky) {
+      setSrgb(u.uZenith.value, sky.zenith);
+      setSrgb(u.uMid.value, sky.mid);
+      setSrgb(u.uHorizon.value, sky.horizon);
+      setSrgb(u.uFog.value, sky.fog);
+      setSrgb(u.uSunColor.value, sky.sun);
+      u.uSunDir.value.set(sky.sunDir[0], sky.sunDir[1], sky.sunDir[2]);
+      u.uSunGlow.value = sky.sunGlow;
+      stars.material.uniforms.uOpacity.value = sky.stars;
+      stars.visible = sky.stars > 0.005;
+    },
+  };
+}
+
+/** Fog, hemisphere, sun (or moon) light and warm fill lights from the sky state. */
+export function applySkyLights({ fog, hemi, sun, fills = [] }, sky) {
+  if (fog) setSrgb(fog.color, sky.fog);
+  if (hemi) {
+    setSrgb(hemi.color, sky.hemiSky);
+    setSrgb(hemi.groundColor, sky.hemiGround);
+    hemi.intensity = sky.hemiIntensity;
+  }
+  if (sun) {
+    setSrgb(sun.color, sky.sun);
+    sun.intensity = sky.sunIntensity;
+    sun.position.set(sky.lightDir[0], sky.lightDir[1], sky.lightDir[2]).multiplyScalar(110);
+  }
+  for (const f of fills) {
+    if (f.light) f.light.intensity = f.base * (0.6 + 0.6 * sky.glow);
+  }
+}

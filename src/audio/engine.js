@@ -5,17 +5,32 @@
 // with its own loaded stem, a harmonic shimmer cue near the vinyl centre, and a single
 // master chain. Every node is created exactly once.
 //
+// Audio CPU: a synth layer whose mix level has been 0 for masterBus.idleReleaseMs stops
+// triggering notes and is disconnected, so the browser stops rendering its synths,
+// reverbs and choruses. Its step clock keeps counting, so when its level rises it
+// reconnects in time with the transport (long pad chords pick up mid-chord).
+//
+// File slots (drone, stages, spaces) load lazily as the listener approaches them, so
+// neither the page nor Launch waits for audio. Each URL is decoded once, trimmed and
+// crossfaded into a seamless loop and shared by every slot naming it. Until a file is
+// ready, or if it fails, the synth plays; when it arrives the synth crossfades to it.
+// Space songs (finished masters) skip the bus compressor and are scaled to peak at
+// masterBus.songLevel.targetPeakDb at the output; stage / drone files are
+// loudness-normalized into the master chain.
+//
 // Scenes only write numbers into `listener` each frame; a ~12 Hz tick turns that into
 // a mix and moves native AudioParams with cancelScheduledValues + setTargetAtTime, so
 // automation queues never grow no matter how long you play.
 
 import * as Tone from "tone";
 import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones, stages, stageBand } from "../config.js";
-import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds } from "../mix.js";
+import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, spacesToPreload } from "../mix.js";
+import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
 
 const STEPS = 32;
 
-export const listener = { mode: "city", x: 0, z: 0, speed: 0 };
+// `place`: the city's stable doorway place (null = street), written by the city scene.
+export const listener = { mode: "city", x: 0, z: 0, speed: 0, place: null };
 
 let engine = null;
 let starting = null;
@@ -23,6 +38,8 @@ let paused = false;
 let pauseToken = 0;
 let meterDb = -Infinity;
 let peakDb = -Infinity;
+let samplePeakDb = -Infinity;
+let maxSamplePeakDb = -Infinity;
 let lastMix = null;
 
 function setParam(param, value, timeConstant = masterBus.paramTimeConstant) {
@@ -44,7 +61,7 @@ function pattern(str) {
 }
 
 // ---------- Hidden-world / origin-room ambient bed (warm, hazy, slow) ----------
-function buildRealmDrone(out) {
+function buildRealmDrone(out, gate) {
   const reverb = new Tone.Reverb({ decay: 7, wet: 0.55 }).connect(out);
   const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.5 }).connect(reverb).start();
   const padFilter = new Tone.Filter({ type: "lowpass", frequency: 700, Q: 0.9 }).connect(chorus);
@@ -70,11 +87,35 @@ function buildRealmDrone(out) {
   ];
   let i = 0;
   const bar = 9.6;
+  const play = (chord, dur, time) => {
+    pad.triggerAttackRelease(chord, dur, time, 0.45);
+    sub.triggerAttackRelease(chord[0], dur, time, 0.5);
+  };
+  padLoop(gate, bar, bar * 0.92, () => voicings[i++ % voicings.length], play);
+}
+
+// Long pad chords: while the layer is gated off the chord clock keeps running, and on
+// return the chord that is currently sounding is picked up for its remaining length.
+function padLoop(gate, bar, length, nextChord, play) {
+  let current = null;
   new Tone.Loop((time) => {
-    const chord = voicings[i++ % voicings.length];
-    pad.triggerAttackRelease(chord, bar * 0.92, time, 0.45);
-    sub.triggerAttackRelease(chord[0], bar * 0.92, time, 0.5);
+    current = { chord: nextChord(), time };
+    if (gate.open) play(current.chord, length, time);
   }, bar).start(0);
+  gate.resume = (time) => {
+    if (!current) return;
+    const left = current.time + length - time;
+    if (left > 1.5 && time >= current.time) play(current.chord, left, time);
+  };
+}
+
+function gated(gate, loopSeconds, step) {
+  let s = 0;
+  new Tone.Loop((time) => {
+    const at = s;
+    s = (s + 1) % STEPS;
+    if (gate.open) step(at, time);
+  }, loopSeconds).start(0);
 }
 
 // ---------- 5174 main-area drone + stage instruments ----------
@@ -89,7 +130,7 @@ const BAND = {
   n32: BAND_BEAT / 8,
 };
 
-function makeDrone(out) {
+function makeDrone(out, gate) {
   // Warm, hazy analog-style ambient pad with slow filter movement and subtle tape wobble.
   const reverb = new Tone.Reverb({ decay: 7.5, wet: 0.58 }).connect(out);
   const wobble = new Tone.Vibrato({ frequency: 0.35, depth: 0.08, wet: 0.55 }).connect(reverb);
@@ -124,15 +165,15 @@ function makeDrone(out) {
     ["E2", "B2", "F#3", "A3", "D4"],
   ];
   let idx = 0;
-  new Tone.Loop((time) => {
-    const chord = voicings[idx % voicings.length];
-    idx++;
-    pad.triggerAttackRelease(chord, BAND.m4, time, 0.52);
-    shimmer.triggerAttackRelease(chord.slice(2), BAND.m4, time, 0.35);
-    sub.triggerAttackRelease(chord[0].replace("2", "1"), BAND.m4, time, 0.6);
-  }, BAND.m4).start(0);
+  const play = (chord, dur, time) => {
+    pad.triggerAttackRelease(chord, dur, time, 0.52);
+    shimmer.triggerAttackRelease(chord.slice(2), dur, time, 0.35);
+    sub.triggerAttackRelease(chord[0].replace("2", "1"), dur, time, 0.6);
+  };
+  padLoop(gate, BAND.m4, BAND.m4, () => voicings[idx++ % voicings.length], play);
 }
-function makeDrums(out) {
+
+function makeDrums(out, gate) {
   // Soft, punchy downtempo-funk kit.
   const kick = new Tone.MembraneSynth({
     pitchDecay: 0.05,
@@ -163,18 +204,15 @@ function makeDrums(out) {
   const snares = new Set([4, 12, 20, 28]);
   const ghosts = new Set([7, 15, 23, 31]);
 
-  let step = 0;
-  new Tone.Loop((time) => {
-    const s = step % STEPS;
-    step += 1;
+  gated(gate, BAND.n16, (s, time) => {
     if (kicks.has(s)) kick.triggerAttackRelease("E1", BAND.n8, time, 0.85);
     if (snares.has(s)) snareNoise.triggerAttackRelease(BAND.n16, time, 0.66);
     else if (ghosts.has(s)) snareNoise.triggerAttackRelease(BAND.n32, time, 0.2);
     if (s % 2 === 0) hat.triggerAttackRelease(BAND.n32, time, s % 4 === 0 ? 0.45 : 0.22);
-  }, BAND.n16).start(0);
+  });
 }
 
-function makeBass(out) {
+function makeBass(out, gate) {
   // Round, warm P-bass fingered funk groove.
   const synth = new Tone.MonoSynth({
     oscillator: { type: "triangle" },
@@ -207,15 +245,13 @@ function makeBass(out) {
     30: ["D1", BAND.n16, 0.62],
   };
 
-  let step = 0;
-  new Tone.Loop((time) => {
-    const entry = notes[step % STEPS];
-    step += 1;
+  gated(gate, BAND.n16, (s, time) => {
+    const entry = notes[s];
     if (entry) synth.triggerAttackRelease(entry[0], entry[1], time, entry[2]);
-  }, BAND.n16).start(0);
+  });
 }
 
-function makeKeys(out) {
+function makeKeys(out, gate) {
   // Warm Rhodes-like electric piano with slow stereo chorus and soft reverb.
   const reverb = new Tone.Reverb({ decay: 2.8, wet: 0.3 }).connect(out);
   const chorus = new Tone.Chorus({ frequency: 1.1, delayTime: 3.8, depth: 0.42, wet: 0.4 }).connect(reverb).start();
@@ -237,15 +273,13 @@ function makeKeys(out) {
     30: [["B3", "D4", "F#4", "A4"], BAND.n16, 0.48],
   };
 
-  let step = 0;
-  new Tone.Loop((time) => {
-    const entry = chords[step % STEPS];
-    step += 1;
+  gated(gate, BAND.n16, (s, time) => {
+    const entry = chords[s];
     if (entry) synth.triggerAttackRelease(entry[0], entry[1], time, entry[2]);
-  }, BAND.n16).start(0);
+  });
 }
 
-function makeGuitar(out) {
+function makeGuitar(out, gate) {
   // Sun-washed, chorused clean Strat-style funk chords with gentle dotted-eighth delay.
   const delay = new Tone.PingPongDelay({ delayTime: BAND.n8d, feedback: 0.24, wet: 0.25 }).connect(out);
   const chorus = new Tone.Chorus({ frequency: 0.85, delayTime: 3.2, depth: 0.48, wet: 0.45 }).connect(delay).start();
@@ -270,18 +304,16 @@ function makeGuitar(out) {
     31: [["E4", "G4", "B4"], 0.56],
   };
 
-  let step = 0;
-  new Tone.Loop((time) => {
-    const entry = hits[step % STEPS];
-    step += 1;
+  gated(gate, BAND.n16, (s, time) => {
+    const entry = hits[s];
     if (entry) synth.triggerAttackRelease(entry[0], BAND.n16, time, entry[1]);
-  }, BAND.n16).start(0);
+  });
 }
 
 const STAGE_BUILDERS = { guitar: makeGuitar, drums: makeDrums, keys: makeKeys, bass: makeBass };
 
 // ---------- Harmonic shimmer cue near the vinyl centre ----------
-function buildShimmer(out) {
+function buildShimmer(out, gate) {
   const reverb = new Tone.Reverb({ decay: 6, wet: 0.7 }).connect(out);
   const synth = new Tone.PolySynth(Tone.Synth, {
     oscillator: { type: "sine" },
@@ -291,7 +323,8 @@ function buildShimmer(out) {
   const partials = [["A5", "E6"], ["F#5", "C#6"], ["D6", "A6"], ["E5", "B5"]];
   let i = 0;
   new Tone.Loop((time) => {
-    synth.triggerAttackRelease(partials[i++ % partials.length], 3.6, time, 0.4);
+    const notes = partials[i++ % partials.length];
+    if (gate.open) synth.triggerAttackRelease(notes, 3.6, time, 0.4);
   }, 2.4).start(0);
 }
 
@@ -410,82 +443,271 @@ const GROOVES = {
   },
 };
 
-async function attachFile(file, channel) {
+// ---------- Audio-file slots (lazy) ----------
+// Nothing is fetched at page load. A ~4 Hz watcher looks at the listener and requests
+// the files it is about to hear: drone and stage files in the city, a space's song
+// once the listener is within spacePreloadMargin of it (deep links spawn inside a
+// space, so its song is requested on the first check, even before Launch). Fetching
+// may start before Launch; decoding waits for the AudioContext. Each URL is fetched
+// and decoded once and shared by every slot that names it.
+const fetched = new Map();
+const decoded = new Map();
+const ready = new Map();
+const fileStatus = new Map();
+
+const slotFiles = new Set([droneCfg.file, ...stages.map((st) => st.file)].filter(Boolean));
+
+function spacesUsing(url) {
+  return builtSpaces.filter((s) => s.file === url);
+}
+
+// Loudest mix level any user of this song reaches: its spaces, or a hidden-world zone
+// driving one of them.
+function songReferenceLevel(url) {
+  const slugs = new Set(spacesUsing(url).map((s) => s.slug));
+  const levels = [...spacesUsing(url).map((s) => s.volume), ...hiddenZones.filter((z) => slugs.has(z.layer)).map((z) => z.volume)];
+  return Math.max(0, ...levels);
+}
+
+function fetchFile(url) {
+  if (!fetched.has(url)) {
+    fileStatus.set(url, "fetching");
+    fetched.set(
+      url,
+      (async () => {
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), masterBus.fileFetchTimeoutMs);
+        try {
+          const res = await fetch(url, { signal: abort.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.arrayBuffer();
+          if (!looksLikeAudio(res.headers.get("content-type"), new Uint8Array(data, 0, Math.min(64, data.byteLength)))) {
+            throw new Error(`server returned ${res.headers.get("content-type") || "a non-audio response"}`);
+          }
+          if (fileStatus.get(url) === "fetching") fileStatus.set(url, "fetched");
+          return data;
+        } finally {
+          clearTimeout(timer);
+        }
+      })().catch((error) => {
+        // Network errors and timeouts are retried later; a 404 or a non-audio response is not.
+        const retry = error?.name === "AbortError" || error?.name === "TypeError";
+        console.warn(`Could not fetch "${url}". Using the built-in synth${retry ? " for now" : ""}.`, error);
+        fileStatus.set(url, "failed");
+        if (retry) {
+          setTimeout(() => {
+            fetched.delete(url);
+            decoded.delete(url);
+            fileStatus.delete(url);
+          }, masterBus.fileRetryMs);
+        }
+        return null;
+      }),
+    );
+  }
+  return fetched.get(url);
+}
+
+async function decodeFile(url) {
+  const data = await fetchFile(url);
+  if (!data) return null;
   try {
-    const player = new Tone.Player({ url: file, loop: true });
-    await Tone.loaded();
-    player.connect(channel);
-    player.sync().start(0);
-    return true;
+    fileStatus.set(url, "decoding");
+    const raw = Tone.getContext().rawContext;
+    const audio = await raw.decodeAudioData(data);
+    const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c));
+    const crossfadeSeconds = spacesUsing(url).length ? masterBus.songLevel.crossfadeSeconds : masterBus.fileLoudness.crossfadeSeconds;
+    const loop = makeSeamless(channels, audio.sampleRate, { crossfadeSeconds });
+    if (!loop) throw new Error("file is silent or too short to loop");
+    // Integrated loudness is only needed for stage / drone files (and costs a full pass).
+    const lufs = slotFiles.has(url) ? integratedLoudness(loop.channels, audio.sampleRate) : null;
+    const buffer = raw.createBuffer(loop.channels.length, loop.channels[0].length, audio.sampleRate);
+    loop.channels.forEach((ch, c) => buffer.copyToChannel(ch, c));
+    fileStatus.set(url, "ready");
+    return { buffer: new Tone.ToneAudioBuffer(buffer), duration: buffer.duration, peak: loop.peak, lufs };
   } catch (error) {
-    console.warn(`Could not load "${file}". Using the built-in groove.`, error);
-    return false;
+    console.warn(`Could not decode "${url}". Using the built-in synth.`, error);
+    fileStatus.set(url, "failed");
+    return null;
+  }
+}
+
+function requestFile(url) {
+  fetchFile(url);
+  if (!engine || decoded.has(url)) return;
+  decoded.set(
+    url,
+    decodeFile(url).then((loop) => {
+      if (loop) {
+        ready.set(url, loop);
+        attachFile(url, loop);
+      }
+      return loop;
+    }),
+  );
+}
+
+function wantedFiles() {
+  const files = new Set();
+  if (listener.mode === "city") slotFiles.forEach((url) => files.add(url));
+  const near = spacesToPreload(listener, {
+    spaces: builtSpaces,
+    zones: hiddenZones,
+    cityMargin: masterBus.spacePreloadMargin,
+    hiddenMargin: masterBus.hiddenPreloadMargin,
+  });
+  for (const slug of near) {
+    const file = getSpace(slug)?.file;
+    if (file) files.add(file);
+  }
+  return files;
+}
+
+function watchFiles() {
+  for (const url of wantedFiles()) requestFile(url);
+}
+
+if (typeof window !== "undefined" && typeof fetch === "function") setInterval(watchFiles, masterBus.fileWatchMs);
+
+// Starts a looping player on the transport at the offset it would have reached had it
+// started at 0, so pause / play keep it in step like every other layer.
+function startPlayer(loop, gain, out) {
+  const transport = Tone.getTransport();
+  const player = new Tone.Player({ url: loop.buffer, loop: true, fadeIn: 0.005, fadeOut: 0.005 }).connect(out);
+  player.volume.value = gainToDb(gain);
+  const at = transport.state === "stopped" ? 0 : transport.seconds + masterBus.fileStartLeadSeconds;
+  player.sync().start(at, at % loop.duration);
+  return player;
+}
+
+// A loaded file gets its own channel (one per URL and kind, shared by every slot
+// naming it). The synths it replaces crossfade out over fileSwapSeconds.
+function attachFile(url, loop) {
+  if (!engine) return;
+  const now = performance.now();
+  const swapUntil = now + masterBus.fileSwapSeconds * 1000;
+  const users = spacesUsing(url);
+  if (users.length && !engine.fileLayers.has(`space:${url}`)) {
+    const gain = peakTargetGain(loop.peak, { targetPeakDb: masterBus.songLevel.targetPeakDb, referenceLevel: songReferenceLevel(url) });
+    if (gain !== null) {
+      const layer = makeLayer({ key: url, dest: engine.songFilter, source: "file" });
+      layer.swapUntil = swapUntil;
+      startPlayer(loop, gain, layer.input);
+      engine.fileLayers.set(`space:${url}`, layer);
+      for (const s of users) engine.grooveBySpace[s.slug].swapUntil = swapUntil;
+    }
+  }
+  const slots = [engine.drone, ...engine.stageSlots].filter((slot) => slot.file === url);
+  if (slots.length && !engine.fileLayers.has(`slot:${url}`)) {
+    const gain = normalizationGain({ lufs: loop.lufs, peak: loop.peak }, masterBus.fileLoudness);
+    if (gain !== null) {
+      const layer = makeLayer({ key: url, dest: engine.master, source: "file" });
+      layer.swapUntil = swapUntil;
+      startPlayer(loop, gain, layer.input);
+      engine.fileLayers.set(`slot:${url}`, layer);
+      for (const slot of slots) slot.synth.swapUntil = swapUntil;
+    }
+  }
+  applyMix();
+}
+
+// ---------- Layers ----------
+// A layer is one channel gain into the master (or space) bus. Synth layers only play
+// notes and stay connected while audible; file layers stay connected so their playhead
+// keeps following the transport.
+function makeLayer({ key, dest, source = "groove", members = [] }) {
+  const channel = nativeGain(0);
+  const input = new Tone.Gain(1).connect(channel);
+  const persistent = source === "file";
+  if (persistent) channel.connect(dest);
+  return { key, channel, input, dest, source, members, gate: { open: false, resume: null }, persistent, connected: persistent, level: 0, idleSince: null };
+}
+
+function setLayerActive(layer, on) {
+  if (layer.persistent || layer.connected === on) return;
+  layer.connected = on;
+  if (on) {
+    layer.channel.connect(layer.dest);
+    layer.gate.open = true;
+    layer.gate.resume?.(Tone.now());
+  } else {
+    layer.gate.open = false;
+    layer.channel.disconnect();
   }
 }
 
 // One shared synth chain per placeholder groove (rooftop / noodle-alley / record-shop),
-// no matter how many spaces borrow it. A space with its own loaded stem gets a
-// dedicated channel instead.
+// no matter how many spaces borrow it. Once a space's file is ready it is routed to
+// that file's shared channel instead.
 function placeholderKey(space) {
   const key = space.placeholder ?? space.slug;
   return GROOVES[key] ? key : "rooftop";
 }
 
 function buildPlaceholderChannel(key, bus) {
-  const channel = nativeGain(0);
-  channel.connect(bus);
-  const tone = new Tone.Gain(1).connect(channel);
-  const step = GROOVES[key](tone);
-  const bpm = getSpace(key)?.bpm ?? 108;
-  let s = 0;
-  new Tone.Loop((time) => {
-    step(s, time);
-    s = (s + 1) % STEPS;
-  }, loopStepSeconds(bpm)).start(0);
-  return { key, channel, source: "groove", members: [], level: 0 };
+  const layer = makeLayer({ key, dest: bus });
+  const step = GROOVES[key](layer.input);
+  gated(layer.gate, loopStepSeconds(getSpace(key)?.bpm ?? 108), step);
+  return layer;
 }
 
-async function buildSpaceChannels(bus) {
-  const channels = [];
+function buildGrooves(bus) {
+  const grooves = [];
   const shared = new Map();
-  const bySpace = {};
+  const grooveBySpace = {};
   for (const space of builtSpaces) {
-    if (space.file) {
-      const channel = nativeGain(0);
-      channel.connect(bus);
-      const tone = new Tone.Gain(1).connect(channel);
-      if (await attachFile(space.file, tone)) {
-        const own = { key: space.slug, channel, source: "file", members: [space.slug], level: 0 };
-        channels.push(own);
-        bySpace[space.slug] = own;
-        continue;
-      }
-      tone.dispose();
-      channel.disconnect();
-    }
     const key = placeholderKey(space);
     let ch = shared.get(key);
     if (!ch) {
       ch = buildPlaceholderChannel(key, bus);
       shared.set(key, ch);
-      channels.push(ch);
+      grooves.push(ch);
     }
     ch.members.push(space.slug);
-    bySpace[space.slug] = ch;
+    grooveBySpace[space.slug] = ch;
   }
-  return { channels, bySpace };
+  return { grooves, grooveBySpace };
+}
+
+function buildSynthLayer(key, dest, synth) {
+  const layer = makeLayer({ key, dest });
+  synth(layer.input, layer.gate);
+  return layer;
+}
+
+// Drone / stage slot: its synth, plus its file's channel once that file is ready.
+function buildSlot(key, file, dest, synth) {
+  return { key, file: file ?? null, synth: buildSynthLayer(key, dest, synth) };
+}
+
+function slotRoute(slot) {
+  return (slot.file && engine.fileLayers.get(`slot:${slot.file}`)) || slot.synth;
+}
+
+function spaceRoute(slug) {
+  const file = getSpace(slug)?.file;
+  return (file && engine.fileLayers.get(`space:${file}`)) || engine.grooveBySpace[slug];
+}
+
+function setOutputs(on, seconds) {
+  setParam(engine.master.gain, on ? masterBus.gain : 0, seconds / 4);
+  setParam(engine.songMaster.gain, on ? 1 : 0, seconds / 4);
 }
 
 export function startAudio() {
   if (engine) return Promise.resolve(engine);
   if (starting) return starting;
   starting = (async () => {
+    // Resumed synchronously inside the Launch click. Audio files never hold this up.
     await Tone.start();
     const transport = Tone.getTransport();
 
     const meter = new Tone.Meter({ normalRange: false, smoothing: masterBus.meterSmoothing }).toDestination();
     const limiter = new Tone.Limiter(masterBus.limiterDb).connect(meter);
     const compressor = new Tone.Compressor(masterBus.compressor).connect(limiter);
+    const peakTap = Tone.getContext().rawContext.createAnalyser();
+    peakTap.fftSize = 4096;
+    limiter.connect(peakTap);
     const master = nativeGain(0);
     Tone.connect(master, compressor);
 
@@ -495,44 +717,36 @@ export function startAudio() {
     spaceFilter.frequency.value = 18000;
     spaceFilter.connect(master);
 
-    const droneChannel = nativeGain(0);
-    droneChannel.connect(master);
-    const droneIn = new Tone.Gain(1).connect(droneChannel);
-    let droneSource = "groove";
-    if (droneCfg.file && (await attachFile(droneCfg.file, droneIn))) droneSource = "file";
-    else makeDrone(droneIn);
+    // Space songs: the same speed-swept lowpass, then a unity output gain straight into
+    // the limiter (mastered songs bypass the bus compressor).
+    const songMaster = nativeGain(0);
+    Tone.connect(songMaster, limiter);
+    const songFilter = Tone.getContext().rawContext.createBiquadFilter();
+    songFilter.type = "lowpass";
+    songFilter.frequency.value = 18000;
+    songFilter.connect(songMaster);
 
-    const realmDroneChannel = nativeGain(0);
-    realmDroneChannel.connect(master);
-    buildRealmDrone(new Tone.Gain(1).connect(realmDroneChannel));
-
-    const stageChannels = [];
-    for (const st of stages) {
-      const channel = nativeGain(0);
-      channel.connect(master);
-      const tone = new Tone.Gain(1).connect(channel);
-      let source = "groove";
-      if (st.file && (await attachFile(st.file, tone))) source = "file";
-      else STAGE_BUILDERS[st.id]?.(tone);
-      stageChannels.push({ key: st.id, channel, source, level: 0 });
-    }
-
-    const shimmerChannel = nativeGain(0);
-    shimmerChannel.connect(master);
-    buildShimmer(new Tone.Gain(1).connect(shimmerChannel));
-
-    const { channels, bySpace } = await buildSpaceChannels(spaceFilter);
+    const drone = buildSlot("drone", droneCfg.file, master, makeDrone);
+    const realmDrone = buildSynthLayer("realm-drone", master, buildRealmDrone);
+    const stageSlots = stages.map((st) => buildSlot(st.id, st.file, master, STAGE_BUILDERS[st.id]));
+    const shimmer = buildSynthLayer("shimmer", master, buildShimmer);
+    const { grooves, grooveBySpace } = buildGrooves(spaceFilter);
 
     engine = {
       master,
+      songMaster,
       meter,
+      peakTap,
+      peakBuffer: new Float32Array(peakTap.fftSize),
       spaceFilter,
-      drone: { channel: droneChannel, source: droneSource, level: 0 },
-      realmDrone: { channel: realmDroneChannel, level: 0 },
-      stageChannels,
-      shimmer: { channel: shimmerChannel, level: 0 },
-      channels,
-      bySpace,
+      songFilter,
+      drone,
+      realmDrone,
+      stageSlots,
+      shimmer,
+      grooves,
+      grooveBySpace,
+      fileLayers: new Map(),
       filterHz: 18000,
       timer: null,
     };
@@ -540,9 +754,10 @@ export function startAudio() {
     applyMix(true);
     if (!paused) {
       transport.start();
-      setParam(master.gain, masterBus.gain, masterBus.resumeFadeSeconds / 4);
+      setOutputs(true, masterBus.resumeFadeSeconds);
     }
     engine.timer = setInterval(tick, masterBus.mixIntervalMs);
+    watchFiles();
     return engine;
   })();
   return starting;
@@ -554,29 +769,57 @@ function computeMix() {
     return computeHiddenMix({ ...common, x: listener.x, z: listener.z, speed: listener.speed, zones: hiddenZones });
   }
   if (listener.mode === "origin") return computeOriginMix(common);
-  return computeCityMix({ ...common, x: listener.x, z: listener.z, shimmer: shimmerCfg, portal: vinylPortal, band: stageBand });
+  return computeCityMix({ ...common, x: listener.x, z: listener.z, place: listener.place, shimmer: shimmerCfg, portal: vinylPortal, band: stageBand });
 }
 
-function moveLevel(holder, target, force) {
-  if (!force && Math.abs(target - holder.level) < 0.001) return;
-  holder.level = target;
-  setParam(holder.channel.gain, target);
+function moveLevel(layer, target, force) {
+  const now = performance.now();
+  if (target > 0) {
+    layer.idleSince = null;
+    setLayerActive(layer, true);
+  } else if (layer.connected && layer.idleSince === null) {
+    layer.idleSince = now;
+  }
+  if (force || Math.abs(target - layer.level) >= 0.001 || (target === 0 && layer.level !== 0)) {
+    layer.level = target;
+    const swapping = layer.swapUntil && now < layer.swapUntil;
+    setParam(layer.channel.gain, target, swapping ? masterBus.fileSwapSeconds / 4 : masterBus.paramTimeConstant);
+  }
+  if (layer.idleSince !== null && now - layer.idleSince > masterBus.idleReleaseMs) {
+    layer.idleSince = null;
+    setLayerActive(layer, false);
+  }
 }
 
+function allLayers() {
+  return [
+    engine.drone.synth,
+    engine.realmDrone,
+    engine.shimmer,
+    ...engine.stageSlots.map((st) => st.synth),
+    ...engine.grooves,
+    ...engine.fileLayers.values(),
+  ];
+}
+
+// Each slot's level goes to its file channel when that file is ready, otherwise to its
+// synth; a shared channel takes the loudest of its slots. Everything else goes to 0.
 function applyMix(force = false) {
   if (!engine) return;
   const mix = computeMix();
   lastMix = mix;
-  moveLevel(engine.drone, mix.droneLevel, force);
-  moveLevel(engine.realmDrone, mix.realmDroneLevel, force);
-  for (const ch of engine.stageChannels) moveLevel(ch, mix.stageLevels[ch.key] ?? 0, force);
-  moveLevel(engine.shimmer, mix.shimmerLevel, force);
-  for (const ch of engine.channels) {
-    moveLevel(ch, Math.max(0, ...ch.members.map((slug) => mix.levels[slug] ?? 0)), force);
-  }
+  const targets = new Map();
+  const add = (layer, level) => targets.set(layer, Math.max(targets.get(layer) ?? 0, level));
+  add(slotRoute(engine.drone), mix.droneLevel);
+  add(engine.realmDrone, mix.realmDroneLevel);
+  add(engine.shimmer, mix.shimmerLevel);
+  for (const st of engine.stageSlots) add(slotRoute(st), mix.stageLevels[st.key] ?? 0);
+  for (const s of builtSpaces) add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
+  for (const layer of allLayers()) moveLevel(layer, targets.get(layer) ?? 0, force);
   if (force || Math.abs(mix.filterHz - engine.filterHz) > 10) {
     engine.filterHz = mix.filterHz;
     setParam(engine.spaceFilter.frequency, mix.filterHz, 0.12);
+    setParam(engine.songFilter.frequency, mix.filterHz, 0.12);
   }
 }
 
@@ -586,6 +829,11 @@ function tick() {
   const v = engine.meter.getValue();
   meterDb = typeof v === "number" ? v : Math.max(...v);
   if (meterDb > peakDb) peakDb = meterDb;
+  engine.peakTap.getFloatTimeDomainData(engine.peakBuffer);
+  let peak = 0;
+  for (const s of engine.peakBuffer) if (Math.abs(s) > peak) peak = Math.abs(s);
+  samplePeakDb = peak > 0 ? gainToDb(peak) : -Infinity;
+  if (samplePeakDb > maxSamplePeakDb) maxSamplePeakDb = samplePeakDb;
 }
 
 export function setPaused(next) {
@@ -595,14 +843,14 @@ export function setPaused(next) {
   const token = ++pauseToken;
   const transport = Tone.getTransport();
   if (next) {
-    setParam(engine.master.gain, 0, masterBus.pauseFadeSeconds / 4);
+    setOutputs(false, masterBus.pauseFadeSeconds);
     setTimeout(() => {
       if (token === pauseToken && paused) transport.pause();
     }, masterBus.pauseFadeSeconds * 1000 + 120);
   } else {
     applyMix(true);
     if (transport.state !== "started") transport.start();
-    setParam(engine.master.gain, masterBus.gain, masterBus.resumeFadeSeconds / 4);
+    setOutputs(true, masterBus.resumeFadeSeconds);
   }
 }
 
@@ -612,6 +860,7 @@ export function isAudioStarted() {
 
 export function resetPeak() {
   peakDb = -Infinity;
+  maxSamplePeakDb = -Infinity;
 }
 
 export function audioSnapshot() {
@@ -619,9 +868,9 @@ export function audioSnapshot() {
   const channels = {};
   const stageLevels = {};
   if (engine) {
-    for (const ch of engine.stageChannels) stageLevels[ch.key] = Number(ch.level.toFixed(3));
+    for (const st of engine.stageSlots) stageLevels[st.key] = Number(slotRoute(st).level.toFixed(3));
     for (const s of builtSpaces) levels[s.slug] = Number((lastMix?.levels[s.slug] ?? 0).toFixed(3));
-    for (const ch of engine.channels) channels[ch.key] = Number(ch.level.toFixed(3));
+    for (const ch of [...engine.grooves, ...engine.fileLayers.values()]) channels[ch.key] = Number(ch.level.toFixed(3));
   }
   return {
     audioStarted: engine !== null,
@@ -629,9 +878,10 @@ export function audioSnapshot() {
     transportState: engine ? Tone.getTransport().state : "stopped",
     paused,
     mode: listener.mode,
+    place: listener.place,
     activeSpace: lastMix ? lastMix.activeSpace : null,
     activeStage: lastMix ? lastMix.activeStage : null,
-    droneLevel: engine ? Number(engine.drone.level.toFixed(3)) : null,
+    droneLevel: engine ? Number(slotRoute(engine.drone).level.toFixed(3)) : null,
     realmDroneLevel: engine ? Number(engine.realmDrone.level.toFixed(3)) : null,
     stageLevels,
     shimmerLevel: engine ? Number(engine.shimmer.level.toFixed(3)) : null,
@@ -640,12 +890,18 @@ export function audioSnapshot() {
     channels,
     sources: engine
       ? Object.fromEntries([
-          ["drone", engine.drone.source],
-          ...engine.stageChannels.map((ch) => [ch.key, ch.source]),
-          ...builtSpaces.map((s) => [s.slug, engine.bySpace[s.slug].source]),
+          ["drone", slotRoute(engine.drone).source],
+          ...engine.stageSlots.map((st) => [st.key, slotRoute(st).source]),
+          ...builtSpaces.map((s) => [s.slug, spaceRoute(s.slug).source]),
         ])
       : {},
+    // Per URL: fetching / fetched / decoding / ready / failed. Absent = not requested yet.
+    files: Object.fromEntries(fileStatus),
+    activeLayers: engine ? allLayers().filter((l) => l.connected).map((l) => l.key) : [],
+    // meterDb / peakDb are smoothed RMS (Tone.Meter); samplePeakDb is the true sample peak.
     meterDb: Number.isFinite(meterDb) ? Number(meterDb.toFixed(2)) : null,
     peakDb: Number.isFinite(peakDb) ? Number(peakDb.toFixed(2)) : null,
+    samplePeakDb: Number.isFinite(samplePeakDb) ? Number(samplePeakDb.toFixed(2)) : null,
+    maxSamplePeakDb: Number.isFinite(maxSamplePeakDb) ? Number(maxSamplePeakDb.toFixed(2)) : null,
   };
 }

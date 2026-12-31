@@ -58,7 +58,18 @@ Each of the nine places has its own music slot in `src/config.js`, and you can f
 4. Set `bpm`, `key` and `bars` on the same place to match your loop.
 5. Reload the page.
 
-While `file` is `null`, the place plays the placeholder synth loop named in its `placeholder` field. If your file fails to load, the placeholder plays instead.
+While `file` is `null`, the place plays the demo song for its `bpm` (see "Demo songs" below). The placeholder synth loop named in its `placeholder` field plays while the file loads, or for good if the file fails to load.
+
+MP3 and M4A work as well as WAV, for spaces, stages and the street drone (`drone.file`):
+
+- Silence at the start and end is trimmed and the loop point is crossfaded, so the loop has no gap or click.
+- Several places can use the same `file`. It is downloaded and decoded once, and those places share one player.
+- Files load lazily and never hold up the page or Launch. A space's file loads when you come within `masterBus.spacePreloadMargin` of it, or straight away if a link opens inside it. Stage and drone files load when the city starts. Until a file is ready the synth plays, then it crossfades to the file. A file that is missing, not audio (for example a server answering with `index.html`) or undecodable stays on the synth. A dropped connection is retried.
+- Space files are treated as finished masters. They are scaled so they peak at `masterBus.songLevel.targetPeakDb` (-6 dBFS) at the output, and they skip the bus compressor. Stage and drone files are normalized to the synths' loudness (`masterBus.fileLoudness`) and play through the master bus.
+
+### Demo songs
+
+`public/audio/demo-98.mp3`, `demo-108.mp3` and `demo-120.mp3` are the final demo songs. Any space whose `file` is `null` plays the song that matches its `bpm` (see `songs` in `src/config.js`), so the nine spaces share these three files. To give one space its own song, set its `file`.
 
 ## Code map
 

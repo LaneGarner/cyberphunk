@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -6,15 +6,20 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
+import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, groundHeightAt, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
+import { FOG_DENSITY } from "./cityLayout.js";
+import { applySkyLights, setSrgb } from "./timeOfDay.js";
+import { useSkyClock, currentSky } from "./useSkyClock.js";
+import { envSignature } from "../skyClock.js";
 import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
-import { placeStartView } from "./placeView.js";
+import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
+import { intro } from "./intro.js";
 import { turntable, vinylPortal, originMonument, spaces, palette } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
-import { placeAt, isInside } from "../places.js";
+import { placeAt, createPlaceTracker } from "../places.js";
 import { smoothstep } from "../mix.js";
 import { listener } from "../audio/engine.js";
 
@@ -71,57 +76,133 @@ export const CITY_SHOTS = {
 // Shots that show a space from above hide its roof.
 const SHOT_SPACE = { noodle: "noodle-alley" };
 
-// Warm golden-hour environment so glass towers and clearcoat finishes pick up sunset reflections.
-export function SunsetEnv({ intensity = 1 }) {
-  const { gl, scene } = useThree();
-  useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const envScene = new THREE.Scene();
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: `
-        varying vec3 vP;
-        void main() {
-          float h = normalize(vP).y;
-          vec3 c = mix(vec3(0.10, 0.06, 0.07), vec3(0.95, 0.58, 0.32), smoothstep(-0.35, 0.05, h));
-          c = mix(c, vec3(0.55, 0.32, 0.36), smoothstep(0.05, 0.38, h));
-          c = mix(c, vec3(0.14, 0.10, 0.16), smoothstep(0.38, 0.9, h));
-          gl_FragColor = vec4(c, 1.0);
-        }
-      `,
-    });
-    const sphereGeo = new THREE.SphereGeometry(50, 32, 16);
-    envScene.add(new THREE.Mesh(sphereGeo, skyMat));
-    const panelGeo = new THREE.PlaneGeometry(1, 1);
-    const panelMats = [];
-    const addPanel = (color, pos, size, strength) => {
-      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(strength), side: THREE.DoubleSide });
-      panelMats.push(mat);
-      const m = new THREE.Mesh(panelGeo, mat);
-      m.scale.setScalar(size);
-      m.position.set(...pos);
-      m.lookAt(0, 0, 0);
-      envScene.add(m);
-    };
-    addPanel("#ffc58a", [-34, 8, -22], 22, 4.2);
-    addPanel(palette.terracotta, [30, 10, 14], 16, 1.6);
-    addPanel(palette.seafoam, [14, 12, -32], 14, 1.0);
-    addPanel(palette.duskPlum, [-10, 30, 26], 16, 1.2);
+// Environment map kit: a small gradient sky + four light panels rendered through one
+// PMREM generator. Re-rendering reuses the scene and materials and disposes the old target.
+const ENV_PANELS = [
+  { color: "#ffc58a", pos: [-34, 8, -22], size: 22, strength: 4.2, sun: true },
+  { color: palette.terracotta, pos: [30, 10, 14], size: 16, strength: 1.6 },
+  { color: palette.seafoam, pos: [14, 12, -32], size: 14, strength: 1.0 },
+  { color: palette.duskPlum, pos: [-10, 30, 26], size: 16, strength: 1.2 },
+];
 
-    const rt = pmrem.fromScene(envScene, 0.05);
-    scene.environment = rt.texture;
-    scene.environmentIntensity = intensity;
-    return () => {
-      scene.environment = null;
-      rt.dispose();
+function createEnvKit(gl) {
+  const pmrem = new THREE.PMREMGenerator(gl);
+  const envScene = new THREE.Scene();
+  const u = {
+    uLow: { value: new THREE.Color() },
+    uHor: { value: new THREE.Color() },
+    uMid: { value: new THREE.Color() },
+    uTop: { value: new THREE.Color() },
+  };
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: u,
+    vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: `
+      uniform vec3 uLow;
+      uniform vec3 uHor;
+      uniform vec3 uMid;
+      uniform vec3 uTop;
+      varying vec3 vP;
+      void main() {
+        float h = normalize(vP).y;
+        vec3 c = mix(uLow, uHor, smoothstep(-0.35, 0.05, h));
+        c = mix(c, uMid, smoothstep(0.05, 0.38, h));
+        c = mix(c, uTop, smoothstep(0.38, 0.9, h));
+        gl_FragColor = vec4(c, 1.0);
+      }
+    `,
+  });
+  const sphereGeo = new THREE.SphereGeometry(50, 32, 16);
+  envScene.add(new THREE.Mesh(sphereGeo, skyMat));
+  const panelGeo = new THREE.PlaneGeometry(1, 1);
+  const panels = ENV_PANELS.map((p) => {
+    const mesh = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    mesh.scale.setScalar(p.size);
+    envScene.add(mesh);
+    return { ...p, mesh };
+  });
+  const place = (panel, pos) => {
+    panel.mesh.position.set(pos[0], pos[1], pos[2]);
+    panel.mesh.lookAt(0, 0, 0);
+  };
+  const tmp = new THREE.Color();
+  let rt = null;
+
+  return {
+    /** Renders the env map for a sky state (or the original golden-hour look) and returns it. */
+    render(sky) {
+      if (!sky) {
+        // Unchanged golden-hour environment for realms that pass no sky.
+        u.uLow.value.setRGB(0.1, 0.06, 0.07);
+        u.uHor.value.setRGB(0.95, 0.58, 0.32);
+        u.uMid.value.setRGB(0.55, 0.32, 0.36);
+        u.uTop.value.setRGB(0.14, 0.1, 0.16);
+        for (const p of panels) {
+          p.mesh.material.color.set(p.color).multiplyScalar(p.strength);
+          place(p, p.pos);
+        }
+      } else {
+        setSrgb(u.uLow.value, sky.fog).multiplyScalar(0.6);
+        setSrgb(u.uHor.value, sky.horizon);
+        setSrgb(u.uMid.value, sky.mid);
+        setSrgb(u.uTop.value, sky.zenith);
+        for (const p of panels) {
+          if (p.sun) {
+            setSrgb(p.mesh.material.color, sky.sun).multiplyScalar(0.6 + 1.2 * sky.sunIntensity);
+            const d = sky.lightDir;
+            const flat = Math.hypot(d[0], d[2]) || 1;
+            const y = Math.max(0.15, Math.min(0.75, d[1]));
+            const k = Math.sqrt(1 - y * y) / flat;
+            place(p, [d[0] * k * 40, y * 40, d[2] * k * 40]);
+          } else {
+            p.mesh.material.color.copy(tmp.set(p.color)).multiplyScalar(p.strength * sky.env);
+            place(p, p.pos);
+          }
+        }
+      }
+      const next = pmrem.fromScene(envScene, 0.05);
+      rt?.dispose();
+      rt = next;
+      return rt.texture;
+    },
+    dispose() {
+      rt?.dispose();
+      rt = null;
       pmrem.dispose();
       sphereGeo.dispose();
       skyMat.dispose();
       panelGeo.dispose();
-      panelMats.forEach((m) => m.dispose());
+      panels.forEach((p) => p.mesh.material.dispose());
+    },
+  };
+}
+
+// Warm environment so glass towers and clearcoat finishes pick up sky reflections. With a
+// `sky` (skyClock state) it follows the time of day, re-rendering only when envSignature
+// changes; without one it is the original golden-hour environment.
+export function SunsetEnv({ intensity = 1, sky = null }) {
+  const { gl, scene } = useThree();
+  const kit = useRef(null);
+  useEffect(() => {
+    const k = createEnvKit(gl);
+    kit.current = k;
+    return () => {
+      scene.environment = null;
+      k.dispose();
+      if (kit.current === k) kit.current = null;
     };
-  }, [gl, scene, intensity]);
+  }, [gl, scene]);
+
+  const signature = sky ? envSignature(sky) : "golden-hour";
+  useEffect(() => {
+    const k = kit.current;
+    if (!k) return;
+    scene.environment = k.render(sky);
+    scene.environmentIntensity = intensity * (sky ? sky.env : 1);
+    // `sky` only matters through its signature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gl, scene, intensity, signature]);
   return null;
 }
 
@@ -151,7 +232,10 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
   useEffect(() => {
     passes.composer.setSize(size.width, size.height);
   }, [passes, size]);
-  useFrame(() => passes.composer.render(), 1);
+  // Before Launch only the intro star field is drawn (IntroSky); the city stays hidden.
+  useFrame(() => {
+    if (intro.phase !== "pre") passes.composer.render();
+  }, 1);
   return null;
 }
 
@@ -164,6 +248,43 @@ function approach(current, target, rate, dt) {
 export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
   useEffect(() => () => disposeObject(world.root), [world]);
+
+  // Time-of-day sky from the visitor's clock (?time=HH:MM pins it for testing). Lights,
+  // fog, sky and night glow update in place about once a minute; the env map re-renders
+  // only when its signature changes.
+  const fogRef = useRef();
+  const hemiRef = useRef();
+  const sunRef = useRef();
+  const fillRef = useRef();
+  const accentRef = useRef();
+  const [initialSky] = useState(currentSky);
+  const [envSky, setEnvSky] = useState(initialSky);
+  const envSig = useRef(envSignature(initialSky));
+  const applySky = useCallback(
+    (sky) => {
+      world.setTimeOfDay(sky);
+      applySkyLights(
+        {
+          fog: fogRef.current,
+          hemi: hemiRef.current,
+          sun: sunRef.current,
+          fills: [
+            { light: fillRef.current, base: 50 },
+            { light: accentRef.current, base: 30 },
+          ],
+        },
+        sky,
+      );
+      const sig = envSignature(sky);
+      if (sig !== envSig.current) {
+        envSig.current = sig;
+        setEnvSky(sky);
+      }
+    },
+    [world],
+  );
+  useSkyClock(applySky);
+  const initialFog = useMemo(() => setSrgb(new THREE.Color(), initialSky.fog), [initialSky]);
 
   const anim = useRef({
     spin: paused ? 0 : turntable.playingSpin,
@@ -200,6 +321,16 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
 
   const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces), [spawn.position]);
 
+  // The one stable place (doorway hysteresis + cooldown). Roofs, the ?place= URL, camera
+  // memory / room-entry zoom and the space audio all follow it.
+  const placeTracker = useMemo(() => {
+    const t = createPlaceTracker(spaces);
+    t.sync(spawn.position[0], spawn.position[1], -Infinity);
+    return t;
+    // A new spawn remounts the scene; teleports go through syncPlace.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Ground lookups know the player's current level (street vs. elevated deck).
   // While teleporting (or before the rig exists) the upper level wins.
   const level = useRef(null);
@@ -217,24 +348,47 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     startDistance: startView.dist,
     startYaw: startView.yaw,
     startPitch: startView.pitch,
+    // A fresh Launch lands on the close view, whatever this session last saved for the city.
+    ignoreSavedView: Boolean(spawn.fresh),
     groundAt,
     colliders: buildingAABBs,
+    cameraColliders: cameraAABBs,
     reducedMotion,
     onTap,
   });
 
-  // Teleports land on the upper level (e.g. the elevated platform), like shots do.
-  const exposedApi = useMemo(
-    () => ({
+  // Publishes a stable place change. `enterDist` glides a first visit in from a wide view.
+  const applyPlace = useCallback(
+    (place, memory) => {
+      const a = anim.current;
+      if (memory) rig.api.setMemoryKey(place || "city", memory);
+      a.place = place;
+      worldState.place = place;
+      listener.place = place;
+      handlers.current.onPlaceChange(place);
+    },
+    [rig.api],
+  );
+
+  // Teleports land on the upper level (e.g. the elevated platform), like shots do, and set
+  // the stable place at once (no doorway bounce on landing).
+  const exposedApi = useMemo(() => {
+    const syncPlace = (x, z) => {
+      const place = placeTracker.sync(x, z, anim.current.time);
+      applyPlace(place, { instant: true });
+      return place;
+    };
+    return {
       ...rig.api,
+      syncPlace,
       teleport(x, z) {
         level.current = null;
         rig.api.teleport(x, z);
         level.current = rig.state;
+        syncPlace(rig.state.pos.x, rig.state.pos.z);
       },
-    }),
-    [rig.api, rig.state],
-  );
+    };
+  }, [rig.api, rig.state, placeTracker, applyPlace]);
 
   useEffect(() => {
     if (rigRef) rigRef.current = exposedApi;
@@ -253,10 +407,14 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     level.current = rig.state;
   }, [shot, rig.api, rig.state]);
 
-  useFrame((_, rawDelta) => {
+  useFrame(({ camera }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const a = anim.current;
     a.time += dt;
+
+    // Sky dome + stars stay centred on the camera (after the rig has placed it).
+    world.skyRig.position.copy(camera.position);
+    if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
     const p = rig.state.pos;
     // Shots and the pre-launch view never trigger walk-on interactions.
     const frozen = Boolean(rig.state.shot) || !input.enabled;
@@ -337,10 +495,17 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       s.scale.setScalar(0.5 + t * 1.1);
     }
 
+    // The stable place: changes at most once per doorway crossing.
+    if (a.place === undefined) applyPlace(placeTracker.place, null);
+    else if (placeTracker.update(p.x, p.z, a.time)) {
+      const place = placeTracker.place;
+      applyPlace(place, { enterDist: place && spaceInteriors[place] ? placeEntryDistance(place) : undefined });
+    }
+
     // Building roofs hide while you are inside (or a shot looks down into that space).
     const shotSpace = SHOT_SPACE[shot] ?? shot;
     for (const r of world.roofs) {
-      const show = shotSpace !== r.slug && !isInside(r.zone, p.x, p.z, -0.2);
+      const show = shotSpace !== r.slug && a.place !== r.slug;
       for (const o of r.objects) o.visible = show;
     }
     const [sx, sz] = spaceLocal("elevated-train-platform", p.x, p.z);
@@ -375,27 +540,15 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     worldState.x = p.x;
     worldState.y = p.y;
     worldState.z = p.z;
-
-    const place = placeAt(p.x, p.z, spaces);
-    if (place !== a.place) {
-      if (a.place !== undefined) {
-        rig.api.setMemoryKey(place || "city");
-      }
-      a.place = place;
-      worldState.place = place;
-      handlers.current.onPlaceChange(place);
-    }
   });
 
   return (
     <>
-      <fogExp2 attach="fog" args={["#6c4044", 0.0042]} />
-      <SunsetEnv />
-      <hemisphereLight args={["#f0b08e", "#2c1a22", 1.05]} />
+      <fogExp2 ref={fogRef} attach="fog" args={[initialFog, FOG_DENSITY]} />
+      <SunsetEnv sky={envSky} />
+      <hemisphereLight ref={hemiRef} args={["#f0b08e", "#2c1a22", 1.05]} />
       <directionalLight
-        position={[-70, 34, -30]}
-        intensity={2.3}
-        color="#ffc896"
+        ref={sunRef}
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-80}
@@ -405,8 +558,8 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
         shadow-camera-far={220}
         shadow-bias={-0.0004}
       />
-      <pointLight position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
-      <pointLight position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
+      <pointLight ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
+      <pointLight ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
       <primitive object={world.root} />
       <PlayerFigure ref={rig.figure} scale={1.45} />
       <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>

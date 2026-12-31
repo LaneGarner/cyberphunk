@@ -13,6 +13,14 @@ function distanceToBoxEdge(box, x, z, dx, dz) {
   return Math.min(tx, tz);
 }
 
+/** Comfortable camera distance for walking into a space from a wider city view. */
+export function placeEntryDistance(slug) {
+  const box = spaceInteriors[slug];
+  const { minDistance, placeDistance } = cameraConfig;
+  const roomy = (box.maxX - box.minX + box.maxZ - box.minZ) / 4 - WALL_MARGIN;
+  return Math.min(placeDistance, Math.max(minDistance, roomy));
+}
+
 /**
  * Starting camera for a ?place= deep link: behind the spawn on the far side from the
  * doorway, looking back toward it, with distance and pitch kept inside the walls and

@@ -1182,25 +1182,9 @@ function railedWall(grp, B, K, stone, x0, x1, zc) {
   boxBetween(grp, K.darkSteel, x0 + 0.4, x1 - 0.4, 1.0, 1.04, zc - 0.02, zc + 0.02);
 }
 
-/** The city harbor (world coordinates): dark water, the quay and one continuous seawall. */
-export const HARBOR = { seawallZ: 36, halfWidth: 100, quayZ: 34 };
-
-export const harborColliders = [aabb(-HARBOR.halfWidth, HARBOR.halfWidth, HARBOR.seawallZ - 0.5, HARBOR.seawallZ + 0.5, 1.4)];
-
-export function buildHarbor() {
-  const grp = new THREE.Group();
-  grp.name = "harbor";
-  const B = makeBatcher();
-  const K = { darkSteel: std({ color: "#2a2326", metalness: 0.7, roughness: 0.4 }), postGeo: new THREE.CylinderGeometry(0.04, 0.05, 1.0, 6) };
-  const W = HARBOR.halfWidth * 2;
-  addMesh(grp, new THREE.PlaneGeometry(W + 60, 104), harborWater(), [0, 0.04, 88], [-Math.PI / 2, 0, 0]);
-  const quay = std({ map: concreteTexture({ repeat: [40, 1], seed: 71 }), color: "#a8928a", roughness: 0.5 });
-  addMesh(grp, new THREE.PlaneGeometry(W, 3), quay, [0, 0.022, HARBOR.quayZ], [-Math.PI / 2, 0, 0]);
-  const wallStone = std({ map: concreteTexture({ repeat: [28, 1], seed: 72 }), color: "#8a7c76", roughness: 0.7 });
-  railedWall(grp, B, K, wallStone, -HARBOR.halfWidth, HARBOR.halfWidth, HARBOR.seawallZ);
-  B.flush(grp);
-  return grp;
-}
+// The old open-air city harbor (and its seawall) is gone: the pier lives in its
+// boathouse with its own indoor basin, and the south of the city is streets, a park and
+// a market square (cityLayout.js / districts.js).
 
 function buildPier(K) {
   const grp = new THREE.Group();

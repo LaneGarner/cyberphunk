@@ -74,8 +74,10 @@ export function computeStageLevels(x, z, stages, band) {
  * City mix: the open-street drone and the stage band crossfade (equal power) into
  * whichever space you walk into. Spaces are far enough apart that at most one is ever
  * dominant. On a stage the drone dips toward band.droneFloor as that instrument rises.
+ * Levels stay continuous in position (smooth crossfades); `place`, the stable doorway
+ * place state (null = street), decides the active space and stage when given.
  */
-export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, stages = [], band = null, paused = false }) {
+export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, stages = [], band = null, paused = false, place }) {
   const levels = emptyLevels(spaces);
   let presence = 0;
   let activeSpace = null;
@@ -95,6 +97,8 @@ export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, s
   const droneLevel = street * dip * drone.volume;
   const rad = Math.hypot(x, z);
   const cue = portal ? 1 - smoothstep(portal.triggerRadius, portal.cueRadius, rad) : 0;
+  const stable = place !== undefined;
+  const inSpace = stable ? (place && place in levels ? place : null) : presence > 0.5 ? activeSpace : null;
   return {
     mode: "city",
     master: paused ? 0 : master,
@@ -102,11 +106,11 @@ export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, s
     realmDroneLevel: 0,
     stageLevels,
     stageFocus: stage.focus,
-    activeStage: presence > 0.5 ? null : stage.activeStage,
+    activeStage: (stable ? place : presence > 0.5) ? null : stage.activeStage,
     levels,
     shimmerLevel: shimmer ? cue * shimmer.volume : 0,
     filterHz: 18000,
-    activeSpace: presence > 0.5 ? activeSpace : null,
+    activeSpace: inSpace,
     presence,
   };
 }
@@ -152,6 +156,25 @@ export function computeOriginMix({ spaces, drone, master, stages = [], paused = 
     activeSpace: null,
     presence: 0,
   };
+}
+
+/**
+ * Slugs of the spaces whose music should be loaded for this listener: city spaces
+ * within outerRadius + cityMargin of their centre, hidden-world zone layers within
+ * zone outerRadius + hiddenMargin. The origin room plays no space music.
+ */
+export function spacesToPreload({ mode, x, z }, { spaces, zones = [], cityMargin, hiddenMargin }) {
+  const out = new Set();
+  if (mode === "hidden") {
+    for (const zone of zones) {
+      if (distance2d(x, z, zone.position[0], zone.position[1]) < zone.outerRadius + hiddenMargin) out.add(zone.layer);
+    }
+  } else if (mode === "city") {
+    for (const s of spaces) {
+      if (distance2d(x, z, s.center[0], s.center[1]) < s.outerRadius + cityMargin) out.add(s.slug);
+    }
+  }
+  return out;
 }
 
 // Worst-case summed amplitude of every layer playing at once (used to keep headroom).

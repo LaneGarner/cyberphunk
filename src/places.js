@@ -29,10 +29,52 @@ export function placeAt(x, z, spaces) {
   return null;
 }
 
+// Doorway hysteresis (world units, seconds): you enter a space once you are enterMargin
+// inside its walls and leave once you are exitMargin outside them; after any change the
+// place holds for `cooldown`. Walking slowly over a threshold can't flip back and forth.
+export const DOORWAY = { enterMargin: 0.4, exitMargin: 0.9, cooldown: 0.35 };
+
+/**
+ * The one stable place state. update(x, z, now) returns true when the place changed;
+ * sync(x, z, now) sets it outright (spawns, teleports, map jumps) and starts the
+ * cooldown so the landing never bounces. `now` is in seconds.
+ */
+export function createPlaceTracker(spaces, { enterMargin, exitMargin, cooldown } = DOORWAY) {
+  const built = spaces.filter((s) => s.status === "built" && s.bounds);
+  let place = null;
+  let changedAt = -Infinity;
+  const enteredAt = (x, z) => built.find((s) => isInside(s.bounds, x, z, -enterMargin))?.slug ?? null;
+  return {
+    get place() {
+      return place;
+    },
+    update(x, z, now) {
+      if (now - changedAt < cooldown) return false;
+      let next = place;
+      if (place) {
+        const current = built.find((s) => s.slug === place);
+        if (!current || !isInside(current.bounds, x, z, exitMargin)) next = enteredAt(x, z);
+      } else {
+        next = enteredAt(x, z);
+      }
+      if (next === place) return false;
+      place = next;
+      changedAt = now;
+      return true;
+    },
+    sync(x, z, now) {
+      place = placeAt(x, z, built);
+      changedAt = now;
+      return place;
+    },
+  };
+}
+
 export function placeUrl(href, place) {
   const url = new URL(href);
   url.searchParams.delete("realm");
   if (place) url.searchParams.set("place", place);
   else url.searchParams.delete("place");
-  return `${url.pathname}${url.search}${url.hash}`;
+  // Other parameters (e.g. ?time=21:30) are kept; colons stay readable.
+  return `${url.pathname}${url.search.replace(/%3A/gi, ":")}${url.hash}`;
 }

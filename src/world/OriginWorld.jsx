@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
+import * as THREE from "three";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { buildStarField } from "./city.js";
@@ -135,6 +136,12 @@ export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
       <mesh rotation={[-Math.PI / 2 + TILT, 0, 0]} raycast={noRaycast}>
         <planeGeometry args={[100, 100]} />
         <meshLambertMaterial color={palette.originTeal} />
+      </mesh>
+      {/* Underside: back faces only, so it never draws over the opaque top (no z-fighting);
+          see-through from below, no depth writes or shadows, drawn after opaque objects. */}
+      <mesh rotation={[-Math.PI / 2 + TILT, 0, 0]} raycast={noRaycast} renderOrder={1}>
+        <planeGeometry args={[100, 100]} />
+        <meshLambertMaterial color={palette.originTeal} side={THREE.BackSide} transparent opacity={0.32} depthWrite={false} />
       </mesh>
       <mesh ref={cube} position={[0, 2, 0]} rotation={[TILT, 0, 0]}>
         <boxGeometry args={[1, 1, 1]} />

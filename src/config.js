@@ -1,9 +1,14 @@
 // World, camera, turntable and music configuration.
 //
-// Every space has a music slot: drop a trimmed loop in its slotDir and set "file",
-// e.g. file: "/stems/rooftop/my-loop.wav", with matching bpm, key and bars.
-// Leave "file" as null to play the "placeholder" Tone.js synth loop (named after the
-// built space whose groove it borrows) instead.
+// Every space, stage and the street drone has a music slot: put an mp3 / m4a / wav in
+// public/... and set "file", e.g. file: "/stems/rooftop/song.mp3". Files loop
+// seamlessly (silence trimmed, wrap crossfaded) and are loaded lazily, never blocking
+// the page or Launch: a space's file loads when the listener approaches it, stage and
+// drone files when the city starts. Until a file is ready, or if it is missing or
+// can't be decoded, the Tone.js synth plays instead (for spaces, the "placeholder"
+// groove it borrows). Slots that name the same file share one decoded copy and player.
+//
+// Spaces with file: null use the demo song matching their bpm (`songs` below).
 
 import { siteToWorld, siteBox } from "./sites.js";
 
@@ -31,7 +36,10 @@ export const cameraConfig = {
   minPitch: 0.16,
   maxPitch: 1.15,
   minHeightAbovePlayer: 1.5,
-  bounds: 100,
+  // Safety net only: the city is closed by a ring of perimeter blocks (cityLayout.js
+  // CITY_EDGE), whose corners sit well inside this radius, so walking always ends at a wall.
+  bounds: 170,
+  far: 1500,
   dragThresholdPx: 6,
 };
 
@@ -63,8 +71,12 @@ export const vinylPortal = {
   dwellSeconds: 0.6,
 };
 
+// gain 0.44 measured about -23 dBFS sample peak / -33 LUFS on the open street, so it
+// is raised ~14 dB: street drone peaks near -9 dBFS (RMS near -18), stage drums near
+// -6 dBFS. The compressor only acts on peaks above -14 dBFS and the -1 dBFS limiter is a
+// safety net.
 export const masterBus = {
-  gain: 0.44,
+  gain: 2.2,
   compressor: { threshold: -14, ratio: 3, attack: 0.01, release: 0.18 },
   limiterDb: -1,
   meterSmoothing: 0.15,
@@ -73,6 +85,41 @@ export const masterBus = {
   paramTimeConstant: 0.06,
   pauseFadeSeconds: 0.6,
   resumeFadeSeconds: 0.8,
+  // Layers whose level has been 0 this long stop playing notes and leave the graph,
+  // so only audible layers cost audio CPU. They rejoin as soon as their level rises.
+  idleReleaseMs: 2500,
+  // Audio-file slots never block Launch. A failed network fetch is retried after
+  // fileRetryMs if the listener is still nearby; a bad file stays on its synth.
+  fileFetchTimeoutMs: 30000,
+  fileRetryMs: 15000,
+  // How often the listener position is checked for files to load (also before Launch,
+  // so a deep link starts downloading its song straight away; decoding waits for Launch).
+  fileWatchMs: 250,
+  // A space's song loads once the listener is within its outerRadius + this margin
+  // (about 2-4 s of walking or running). Hidden-world zones use their own margin.
+  spacePreloadMargin: 30,
+  hiddenPreloadMargin: 6,
+  // When a file finishes loading while its synth is audible, the synth crossfades to it.
+  fileSwapSeconds: 1.2,
+  // Late players start this far ahead on the transport, at the loop offset they would
+  // have reached had they started at 0.
+  fileStartLeadSeconds: 0.1,
+  // Stage and drone files are normalized to the loudness of the synth layer they
+  // replace at unity channel level, peak capped, and play through the master chain.
+  fileLoudness: { targetLufs: -23, maxPeakDb: -10, crossfadeSeconds: 0.03 },
+  // Space songs are finished masters (peaks near 0 dBFS). They skip the bus
+  // compressor (whose makeup gain would shift their level) and go straight to the
+  // limiter, scaled so their sample peak at a space's full level is targetPeakDb at
+  // the final output. The -1 dBFS limiter is only a safety net for overlaps.
+  songLevel: { targetPeakDb: -6, crossfadeSeconds: 0.05 },
+};
+
+// Final demo songs, shared by every space with the same bpm.
+const audioBase = import.meta.env?.BASE_URL ?? "/";
+export const songs = {
+  98: `${audioBase}audio/demo-98.mp3`,
+  108: `${audioBase}audio/demo-108.mp3`,
+  120: `${audioBase}audio/demo-120.mp3`,
 };
 
 // Main-area drone: the 5174 hazy analog pad at its 5174 level. The hidden vinyl world
@@ -337,6 +384,7 @@ export const spaces = designedSpaces.map((s) => {
   const { design, site } = s;
   return {
     ...s,
+    file: s.file ?? songs[s.bpm] ?? null,
     center: siteToWorld(site, ...design.center),
     bounds: siteBox(site, design.bounds),
     spawn: siteToWorld(site, ...design.spawn),

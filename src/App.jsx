@@ -4,10 +4,15 @@ import * as THREE from "three";
 import CityScene from "./world/CityScene.jsx";
 import HiddenWorld from "./world/HiddenWorld.jsx";
 import OriginWorld from "./world/OriginWorld.jsx";
-import { input, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
+import { IntroSky } from "./world/IntroSky.jsx";
+import { beginFlight, resetIntro } from "./world/intro.js";
+import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
 import { startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
+import { CityMap } from "./CityMap.jsx";
+import { cameraMemory } from "./world/rig.js";
+import { placeStartView } from "./world/placeView.js";
 
 const SHOT_REALMS = { hidden: "hidden", origin: "origin" };
 
@@ -30,10 +35,35 @@ function citySpawn(place) {
   return { position: playerConfig.start, dist: cameraConfig.initialDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
 }
 
+// A fresh Launch flies all the way in to the closest zoom on the figure (a built ?place=
+// still lands on its own deep-link view).
+function launchSpawn(place) {
+  const spawn = citySpawn(place);
+  if (spawn.position !== playerConfig.start) return spawn;
+  return { ...spawn, dist: cameraConfig.minDistance, fresh: true };
+}
+
 function writePlace(place) {
   const next = placeUrl(window.location.href, place);
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (next !== current) window.history.replaceState(null, "", next);
+}
+
+// True once world input is live (after Launch and any intro flight); polled, so it only
+// re-renders when the flag actually flips.
+function useInputReady(active) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setReady(false);
+      return undefined;
+    }
+    const check = () => setReady(input.enabled);
+    check();
+    const id = setInterval(check, 250);
+    return () => clearInterval(id);
+  }, [active]);
+  return ready;
 }
 
 // Bottom-left thumb stick for phones (hidden on desktop via CSS).
@@ -106,17 +136,22 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const [paused, setPaused] = useState(false);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
-  const [spawn, setSpawn] = useState(() => citySpawn(initial.place));
+  const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
+  // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
+  const [unlocked, setUnlocked] = useState(() => {
+    resetIntro(shot ? "done" : "pre");
+    return Boolean(shot);
+  });
   const rigRef = useRef(null);
   const reducedMotion = useReducedMotion();
 
   useKeyboard();
 
-  // Nothing in the world responds to input until Launch (shots start already launched).
+  // Nothing in the world responds to input until Launch and the fly-in have finished.
   useEffect(() => {
-    setInputEnabled(started);
+    setInputEnabled(unlocked);
     return () => setInputEnabled(false);
-  }, [started]);
+  }, [unlocked]);
 
   useEffect(() => {
     setEnginePaused(paused);
@@ -130,6 +165,7 @@ export default function App() {
     try {
       await startAudio();
       setStarted(true);
+      beginFlight({ reduced: reducedMotion, onDone: () => setUnlocked(true) });
     } finally {
       setStarting(false);
     }
@@ -151,6 +187,26 @@ export default function App() {
   }, []);
 
   const onPlaceChange = useCallback((place) => writePlace(place), []);
+
+  const inputReady = useInputReady(started);
+
+  // Map jump: a space lands exactly like its ?place= deep link (spawn, remembered view or
+  // place start view); stages and the record get a framed street view.
+  const jumpTo = useCallback((target) => {
+    const rig = rigRef.current;
+    if (!rig || !input.enabled || worldState.realm !== "city") return;
+    resetInput();
+    const saved = target.place ? cameraMemory.get(target.memoryKey) : null;
+    const view = target.view ?? saved ?? placeStartView(target.place);
+    // Switching keys first saves the view being left (e.g. the city's) under its own key.
+    rig.setMemoryKey(target.memoryKey, { instant: true });
+    rig.setView({ ...view, instant: true });
+    // The city rig's teleport also syncs the stable place (URL, roofs, audio) with no bounce.
+    rig.teleport(target.land[0], target.land[1]);
+    rig.state.facing = target.facing;
+    rig.state.speed = 0;
+    rig.saveView();
+  }, []);
 
   useEffect(() => {
     window.__cyberphunkControl = {
@@ -197,11 +253,11 @@ export default function App() {
   }, [debug]);
 
   return (
-    <main className="stage">
+    <main className={unlocked ? "stage" : "stage stage--intro"}>
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ fov: 44, near: 0.1, far: 1500, position: [8, 34, 90] }}
+        camera={{ fov: 44, near: 0.1, far: cameraConfig.far, position: [8, 34, 90] }}
         gl={{ antialias: true, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
       >
         {realm === "city" && (
@@ -218,20 +274,22 @@ export default function App() {
         )}
         {realm === "hidden" && <HiddenWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
         {realm === "origin" && <OriginWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("origin")} rigRef={rigRef} />}
+        {!unlocked && <IntroSky renderWorld={realm !== "city"} reducedMotion={reducedMotion} />}
       </Canvas>
 
       {!started && (
-        <div className="overlay">
+        <div className="overlay overlay--intro">
           <button type="button" className="start-button" onClick={handleStart} disabled={starting} aria-busy={starting}>
             Launch Cyberphunk
           </button>
         </div>
       )}
 
-      {started && (
+      {unlocked && (
         <>
           <PlaybackButton paused={paused} onToggle={togglePlayback} />
           <TouchStick />
+          {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
         </>
       )}
     </main>

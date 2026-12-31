@@ -1,0 +1,500 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  createKeyTracker,
+  createPriorityChain,
+  commandFor,
+  focusTrapTarget,
+  isContextPress,
+  shortcutSections,
+  COMMAND_KEYS,
+  CONTEXT_KEY,
+  CONTEXT_PRIORITY,
+  ESCAPE_PRIORITY,
+  HELD_KEYS,
+  KEY_ACTIONS,
+} from "./world/keys.js";
+import {
+  ULTRA_MULTIPLIER,
+  TAP_SPEED,
+  createTapCadence,
+  recordTap,
+  tapTargetFraction,
+  stepTapSpeed,
+  clickWalkFraction,
+  keySpeedFraction,
+  moveWithSubsteps,
+  hopPhysics,
+  createHop,
+  startHop,
+  stepHop,
+  wheelZoomLog,
+  ZOOM,
+} from "./world/motion.js";
+import { playerConfig, cameraConfig } from "./config.js";
+
+const ev = (code, flags = {}) => ({ code, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, ...flags });
+
+test("speed tiers: walk, Shift run, Cmd+Shift ultra (Mac)", () => {
+  const k = createKeyTracker({ isMac: true });
+  const walkFrac = playerConfig.walkSpeed / playerConfig.runSpeed;
+  k.down(ev("KeyW"), 0);
+  assert.equal(keySpeedFraction(k.actions, walkFrac), walkFrac);
+  k.down(ev("ShiftLeft", { shiftKey: true }), 10);
+  assert.equal(keySpeedFraction(k.actions, walkFrac), 1);
+  k.down(ev("MetaLeft", { shiftKey: true, metaKey: true }), 20);
+  assert.equal(keySpeedFraction(k.actions, walkFrac), ULTRA_MULTIPLIER);
+  assert.ok(ULTRA_MULTIPLIER >= 2 && ULTRA_MULTIPLIER <= 2.5);
+});
+
+test("Ctrl+Shift is ultra off Mac; Meta is not", () => {
+  const k = createKeyTracker({ isMac: false });
+  k.down(ev("ArrowUp"), 0);
+  k.down(ev("ShiftRight", { shiftKey: true }), 0);
+  k.down(ev("MetaLeft", { shiftKey: true, metaKey: true }), 0);
+  assert.ok(!k.actions.has("ultra"));
+  k.down(ev("ControlLeft", { shiftKey: true, metaKey: true, ctrlKey: true }), 0);
+  assert.ok(k.actions.has("ultra"));
+});
+
+test("left/right Shift: releasing one side keeps running", () => {
+  const k = createKeyTracker({ isMac: true });
+  k.down(ev("ShiftLeft", { shiftKey: true }), 0);
+  k.down(ev("ShiftRight", { shiftKey: true }), 0);
+  k.up(ev("ShiftLeft", { shiftKey: true }), 0);
+  assert.ok(k.actions.has("run"));
+  k.up(ev("ShiftRight"), 0);
+  assert.ok(!k.actions.has("run"));
+});
+
+test("stale Shift is dropped when a later event says Shift is up", () => {
+  const k = createKeyTracker({ isMac: true });
+  k.down(ev("ShiftLeft", { shiftKey: true }), 0);
+  k.down(ev("KeyW"), 10);
+  assert.ok(!k.actions.has("run"));
+  assert.ok(k.actions.has("forward"));
+});
+
+test("Mac: a key released while Meta is held (keyup swallowed) stops after its lease", () => {
+  const k = createKeyTracker({ isMac: true });
+  k.down(ev("MetaLeft", { metaKey: true }), 0);
+  k.down(ev("ShiftLeft", { metaKey: true, shiftKey: true }), 0);
+  k.down(ev("ArrowUp", { metaKey: true, shiftKey: true }), 0);
+  assert.ok(k.actions.has("forward") && k.actions.has("ultra"));
+  // Key repeats keep it alive while held...
+  for (let t = 400; t <= 1400; t += 50) {
+    k.down(ev("ArrowUp", { metaKey: true, shiftKey: true, repeat: true }), t);
+    k.prune(t + 1);
+    assert.ok(k.actions.has("forward"));
+  }
+  // ...then the arrow is released with no keyup delivered: it must expire on its own.
+  k.prune(1400 + 300);
+  assert.ok(!k.actions.has("forward"));
+});
+
+test("Mac: releasing Meta never leaves a swallowed key moving", () => {
+  const k = createKeyTracker({ isMac: true });
+  k.down(ev("KeyW"), 0);
+  k.down(ev("MetaLeft", { metaKey: true }), 100);
+  k.up(ev("MetaLeft"), 200); // W keyup was swallowed earlier
+  k.prune(200 + 250);
+  assert.ok(!k.actions.has("forward"));
+});
+
+test("blur-style clear drops everything", () => {
+  const k = createKeyTracker({ isMac: true });
+  k.down(ev("KeyW"), 0);
+  k.down(ev("ShiftLeft", { shiftKey: true }), 0);
+  k.clear();
+  assert.equal(k.actions.size, 0);
+});
+
+test("hop: lone Command tap hops; with any other key it does not", () => {
+  const k = createKeyTracker({ isMac: true });
+  k.down(ev("MetaLeft", { metaKey: true }), 0);
+  k.up(ev("MetaLeft"), 120);
+  assert.equal(k.consumeHop(), true);
+  assert.equal(k.consumeHop(), false);
+
+  k.down(ev("MetaLeft", { metaKey: true }), 1000);
+  k.down(ev("ShiftLeft", { metaKey: true, shiftKey: true }), 1050);
+  k.up(ev("ShiftLeft", { metaKey: true }), 1080);
+  k.up(ev("MetaLeft"), 1100);
+  assert.equal(k.consumeHop(), false, "Shift in between");
+
+  const k2 = createKeyTracker({ isMac: true });
+  k2.down(ev("MetaLeft", { metaKey: true }), 0);
+  k2.up(ev("MetaLeft"), 900);
+  assert.equal(k2.consumeHop(), false, "a long hold is not a tap");
+
+  k2.down(ev("MetaLeft", { metaKey: true }), 2000);
+  k2.disarmHop(); // a click or wheel in between
+  k2.up(ev("MetaLeft"), 2100);
+  assert.equal(k2.consumeHop(), false);
+});
+
+test("hop while walking: a lone Command tap with movement held hops; Cmd+Shift or a key in between does not", () => {
+  const k = createKeyTracker({ isMac: true });
+  k.down(ev("ArrowUp"), 0);
+  k.down(ev("KeyD"), 10);
+  k.down(ev("MetaLeft", { metaKey: true }), 50);
+  k.up(ev("MetaLeft"), 120);
+  assert.equal(k.consumeHop(), true, "hop carries the walk's momentum");
+  assert.ok(k.actions.has("forward") && k.actions.has("right"), "still walking after the hop");
+  // Walking keys auto-repeating during the tap are not new presses.
+  k.down(ev("MetaLeft", { metaKey: true }), 600);
+  k.down(ev("ArrowUp", { metaKey: true, repeat: true }), 650);
+  k.up(ev("MetaLeft"), 700);
+  assert.equal(k.consumeHop(), true, "key repeats do not cancel the hop");
+
+  const shift = createKeyTracker({ isMac: true });
+  shift.down(ev("KeyW"), 0);
+  shift.down(ev("ShiftLeft", { shiftKey: true }), 10);
+  shift.down(ev("MetaLeft", { shiftKey: true, metaKey: true }), 50);
+  shift.up(ev("MetaLeft", { shiftKey: true }), 120);
+  assert.equal(shift.consumeHop(), false, "Cmd+Shift is ultra, not a hop");
+
+  const between = createKeyTracker({ isMac: true });
+  between.down(ev("KeyW"), 0);
+  between.down(ev("MetaLeft", { metaKey: true }), 50);
+  between.down(ev("KeyA", { metaKey: true }), 80);
+  between.up(ev("MetaLeft"), 120);
+  assert.equal(between.consumeHop(), false, "another key pressed between Command down and up");
+
+  const pc = createKeyTracker({ isMac: false });
+  pc.down(ev("KeyW"), 0);
+  pc.down(ev("ControlLeft", { ctrlKey: true }), 50);
+  pc.up(ev("ControlLeft"), 120);
+  assert.equal(pc.consumeHop(), true, "Ctrl tap while walking hops off Mac");
+});
+
+test("hop: Ctrl tap off Mac, and Ctrl on Mac does not hop", () => {
+  const pc = createKeyTracker({ isMac: false });
+  pc.down(ev("ControlLeft", { ctrlKey: true }), 0);
+  pc.up(ev("ControlLeft"), 100);
+  assert.equal(pc.consumeHop(), true);
+  const mac = createKeyTracker({ isMac: true });
+  mac.down(ev("ControlLeft", { ctrlKey: true }), 0);
+  mac.up(ev("ControlLeft"), 100);
+  assert.equal(mac.consumeHop(), false);
+});
+
+test("substeps: ultra speed never tunnels through a 0.4-thick wall", () => {
+  const wall = [{ minX: 0, maxX: 0.4, minZ: -50, maxZ: 50, height: 10 }];
+  const radius = playerConfig.radius * playerConfig.scale * 0.7;
+  const ultra = playerConfig.runSpeed * ULTRA_MULTIPLIER;
+  for (const startX of [-radius - 0.001, -1, -1.4, -2.2]) {
+    const p = { x: startX, y: 0, z: 0 };
+    const ground = { groundY: 0 };
+    for (let i = 0; i < 20; i++) {
+      moveWithSubsteps(p, ground, ultra * 0.05, 0.3, { groundAt: () => 0, colliders: wall, radius, stepHeight: 0.9, bounds: 100 });
+    }
+    assert.ok(p.x <= -radius + 1e-6, `from ${startX} ended at ${p.x}`);
+  }
+});
+
+test("substeps: a ledge taller than a step blocks, even at ultra speed", () => {
+  const groundAt = (x) => (x > 1 ? 3 : 0);
+  const p = { x: 0, y: 0, z: 0 };
+  const ground = { groundY: 0 };
+  moveWithSubsteps(p, ground, 1.8, 0, { groundAt, colliders: [], radius: 0.6, stepHeight: 0.9, bounds: 100 });
+  assert.ok(p.x <= 1);
+  assert.equal(ground.groundY, 0);
+});
+
+test("hop: short arc, lands, no double hop", () => {
+  const { speed, gravity } = hopPhysics(playerConfig.scale);
+  const hop = createHop();
+  assert.ok(startHop(hop, speed, 3, 0));
+  assert.equal(startHop(hop, speed, 0, 0), false, "no double jump while airborne");
+  let peak = 0;
+  let t = 0;
+  while (!stepHop(hop, 1 / 60, gravity)) {
+    peak = Math.max(peak, hop.y);
+    t += 1 / 60;
+    assert.ok(t < 2);
+  }
+  assert.ok(peak > 0.5 && peak < 1.2, `peak ${peak}`);
+  assert.ok(t > 0.3 && t < 0.55, `airtime ${t}`);
+  assert.equal(hop.y, 0);
+  assert.ok(startHop(hop, speed, 0, 0), "can hop again after landing");
+});
+
+test("wheel zoom: trackpad swipes cover widest to closest in one or two swipes", () => {
+  const { maxDistance, minDistance } = cameraConfig;
+  assert.equal(maxDistance, 125);
+  assert.equal(minDistance, 7.5);
+  // A typical two-finger swipe: ~60 small pixel events of ~8px, clamped like the rig does.
+  const swipe = (dist, sign) => {
+    for (let i = 0; i < 60; i++) dist = Math.min(maxDistance, Math.max(minDistance, dist * Math.exp(wheelZoomLog({ deltaY: sign * 8.4, deltaMode: 0 }))));
+    return dist;
+  };
+  const span = Math.log(maxDistance / minDistance);
+  const perSwipe = -Math.log(swipe(maxDistance, -1) / maxDistance);
+  assert.ok(perSwipe >= span / 2, `one swipe covers ${((perSwipe / span) * 100).toFixed(0)}% of the range`);
+
+  let dist = maxDistance;
+  let swipes = 0;
+  while (dist > minDistance && swipes < 5) {
+    dist = swipe(dist, -1);
+    swipes++;
+  }
+  assert.equal(dist, minDistance, "reaches the closest view");
+  assert.ok(swipes >= 1 && swipes <= 2, `zoom in took ${swipes} swipes`);
+
+  swipes = 0;
+  while (dist < maxDistance && swipes < 5) {
+    dist = swipe(dist, 1);
+    swipes++;
+  }
+  assert.ok(swipes >= 1 && swipes <= 2, `zoom out took ${swipes} swipes`);
+
+  // Mouse notches stay moderate: well over a dozen notches across the full range.
+  const notches = span / wheelZoomLog({ deltaY: 100, deltaMode: 0 });
+  assert.ok(notches >= 12 && notches <= 30, `notches ${notches}`);
+});
+
+test("wheel zoom: discrete mouse notches stay moderate; modes are normalized", () => {
+  const notch = wheelZoomLog({ deltaY: 100, deltaMode: 0 });
+  assert.ok(Math.abs(notch - ZOOM.mouseStep) < 1e-9);
+  assert.ok(Math.abs(wheelZoomLog({ deltaY: 3, deltaMode: 1 }) - ZOOM.mouseStep) < 1e-9);
+  assert.ok(Math.abs(wheelZoomLog({ deltaY: 1, deltaMode: 2 }) - ZOOM.mouseStep) < 1e-9);
+  assert.ok(wheelZoomLog({ deltaY: 2000, deltaMode: 0 }) <= ZOOM.maxLogPerEvent);
+  assert.ok(wheelZoomLog({ deltaY: -3, deltaMode: 0, ctrlKey: true }) < 0, "pinch out zooms in");
+  assert.equal(wheelZoomLog({ deltaY: 0 }), 0);
+});
+
+// ---------- Click / tap-to-walk speed ----------
+
+const walkFrac = playerConfig.walkSpeed / playerConfig.runSpeed;
+
+function tapAt(times) {
+  const c = createTapCadence();
+  for (const t of times) recordTap(c, t);
+  return c;
+}
+
+// Eases the cadence speed for `seconds` at 60 fps (no new taps) and returns it.
+function settle(c, from, seconds) {
+  let f = 0;
+  for (let t = 0; t <= seconds; t += 1 / 60) f = stepTapSpeed(c, from + t, 1 / 60, walkFrac);
+  return f;
+}
+
+test("tap speed: a single or slow clicks walk", () => {
+  assert.equal(tapTargetFraction(tapAt([0]), 0, walkFrac), walkFrac);
+  assert.equal(tapTargetFraction(tapAt([0, 0.9, 1.8]), 1.8, walkFrac), walkFrac, "slow clicks");
+  assert.equal(tapTargetFraction(tapAt([0, 2]), 2, walkFrac), walkFrac, "outside the rolling window");
+  const fresh = createTapCadence();
+  recordTap(fresh, 0);
+  assert.equal(stepTapSpeed(fresh, 0, 1 / 60, walkFrac), walkFrac, "a walk starts at walking pace");
+});
+
+test("tap speed: rapid clicks ramp up to jog, very rapid to ultra", () => {
+  const medium = tapTargetFraction(tapAt([0, 0.45, 0.9]), 0.9, walkFrac);
+  assert.ok(medium > walkFrac && medium < 1, `medium ${medium}`);
+  assert.ok(Math.abs(tapTargetFraction(tapAt([0, 0.34, 0.68, 1.02]), 1.02, walkFrac) - 1) < 1e-9, "rapid = Shift jog");
+  assert.equal(tapTargetFraction(tapAt([0, 0.15, 0.3, 0.45]), 0.45, walkFrac), ULTRA_MULTIPLIER, "very rapid = ultra");
+  // The ramp is monotonic in click rate.
+  let prev = 0;
+  for (let gap = 0.7; gap >= 0.1; gap -= 0.02) {
+    const f = tapTargetFraction(tapAt([0, gap, 2 * gap, 3 * gap]), 3 * gap, walkFrac);
+    assert.ok(f >= prev - 1e-9, `gap ${gap.toFixed(2)}`);
+    prev = f;
+  }
+  // The eased speed rises smoothly (no jump to ultra on the first frame).
+  const c = tapAt([0, 0.15, 0.3, 0.45]);
+  stepTapSpeed(c, 0.45, 1 / 60, walkFrac);
+  const firstFrame = stepTapSpeed(c, 0.45 + 1 / 60, 1 / 60, walkFrac);
+  assert.ok(firstFrame < 1, `first frame ${firstFrame}`);
+});
+
+test("tap speed: only the last few taps in a short window count", () => {
+  const c = tapAt([0, 0.1, 0.2, 0.3, 1.0, 1.5]);
+  assert.ok(c.taps.length <= TAP_SPEED.maxTaps);
+  assert.ok(c.taps.every((t) => 1.5 - t <= TAP_SPEED.windowSeconds));
+});
+
+test("tap speed: eases back down to walk as clicking slows", () => {
+  const c = tapAt([0, 0.15, 0.3, 0.45]);
+  const peak = settle(c, 0.45, 0.25);
+  assert.ok(peak > 1.5, `peak ${peak}`);
+  const soon = stepTapSpeed(c, 0.45 + 0.4, 1 / 60, walkFrac);
+  assert.ok(soon > walkFrac && soon < peak, "falls gradually, not a snap");
+  const later = settle(c, 0.85, 3);
+  assert.ok(Math.abs(later - walkFrac) < 0.02, `later ${later}`);
+});
+
+test("tap speed: Shift forces jog and Cmd/Ctrl+Shift forces ultra during click-to-walk", () => {
+  const mac = createKeyTracker({ isMac: true });
+  assert.equal(clickWalkFraction(walkFrac, mac.actions, walkFrac), walkFrac);
+  mac.down(ev("ShiftLeft", { shiftKey: true }), 0);
+  assert.equal(clickWalkFraction(walkFrac, mac.actions, walkFrac), 1);
+  mac.down(ev("MetaLeft", { shiftKey: true, metaKey: true }), 10);
+  assert.equal(clickWalkFraction(walkFrac, mac.actions, walkFrac), ULTRA_MULTIPLIER);
+  const pc = createKeyTracker({ isMac: false });
+  pc.down(ev("ShiftLeft", { shiftKey: true }), 0);
+  pc.down(ev("ControlLeft", { shiftKey: true, ctrlKey: true }), 0);
+  assert.equal(clickWalkFraction(walkFrac, pc.actions, walkFrac), ULTRA_MULTIPLIER);
+  // Shift never slows a faster tap rhythm.
+  const shiftOnly = createKeyTracker({ isMac: true });
+  shiftOnly.down(ev("ShiftLeft", { shiftKey: true }), 0);
+  assert.equal(clickWalkFraction(ULTRA_MULTIPLIER, shiftOnly.actions, walkFrac), ULTRA_MULTIPLIER);
+});
+
+// ---------- Keymap: E context, F ride, Esc order, shortcut list ----------
+
+test("keymap: F is reserved for rides, E is the context key, Esc is the back command", () => {
+  assert.deepEqual(COMMAND_KEYS.ride.codes, ["KeyF"]);
+  assert.equal(commandFor(ev("KeyF")), "ride");
+  assert.equal(commandFor({ ...ev("Escape"), key: "Escape" }), "back");
+  assert.equal(commandFor(ev("KeyM")), "map");
+  assert.equal(commandFor(ev("KeyF", { metaKey: true })), null, "modifier shortcuts stay with the browser");
+  assert.equal(CONTEXT_KEY, "KeyE");
+  assert.equal(KEY_ACTIONS.KeyE, "zoomIn", "E falls back to zoom in");
+  const all = Object.values(COMMAND_KEYS).flatMap((d) => d.codes ?? []);
+  const held = Object.values(HELD_KEYS).flat();
+  assert.equal(new Set([...all, ...held]).size, all.length + held.length, "no key is bound twice");
+});
+
+test("keymap: E context action takes the press, otherwise E zooms in", () => {
+  const chain = createPriorityChain();
+  const k = createKeyTracker({ isMac: true });
+  const press = () => {
+    k.down(ev("KeyE"), 0);
+    if (isContextPress(ev("KeyE")) && chain.run()) k.claim(CONTEXT_KEY);
+  };
+  press();
+  assert.ok(k.actions.has("zoomIn"), "no context action: zoom in");
+  k.up(ev("KeyE"), 50);
+
+  const ran = [];
+  let holdingBall = false;
+  chain.register({ id: "play", priority: CONTEXT_PRIORITY.play, available: () => true, run: () => ran.push("play") });
+  chain.register({ id: "shoot", priority: CONTEXT_PRIORITY.shoot, available: () => holdingBall, run: () => ran.push("shoot") });
+  press();
+  assert.deepEqual(ran, ["play"]);
+  assert.ok(!k.actions.has("zoomIn"), "a claimed E does not zoom");
+  k.up(ev("KeyE"), 100);
+  holdingBall = true;
+  press();
+  assert.deepEqual(ran, ["play", "shoot"], "shooting outranks play");
+  k.up(ev("KeyE"), 150);
+  assert.ok(!k.actions.has("zoomIn"));
+  assert.equal(isContextPress(ev("KeyE", { metaKey: true })), false);
+  assert.equal(isContextPress(ev("KeyE", { repeat: true })), false);
+});
+
+test("keymap: Esc closes the map or menu before leaving play mode", () => {
+  const chain = createPriorityChain();
+  const closed = [];
+  let mapOpen = true;
+  let playing = true;
+  chain.register({
+    id: "play",
+    priority: ESCAPE_PRIORITY.play,
+    available: () => playing,
+    run: () => {
+      playing = false;
+      closed.push("play");
+    },
+  });
+  chain.register({
+    id: "map",
+    priority: ESCAPE_PRIORITY.map,
+    available: () => mapOpen,
+    run: () => {
+      mapOpen = false;
+      closed.push("map");
+    },
+  });
+  assert.ok(chain.run());
+  assert.ok(chain.run());
+  assert.equal(chain.run(), false, "nothing left to close");
+  assert.deepEqual(closed, ["map", "play"]);
+  assert.ok(ESCAPE_PRIORITY.menu > ESCAPE_PRIORITY.play);
+});
+
+test("keymap: modal Tab focus trap wraps at the ends", () => {
+  const [a, b, c] = [{}, {}, {}];
+  const tab = (shiftKey) => ({ key: "Tab", shiftKey });
+  assert.equal(focusTrapTarget(tab(false), [a, b, c], c), a);
+  assert.equal(focusTrapTarget(tab(true), [a, b, c], a), c);
+  assert.equal(focusTrapTarget(tab(false), [a, b, c], a), null);
+  assert.equal(focusTrapTarget({ key: "x" }, [a], a), undefined);
+});
+
+test("shortcut list: ride, context key and click/tap speed are listed", () => {
+  const sections = shortcutSections({ isMac: true, touch: true });
+  const rows = (title) => sections.find((s) => s.title === title).rows.map((r) => r.label);
+  const keyboard = sections.find((s) => s.title === "Keyboard").rows;
+  const ride = keyboard.find((r) => /ride/i.test(r.label));
+  assert.ok(ride && ride.ways[0].keys[0].text === "F");
+  const action = keyboard.find((r) => /shoot/i.test(r.label));
+  assert.ok(action && action.ways[0].keys[0].text === "E");
+  assert.ok(rows("Mouse and trackpad").some((l) => /click faster/i.test(l)));
+  assert.ok(rows("Mouse and trackpad").some((l) => /jog or ultra/i.test(l)));
+  assert.ok(rows("Touch").some((l) => /tap faster/i.test(l)));
+});
+
+// ---------- Lint: every key binding goes through src/world/keys.js ----------
+
+const KEY_LITERAL =
+  /["'`](Key[A-Z]|Digit\d|Arrow(Up|Down|Left|Right)|Escape|Esc|Enter|Space|Backspace|Backquote|Shift(Left|Right)?|Meta(Left|Right)?|Control(Left|Right)?|Alt(Left|Right)?|Equal|Minus|Numpad\w+)["'`]/;
+const KEY_COMPARE = /\.(code|key|keyCode|which)\s*(===|!==|==|!=)\s*["'`\d]|["'`]\s*(===|!==|==|!=)\s*\w+\.(code|key)\b/;
+// Lookups keyed by a keyboard event (e, ev, evt, event, keyEvent, ...).
+const EVENT = String.raw`\b(e|ev|evt|event|\w*Event)\.(code|key|keyCode|which)\b`;
+const KEY_LOOKUP = new RegExp(String.raw`(includes|has|get)\(\s*${EVENT}\s*\)|switch\s*\(\s*${EVENT}\s*\)|\[\s*${EVENT}\s*\]`);
+const KEY_LISTENER = /addEventListener\(\s*["']key(down|up|press)["']|onKey(Down|Up|Press)\s*=/;
+// The one allowed exception: the standard modal Tab focus trap.
+const TAB_TRAP = /\.key\s*(===|!==)\s*["']Tab["']/;
+const ROUTED = /from\s+["'][./\w]*(keys|input)\.js["']/;
+
+function keyBindingViolations(source) {
+  const out = [];
+  const routed = ROUTED.test(source);
+  source.split("\n").forEach((raw, i) => {
+    const line = raw.replace(/\/\/.*$/, "");
+    if (TAB_TRAP.test(line)) return;
+    if (KEY_COMPARE.test(line) || KEY_LOOKUP.test(line)) out.push(`${i + 1}: key check: ${raw.trim()}`);
+    else if (KEY_LITERAL.test(line)) out.push(`${i + 1}: key literal: ${raw.trim()}`);
+    if (KEY_LISTENER.test(line) && !routed) out.push(`${i + 1}: key listener not routed through keys.js: ${raw.trim()}`);
+  });
+  return out;
+}
+
+function sourceFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+    const p = join(dir, d.name);
+    if (d.isDirectory()) return sourceFiles(p);
+    return /\.(js|jsx|mjs|ts|tsx)$/.test(d.name) && !/\.test\.js$/.test(d.name) ? [p] : [];
+  });
+}
+
+test("lint: no hardcoded key checks or unrouted key listeners outside src/world/keys.js", () => {
+  const src = fileURLToPath(new URL(".", import.meta.url));
+  const keymap = join(src, "world", "keys.js");
+  const problems = [];
+  for (const file of sourceFiles(src)) {
+    if (file === keymap) continue;
+    for (const v of keyBindingViolations(readFileSync(file, "utf8"))) problems.push(`${relative(src, file)}:${v}`);
+  }
+  assert.deepEqual(problems, [], `register keys in src/world/keys.js:\n${problems.join("\n")}`);
+});
+
+test("lint: the scanner catches stray key handlers and allows the modal Tab trap", () => {
+  assert.ok(keyBindingViolations(`if (e.code === "KeyG") jump();`).length);
+  assert.ok(keyBindingViolations(`if (event.key == 'Escape') close();`).length);
+  assert.ok(keyBindingViolations(`switch (e.code) {}`).length);
+  assert.ok(keyBindingViolations(`if (BINDINGS.includes(e.key)) go();`).length);
+  assert.ok(keyBindingViolations(`const action = MAP[event.code];`).length);
+  assert.deepEqual(keyBindingViolations(`levels[st.key] = 1; const roots = ["A1", "F1"];`), [], "data keys and note names are fine");
+  assert.ok(keyBindingViolations(`const BIND = { jump: "KeyJ" };`).length);
+  assert.ok(keyBindingViolations(`window.addEventListener("keydown", onKey);`).length);
+  assert.ok(keyBindingViolations(`<div onKeyDown={go} />`).length);
+  assert.deepEqual(keyBindingViolations(`if (e.key !== "Tab") return;`), []);
+  assert.deepEqual(keyBindingViolations(`import { x } from "./world/input.js";\nwindow.addEventListener("keydown", x);`), []);
+});
