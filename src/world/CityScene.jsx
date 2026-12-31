@@ -632,16 +632,16 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const tRes = stepTrainBoarding({ riding: trainRidingRef.current, wantToggle: true, pos: p, train: tr });
     if (tRes.changed || trainRidingRef.current) {
       trainRidingRef.current = tRes.riding;
-      if (tRes.alightPos) rig.teleport(tRes.alightPos[0], tRes.alightPos[1], groundHeightAt(tRes.alightPos[0], tRes.alightPos[1], 0));
+      if (tRes.alightPos) rig.api.teleport(tRes.alightPos[0], tRes.alightPos[1], groundHeightAt(tRes.alightPos[0], tRes.alightPos[1], 0));
       return;
     }
     const res = cityRides.toggle(p.x, p.z, rig.state.facing);
     if (!res) return;
     if (res.action === "mount") {
       const spec = cityRides.activeSpec;
-      rig.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
+      rig.api.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
     } else {
-      rig.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
+      rig.api.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
     }
   }, [rig, playMode]);
   useEffect(() => {
@@ -1174,7 +1174,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const elevAction = elevator.step(p.x, p.y, p.z, dt);
     if (elevAction?.teleport) {
       const [tx, tz, ty] = elevAction.teleport;
-      rig.teleport(tx, tz, ty);
+      rig.api.teleport(tx, tz, ty);
     }
     if (fadeElRef.current) fadeElRef.current.style.opacity = String(elevator.fade);
 
