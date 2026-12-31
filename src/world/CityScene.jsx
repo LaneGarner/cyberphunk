@@ -653,6 +653,41 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       fogRef.current.density = FOG_DENSITY * fogKeep;
     }
     if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
+    const starU = world.stars.material.uniforms;
+    if (starU.uReducedMotion) starU.uReducedMotion.value = reducedMotion ? 1 : 0;
+    if (starU.uDroneBreath) starU.uDroneBreath.value = reducedMotion ? 0 : 0.5 + 0.5 * Math.sin(a.time * 0.45);
+    if (starU.uStageGlow) {
+      let maxG = 0;
+      if (world.stageGlows) for (const g of Object.values(world.stageGlows)) maxG = Math.max(maxG, g.lastLevel || 0);
+      starU.uStageGlow.value = maxG;
+    }
+    // Rare shooting star streak (~every 17s, disabled under reduced motion)
+    if (!world.shootingStar) {
+      const sg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(14, -4, 0)]);
+      const sm = new THREE.LineBasicMaterial({ color: "#e6f2ff", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+      const line = new THREE.Line(sg, sm);
+      line.name = "shooting-star";
+      line.frustumCulled = false;
+      world.skyRig.add(line);
+      world.shootingStar = line;
+    }
+    if (world.shootingStar) {
+      const period = 17;
+      const phase = a.time % period;
+      if (!reducedMotion && phase < 0.75) {
+        const u = phase / 0.75;
+        const cycle = Math.floor(a.time / period);
+        const az = (cycle * 2.39996) % (Math.PI * 2);
+        const R = 360;
+        const x0 = Math.cos(az) * R;
+        const z0 = Math.sin(az) * R;
+        world.shootingStar.position.set(x0 - Math.sin(az) * u * 110, 175 - u * 48, z0 + Math.cos(az) * u * 110);
+        world.shootingStar.rotation.y = -az;
+        world.shootingStar.material.opacity = Math.sin(u * Math.PI) * 0.85;
+      } else {
+        world.shootingStar.material.opacity = 0;
+      }
+    }
     const p = rig.state.pos;
     // Shots and the pre-launch view never trigger walk-on interactions.
     const frozen = Boolean(rig.state.shot) || !input.enabled;
