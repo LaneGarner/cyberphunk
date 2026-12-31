@@ -1,0 +1,615 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import * as THREE from "three";
+import { input, pollKeys, consumeHop, disarmHop } from "./input.js";
+import { clearOrbit, CAMERA_MIN_GAP } from "./cameraClearance.js";
+import {
+  keySpeedFraction,
+  moveWithSubsteps,
+  hopPhysics,
+  createHop,
+  startHop,
+  stepHop,
+  stepSquash,
+  wheelZoomLog,
+  recordTap,
+  stepTapSpeed,
+  clickWalkFraction,
+} from "./motion.js";
+import { intro, introProgress, flightCamera, FLIGHT_START } from "./intro.js";
+import {
+  DEFAULT_LOOK,
+  FIRST_PERSON_FOV,
+  canZoomIn,
+  canZoomOut,
+  clampLook,
+  easeView,
+  eyePose,
+  facingForYaw,
+  moveVector,
+  prefersFirstPerson,
+  reportZoomLimits,
+  stepViewBlend,
+  zoomHold,
+  zoomStep,
+} from "./view.js";
+import { cameraConfig, playerConfig } from "../config.js";
+import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
+import { clampToPaddleWater } from "./rides.js";
+
+const clamp = THREE.MathUtils.clamp;
+
+const MEMORY_STORAGE_KEY = "cyberphunk:cameraMemory";
+// Views saved for spaces that no longer exist are dropped on load (and so on the next save).
+const RETIRED_MEMORY_KEYS = new Set(RETIRED_PLACES);
+
+export const cameraMemory = new Map();
+
+function hydrateCameraMemory() {
+  try {
+    const raw = window.sessionStorage?.getItem(MEMORY_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (RETIRED_MEMORY_KEYS.has(k)) continue;
+        const key = PLACE_REDIRECTS[k] ?? k;
+        if (v && Number.isFinite(v.dist) && Number.isFinite(v.yaw) && Number.isFinite(v.pitch)) {
+          if (!PLACE_REDIRECTS[k] || !cameraMemory.has(key)) cameraMemory.set(key, { dist: v.dist, yaw: v.yaw, pitch: v.pitch });
+        }
+      }
+    }
+  } catch {
+    // sessionStorage may be unavailable in restricted contexts
+  }
+}
+
+function persistCameraMemory() {
+  try {
+    window.sessionStorage?.setItem(MEMORY_STORAGE_KEY, JSON.stringify(Object.fromEntries(cameraMemory)));
+  } catch {
+    // ignore quota or privacy errors
+  }
+}
+
+hydrateCameraMemory();
+const flatGround = () => 0;
+
+function wrapAngle(a) {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+/**
+ * Shared figure + orbit camera rig (the original 2022 OrbitControls feel, rebuilt):
+ * - WASD / arrows (+Shift run, +Cmd/Ctrl+Shift ultra) or the touch stick move relative to the camera yaw
+ * - a lone Command (Ctrl off Mac) tap hops; the hop is visual, collisions use the ground position
+ * - left-drag / one-finger drag orbits yaw + pitch, wheel / pinch zooms
+ * - a short click / tap (< 6px) walks to that ground point (or hits onTap first)
+ * - slide collision against building boxes, step limits from groundAt(); the camera keeps
+ *   the chosen distance even with a building in the way, and only eases out when it would
+ *   sit inside a building itself
+ * - first person (view.js preference, after the intro lands): the camera eases to the eye
+ *   pose from view.js eyePose(), the figure hides, drag looks (yaw + clamped pitch) and
+ *   zoom input is swallowed. The eye sits on the figure's collision centre, so the
+ *   collision radius keeps it (and the near plane) out of every wall.
+ */
+export function usePlayerRig({
+  start,
+  startDistance = cameraConfig.initialDistance,
+  startYaw = cameraConfig.initialYaw,
+  startPitch = cameraConfig.initialPitch,
+  groundAt = flatGround,
+  colliders = [],
+  cameraColliders = colliders,
+  bounds = cameraConfig.bounds,
+  scale = playerConfig.scale,
+  walkSpeed = playerConfig.walkSpeed,
+  runSpeed = playerConfig.runSpeed,
+  minDistance = cameraConfig.minDistance,
+  maxDistance = cameraConfig.maxDistance,
+  wideLift = true,
+  reducedMotion = false,
+  memoryKey,
+  rides = null,
+  minPitch = cameraConfig.minPitch,
+  maxPitch = cameraConfig.maxPitch,
+  allowUnderground = false,
+  ignoreSavedView = false,
+  onTap,
+}) {
+  const { camera, gl, size } = useThree();
+  const figure = useRef();
+  const marker = useRef();
+  const onTapRef = useRef(onTap);
+  onTapRef.current = onTap;
+
+  const state = useMemo(() => {
+    const y = groundAt(start[0], start[1]);
+    const saved = !ignoreSavedView && memoryKey && cameraMemory.has(memoryKey) ? cameraMemory.get(memoryKey) : null;
+    const yaw = saved?.yaw ?? startYaw;
+    const pitch = saved?.pitch ?? startPitch;
+    const dist = saved?.dist ?? startDistance;
+    return {
+      pos: new THREE.Vector3(start[0], y, start[1]),
+      groundY: y,
+      facing: Math.PI,
+      yaw,
+      pitch,
+      dist,
+      tYaw: yaw,
+      tPitch: pitch,
+      tDist: dist,
+      speed: 0,
+      vx: 0,
+      vz: 0,
+      hop: createHop(),
+      shot: null,
+      look: DEFAULT_LOOK,
+      tLook: DEFAULT_LOOK,
+      // 0 = third person, 1 = first person. A realm entered in first person starts there;
+      // the Launch fly-in always lands in third person and eases in afterwards.
+      viewBlend: prefersFirstPerson() && intro.phase === "done" && input.enabled ? 1 : 0,
+      zoomHold: 0,
+    };
+    // The rig is created once per scene mount; later starts go through api.teleport.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const scratch = useMemo(
+    () => ({
+      raycaster: new THREE.Raycaster(),
+      plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
+      hit: new THREE.Vector3(),
+      ndc: new THREE.Vector2(),
+      gaze: new THREE.Quaternion(),
+      gazeDir: new THREE.Vector3(),
+      gazeMatrix: new THREE.Matrix4(),
+      origin: new THREE.Vector3(),
+      lookQuat: new THREE.Quaternion(),
+      thirdPos: new THREE.Vector3(),
+      thirdQuat: new THREE.Quaternion(),
+      eyePos: new THREE.Vector3(),
+      eyeQuat: new THREE.Quaternion(),
+      eyeEuler: new THREE.Euler(0, 0, 0, "YXZ"),
+      head: new THREE.Vector3(),
+    }),
+    []
+  );
+
+  // First person only once the world is live (after Launch and the fly-in), never in shots.
+  const wantsFirstPerson = () => prefersFirstPerson() && intro.phase === "done" && input.enabled && !state.shot;
+
+  // Pointer orbit / zoom / tap-to-walk. Drags start on the canvas, then follow the
+  // pointer on window so the orbit never sticks when the cursor leaves the canvas.
+  useEffect(() => {
+    const dom = gl.domElement;
+    const pointers = new Map();
+    let drag = null;
+    let pinch = null;
+    let listening = false;
+
+    // Zoom gestures do nothing in first person (their events are still swallowed).
+    const zoomBy = (factor) => {
+      if (wantsFirstPerson()) return;
+      state.tDist = clamp(state.tDist * factor, minDistance, maxDistance);
+    };
+
+    const tap = (e) => {
+      const rect = dom.getBoundingClientRect();
+      scratch.ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      scratch.raycaster.setFromCamera(scratch.ndc, camera);
+      if (onTapRef.current?.(scratch.raycaster)) return;
+      scratch.plane.constant = -state.groundY;
+      if (scratch.raycaster.ray.intersectPlane(scratch.plane, scratch.hit)) {
+        input.target = { x: scratch.hit.x, z: scratch.hit.z };
+        // Mouse clicks and touch taps share this path, so both set the same rhythm.
+        recordTap(input.tapCadence, performance.now() / 1000);
+      }
+    };
+
+    const onMove = (e) => {
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      if (pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch && d > 10) zoomBy(pinch / d);
+        pinch = d;
+        return;
+      }
+      if (!drag) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > cameraConfig.dragThresholdPx) {
+        drag.moved = true;
+      }
+      if (drag.moved && wantsFirstPerson()) {
+        // Look around: same heading direction as the orbit, dragging down looks down.
+        state.tYaw -= (e.clientX - drag.lx) * 0.0055;
+        state.tLook = clampLook(state.tLook - (e.clientY - drag.ly) * 0.0045);
+      } else if (drag.moved) {
+        state.tYaw -= (e.clientX - drag.lx) * 0.0065;
+        state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, minPitch, maxPitch);
+      }
+      drag.lx = e.clientX;
+      drag.ly = e.clientY;
+    };
+
+    const stopListening = () => {
+      if (!listening) return;
+      listening = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    const onUp = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      const wasTap = pointers.size === 1 && drag && !drag.moved && e.type === "pointerup";
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size === 0) {
+        drag = null;
+        stopListening();
+      }
+      if (wasTap) tap(e);
+    };
+
+    const onDown = (e) => {
+      if (!input.enabled) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        drag = { x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, moved: false };
+      } else {
+        if (drag) drag.moved = true;
+        const [a, b] = [...pointers.values()];
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+      if (!listening) {
+        listening = true;
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      }
+    };
+
+    // Trackpad, pinch (ctrlKey) and mouse wheel all zoom by a percentage of the distance.
+    // Always swallowed, so the page never scrolls or zooms, even in first person.
+    const onWheel = (e) => {
+      e.preventDefault();
+      if (!input.enabled) return;
+      disarmHop();
+      zoomBy(Math.exp(wheelZoomLog(e)));
+    };
+
+    dom.addEventListener("pointerdown", onDown);
+    dom.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      dom.removeEventListener("pointerdown", onDown);
+      dom.removeEventListener("wheel", onWheel);
+      stopListening();
+    };
+  }, [gl, camera, state, scratch, minDistance, maxDistance, minPitch, maxPitch]);
+
+  const activeKeyRef = useRef(memoryKey);
+
+  const saveView = (key = activeKeyRef.current) => {
+    if (!key || state.shot) return;
+    const prev = cameraMemory.get(key);
+    if (prev && prev.dist === state.tDist && prev.yaw === state.tYaw && prev.pitch === state.tPitch) return;
+    cameraMemory.set(key, { dist: state.tDist, yaw: state.tYaw, pitch: state.tPitch });
+    persistCameraMemory();
+  };
+  const saveViewRef = useRef(saveView);
+  saveViewRef.current = saveView;
+  useEffect(() => () => saveViewRef.current(), []);
+
+  const api = useMemo(
+    () => ({
+      state,
+      /** Persists the current view under the active memory key (e.g. after a map jump). */
+      saveView() {
+        saveViewRef.current();
+      },
+      teleport(x, z, y) {
+        const gy = typeof y === "number" ? y : groundAt(x, z);
+        state.pos.set(x, gy, z);
+        state.groundY = state.pos.y;
+        state.hop = createHop();
+        state.look = state.tLook = DEFAULT_LOOK;
+        input.target = null;
+      },
+      /** One smooth exponential zoom step (third person): -1 in, +1 out. */
+      zoomStep(dir) {
+        if (!input.enabled || state.shot || wantsFirstPerson()) return;
+        state.tDist = zoomStep(state.tDist, dir, minDistance, maxDistance);
+      },
+      /** Continuous zoom while a button is held: -1 in, +1 out, 0 stops. */
+      setZoomHold(dir) {
+        state.zoomHold = Math.sign(dir || 0);
+      },
+      setView({ dist, yaw, pitch, instant = true } = {}) {
+        if (typeof dist === "number") state.tDist = clamp(dist, minDistance, maxDistance);
+        if (typeof yaw === "number") state.tYaw = yaw;
+        if (typeof pitch === "number") state.tPitch = clamp(pitch, minPitch, maxPitch);
+        if (instant) {
+          state.dist = state.tDist;
+          state.yaw = state.tYaw;
+          state.pitch = state.tPitch;
+        }
+      },
+      // `enterDist`: a first visit to this key from a wider view glides in to that distance.
+      setMemoryKey(nextKey, { instant = false, enterDist } = {}) {
+        const key = nextKey || null;
+        if (key === activeKeyRef.current) return;
+        saveViewRef.current(activeKeyRef.current);
+        activeKeyRef.current = key;
+        if (!key || state.shot) return;
+        const saved = cameraMemory.get(key);
+        if (saved) {
+          api.setView({ dist: saved.dist, yaw: saved.yaw, pitch: saved.pitch, instant });
+        } else if (typeof enterDist === "number" && state.tDist > enterDist) {
+          api.setView({ dist: enterDist, instant });
+        }
+      },
+      setShot(shot) {
+        state.shot = shot;
+        if (!shot) return;
+        if (shot.player) api.teleport(shot.player[0], shot.player[1]);
+        if (typeof shot.facing === "number") state.facing = shot.facing;
+        api.setView(shot);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state]
+  );
+
+  const hopPhys = useMemo(() => hopPhysics(scale), [scale]);
+  const squashBody = useRef(null);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const p = state.pos;
+    const k = input.keys;
+    const shot = state.shot;
+    const hop = state.hop;
+    let vx = 0;
+    let vz = 0;
+
+    const firstPerson = wantsFirstPerson();
+
+    if (!shot && input.enabled) {
+      pollKeys(performance.now());
+      saveView();
+      if (!firstPerson) {
+        const zoomDir = (k.has("zoomOut") ? 1 : 0) - (k.has("zoomIn") ? 1 : 0) || state.zoomHold;
+        if (zoomDir) state.tDist = zoomHold(state.tDist, zoomDir, dt, minDistance, maxDistance);
+      }
+      reportZoomLimits(canZoomIn(state.tDist, minDistance), canZoomOut(state.tDist, maxDistance));
+
+      let inX = 0;
+      let inZ = 0;
+      const walkFrac = walkSpeed / runSpeed;
+      let speedFrac = 0;
+      if (k.has("forward")) inZ -= 1;
+      if (k.has("back")) inZ += 1;
+      if (k.has("left")) inX -= 1;
+      if (k.has("right")) inX += 1;
+      if (inX !== 0 || inZ !== 0) speedFrac = keySpeedFraction(k, walkFrac);
+
+      const stickLen = Math.min(1, Math.hypot(input.stick.x, input.stick.y));
+      if (speedFrac === 0 && stickLen > 0.08) {
+        inX = input.stick.x;
+        inZ = input.stick.y;
+        speedFrac = walkFrac + (1 - walkFrac) * Math.max(0, (stickLen - 0.5) / 0.5);
+      }
+
+      const rideSpec = rides?.activeSpec ?? null;
+      if (consumeHop() && (!rideSpec || rideSpec.hopEnabled)) startHop(hop, hopPhys.speed, state.vx, state.vz);
+
+      let dx = 0;
+      let dz = 0;
+      let len = Math.hypot(inX, inZ);
+      let fromTarget = false;
+      if (len > 0) {
+        // Relative to the view heading: the orbit yaw, or where the eye looks in first person.
+        ({ dx, dz } = moveVector(inX, inZ, state.yaw));
+        input.target = null;
+      } else if (input.target) {
+        dx = input.target.x - p.x;
+        dz = input.target.z - p.z;
+        len = Math.hypot(dx, dz);
+        if (len < 0.12) {
+          input.target = null;
+          len = 0;
+        } else {
+          fromTarget = true;
+          // Quicker clicks/taps walk faster; Shift or Cmd/Ctrl+Shift still force jog / ultra.
+          const tapFrac = stepTapSpeed(input.tapCadence, performance.now() / 1000, dt, walkFrac);
+          speedFrac = clickWalkFraction(tapFrac, k, walkFrac);
+        }
+      }
+      // Not walking to a spot: the next click-walk starts from walking pace again.
+      if (!fromTarget) input.tapCadence.frac = null;
+
+      let sx = 0;
+      let sz = 0;
+      let step = 0;
+      if (len > 0) {
+        const activeSpeed = rideSpec
+          ? (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0])
+          : speedFrac * runSpeed;
+        step = activeSpeed * dt;
+        if (fromTarget) step = Math.min(step, len);
+        sx = (dx / len) * step;
+        sz = (dz / len) * step;
+      } else if (hop.air) {
+        // Airborne with no input: keep the takeoff momentum.
+        sx = hop.carryX * dt;
+        sz = hop.carryZ * dt;
+      }
+
+      if (sx !== 0 || sz !== 0) {
+        const x0 = p.x;
+        const z0 = p.z;
+        if (rideSpec?.waterOnly) {
+          const [wx, wz] = clampToPaddleWater(p.x + sx, p.z + sz, 0.7);
+          p.x = wx;
+          p.z = wz;
+        } else {
+          moveWithSubsteps(p, state, sx, sz, {
+            groundAt,
+            colliders,
+            radius: playerConfig.radius * scale * 0.7,
+            stepHeight: playerConfig.stepHeight,
+            bounds,
+          });
+        }
+        vx = (p.x - x0) / dt;
+        vz = (p.z - z0) / dt;
+        if (hop.air) {
+          hop.carryX = vx;
+          hop.carryZ = vz;
+        }
+        if (fromTarget && (step >= len || Math.hypot(vx, vz) < 0.2 * speedFrac * runSpeed)) input.target = null;
+      }
+    }
+    state.vx = vx;
+    state.vz = vz;
+
+    let landed = false;
+    if (shot) {
+      if (hop.air || hop.squash) state.hop = createHop();
+    } else {
+      landed = stepHop(hop, dt, hopPhys.gravity);
+    }
+
+    const rideSpecNow = rides?.activeSpec ?? null;
+    if (rideSpecNow?.waterOnly) {
+      state.groundY = rideSpecNow.deckY;
+    } else {
+      const g = groundAt(p.x, p.z);
+      if (Math.abs(g - state.groundY) <= playerConfig.stepHeight + 0.05) state.groundY = g;
+    }
+    p.y += (state.groundY - p.y) * Math.min(1, dt * 14);
+
+    const moving = Math.hypot(vx, vz);
+    state.speed += (moving - state.speed) * Math.min(1, dt * 6);
+    if (rides?.active) {
+      const spec = rides.activeSpec;
+      const prevFacing = state._prevRideFacing ?? state.facing;
+      let df = state.facing - prevFacing;
+      while (df > Math.PI) df -= Math.PI * 2;
+      while (df < -Math.PI) df += Math.PI * 2;
+      state._prevRideFacing = state.facing;
+      const targetLean = spec?.leanMax ? Math.max(-spec.leanMax, Math.min(spec.leanMax, -df * 6)) : 0;
+      state._rideLean = (state._rideLean ?? 0) + (targetLean - (state._rideLean ?? 0)) * Math.min(1, dt * 8);
+      rides.syncActive(p.x, p.z, state.facing, state._rideLean);
+    }
+    // In first person the figure faces where the eye looks (mini-map arrow, and the view
+    // to come back to in third person).
+    const wantFacing = firstPerson ? facingForYaw(state.yaw) : moving > 0.2 ? Math.atan2(vx, vz) : null;
+    if (wantFacing !== null) {
+      state.facing += wrapAngle(wantFacing - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 12));
+    }
+
+    if (figure.current) {
+      figure.current.visible = true;
+      figure.current.position.copy(p);
+      figure.current.position.y += state.hop.y;
+      figure.current.rotation.y = state.facing;
+      if (!squashBody.current) squashBody.current = figure.current.getObjectByName("squash") ?? null;
+      const sq = reducedMotion ? 0 : stepSquash(state.hop, dt, hopPhys.speed, landed);
+      if (squashBody.current) {
+        const sy = 1 + sq;
+        const sxz = 1 / Math.sqrt(sy);
+        squashBody.current.scale.set(sxz, sy, sxz);
+      }
+    }
+    if (marker.current) {
+      marker.current.visible = Boolean(input.target);
+      if (input.target) marker.current.position.set(input.target.x, state.groundY + 0.05, input.target.z);
+    }
+
+    if (shot?.cam) {
+      camera.fov = shot.cam.fov ?? 40;
+      camera.position.set(...shot.cam.pos);
+      camera.lookAt(...shot.cam.target);
+      camera.updateProjectionMatrix();
+      return;
+    }
+
+    const damp = reducedMotion ? 1 : Math.min(1, dt * 8);
+    state.dist += (state.tDist - state.dist) * damp;
+    state.yaw += (state.tYaw - state.yaw) * damp;
+    state.pitch += (state.tPitch - state.pitch) * damp;
+    state.look += (state.tLook - state.look) * damp;
+    state.viewBlend = stepViewBlend(state.viewBlend, firstPerson, dt, reducedMotion);
+
+    // Launch intro: the same orbit, flown in from high overhead and landing exactly on this view.
+    const flight = intro.phase !== "done" ? flightCamera(introProgress(), state, intro.reduced) : null;
+    const yaw = flight ? flight.yaw : state.yaw;
+    const pitch = flight ? flight.pitch : state.pitch;
+    const dist = flight ? flight.dist : state.dist;
+
+    const portrait = size.width / size.height < 0.9;
+    const wide = wideLift ? clamp((state.dist - 20) / (maxDistance - 20), 0, 1) : 0;
+    const headY = p.y + 1.2 * scale;
+    const want = Math.max(CAMERA_MIN_GAP, dist * (portrait ? 1.18 : 1));
+    // Buildings between camera and figure are left alone (the figure just goes out of
+    // sight); only a camera that would sit inside a building eases out of it.
+    const clear = clearOrbit({ head: [p.x, headY, p.z], yaw, pitch, dist: want, boxes: cameraColliders, maxPitch, prev: state.clear });
+    state.clear = clear;
+    const ease = (cur, target) => (reducedMotion ? target : cur + (target - cur) * Math.min(1, dt * (Math.abs(target) > Math.abs(cur) ? 10 : 4)));
+    state.clearDist = ease(state.clearDist ?? 0, clear.dist - want);
+    state.clearPitch = ease(state.clearPitch ?? 0, clear.pitch - pitch);
+    const camDist = Math.max(CAMERA_MIN_GAP, want + state.clearDist);
+    const camPitch = pitch + state.clearPitch;
+    const cp = Math.cos(camPitch);
+    const dirX = Math.sin(yaw) * cp;
+    const dirY = Math.sin(camPitch);
+    const dirZ = Math.cos(yaw) * cp;
+
+    camera.fov = portrait ? 54 : 44;
+    camera.position.set(
+      p.x + dirX * camDist,
+      allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer),
+      p.z + dirZ * camDist
+    );
+    // Zoomed out, look a little ahead and up so the skyline frames the plaza.
+    camera.lookAt(p.x - Math.sin(state.yaw) * wide * 12, headY + wide * 4, p.z - Math.cos(state.yaw) * wide * 12);
+    if (flight && !intro.reduced) {
+      // Start gazing out at the horizon (the stars), then tip down onto the figure.
+      scratch.gazeDir.set(-Math.sin(flight.startYaw), FLIGHT_START.gazeLift, -Math.cos(flight.startYaw)).normalize();
+      scratch.gazeMatrix.lookAt(scratch.origin, scratch.gazeDir, camera.up);
+      scratch.gaze.setFromRotationMatrix(scratch.gazeMatrix);
+      intro.gaze = scratch.gaze;
+      if (flight.look < 1) {
+        scratch.lookQuat.copy(camera.quaternion);
+        camera.quaternion.slerpQuaternions(scratch.gaze, scratch.lookQuat, flight.look);
+      }
+    } else if (flight) {
+      intro.gaze = null;
+    }
+
+    if (state.viewBlend > 0) {
+      const eye = eyePose({ pos: p, hopY: state.hop.y, scale, yaw: state.yaw, look: state.look, reducedMotion });
+      scratch.eyePos.set(eye.x, eye.y, eye.z);
+      scratch.eyeEuler.set(eye.pitch, eye.yaw, 0);
+      scratch.eyeQuat.setFromEuler(scratch.eyeEuler);
+      const e = easeView(state.viewBlend);
+      scratch.thirdPos.copy(camera.position);
+      scratch.thirdQuat.copy(camera.quaternion);
+      camera.position.lerpVectors(scratch.thirdPos, scratch.eyePos, e);
+      camera.quaternion.slerpQuaternions(scratch.thirdQuat, scratch.eyeQuat, e);
+      camera.fov += ((portrait ? FIRST_PERSON_FOV.portrait : FIRST_PERSON_FOV.landscape) - camera.fov) * e;
+      // Hide the figure once the camera comes close enough to clip into it.
+      scratch.head.set(p.x, headY, p.z);
+      if (figure.current && camera.position.distanceTo(scratch.head) < 1.6 * scale) figure.current.visible = false;
+    }
+    camera.updateProjectionMatrix();
+  });
+
+  return { figure, marker, api, state };
+}

@@ -1,0 +1,793 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+
+import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
+import { FOG_DENSITY } from "./cityLayout.js";
+import { applySkyLights, setSrgb } from "./timeOfDay.js";
+import { useSkyClock, currentSky } from "./useSkyClock.js";
+import { envSignature } from "../skyClock.js";
+import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
+import { createElevatorController } from "./rooftopPool.js";
+import { cityRides } from "./rides.js";
+import { buildPaddleboardMesh } from "./waterway.js";
+import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
+import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
+import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
+import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
+import { triggerPlayHit } from "../audio/engine.js";
+import { setPlayKeyIntercept, resetInput, registerEscape } from "./input.js";
+import { registerContextAction } from "./input.js";
+import { commandFor } from "./keys.js";
+import { PlayerFigure } from "./PlayerFigure.jsx";
+import { usePlayerRig } from "./rig.js";
+import { placeEntryDistance, placeStartView } from "./placeView.js";
+import { input, worldState } from "./input.js";
+import { intro } from "./intro.js";
+import { turntable, vinylPortal, originMonument, spaces, palette , stages, stageBand } from "../config.js";
+import { siteToWorld, siteYaw } from "../sites.js";
+import { placeAt, createPlaceTracker, isInside } from "../places.js";
+import { smoothstep } from "../mix.js";
+import { listener } from "../audio/engine.js";
+
+const noRaycast = () => null;
+const heading = new THREE.Vector3();
+
+function figureCam(angle) {
+  const p = [0, 23];
+  return {
+    player: p,
+    facing: 0,
+    cam: { pos: [p[0] + Math.sin(angle) * 4.6, 2.3, p[1] + Math.cos(angle) * 4.6], target: [p[0], 1.05, p[1]], fov: 36 },
+  };
+}
+
+// Space shots are framed in each space's design coordinates and moved with its building.
+function placedShot(slug, { player, facing, cam }) {
+  const site = SPACE_SITES[slug];
+  const at = (x, y, z) => {
+    const [wx, wz] = siteToWorld(site, x, z);
+    return [wx, y, wz];
+  };
+  return {
+    player: siteToWorld(site, player[0], player[1]),
+    facing: siteYaw(site, facing),
+    cam: { pos: at(...cam.pos), target: at(...cam.target), fov: cam.fov },
+  };
+}
+
+// Deterministic views for automated visual checks (?shot=...).
+export const CITY_SHOTS = {
+  wide: { player: [0, 11.5], facing: Math.PI, dist: 82, yaw: 0.1, pitch: 0.4 },
+  city: { player: [0, 11.5], cam: { pos: [0, 16, 48], target: [0, 20, -48], fov: 48 } },
+  rooftop: placedShot("rooftop", { player: [27, 22], facing: 2.4, cam: { pos: [10, 17, 42], target: [28, 4.5, 22], fov: 44 } }),
+  pizzeria: placedShot("pizzeria", { player: [-28, 10], facing: Math.PI, cam: { pos: [-28, 12, 3], target: [-28, 1.2, 16], fov: 52 } }),
+  "coffee-shop": placedShot("coffee-shop", { player: [63, 10.5], facing: Math.PI, cam: { pos: [61, 10.5, 6], target: [61, 1.2, 16], fov: 50 } }),
+  gym: placedShot("gym", { player: [73, 86], facing: Math.PI, cam: { pos: [73, 12, 95], target: [73, 1.2, 82], fov: 52 } }),
+  library: placedShot("library", { player: [-35, -114.5], facing: Math.PI / 2, cam: { pos: [-43, 12, -114.5], target: [-18, 1.6, -114.5], fov: 52 } }),
+  "juice-bar": placedShot("juice-bar", { player: [-58.5, 61], facing: -Math.PI / 2, cam: { pos: [-51, 8, 61], target: [-62, 1.4, 61], fov: 50 } }),
+  "farmers-market": placedShot("farmers-market", { player: [24, 114], facing: 0, cam: { pos: [24, 14, 102], target: [24, 1.4, 126], fov: 52 } }),
+  "vegetable-garden": placedShot("vegetable-garden", { player: [-33.5, 63.75], facing: -Math.PI / 2, cam: { pos: [-22, 11, 64], target: [-34, 1.0, 64], fov: 50 } }),
+  "rooftop-pool": placedShot("rooftop-pool", { player: [115, 69.2], facing: Math.PI, cam: { pos: [115, 34, 78], target: [115, 27.2, 62], fov: 52 } }),
+  "river-walk": placedShot("river-walk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
+  greenbelt: placedShot("greenbelt", { player: [0, -128.5], facing: Math.PI, cam: { pos: [8, 12, -120], target: [-4, 1.2, -138], fov: 52 } }),
+  "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
+  turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
+  guitar: { player: [33, 30], facing: Math.PI, cam: { pos: [24, 9, 36], target: [25.4, 3, 20.8], fov: 42 } },
+  amps: { player: [35, 30], facing: Math.PI, cam: { pos: [26, 8, 31], target: [26, 4, 15], fov: 46 } },
+  drums: { player: [-17, 31], facing: Math.PI, cam: { pos: [-24, 7, 34], target: [-26, 2, 22], fov: 44 } },
+  keys: { player: [-15, -14], facing: Math.PI, cam: { pos: [-19, 10, -2], target: [-24.5, 2.5, -23], fov: 44 } },
+  bass: { player: [33, -12], facing: Math.PI, cam: { pos: [24, 9, -6], target: [25.6, 3, -21], fov: 42 } },
+  "underground-club": placedShot("underground-club", { player: [-52, -47], facing: Math.PI, cam: { pos: [-52, 15.5, -33.5], target: [-52, 0.4, -50.5], fov: 52 } }),
+  "elevated-train-platform": placedShot("elevated-train-platform", { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 17, -27], target: [56, 4.5, -1], fov: 46 } }),
+  "rain-soaked-plaza": placedShot("rain-soaked-plaza", { player: [0, -43], facing: Math.PI, cam: { pos: [0, 14.5, -39.5], target: [0, 1.2, -54], fov: 58 } }),
+  "pier-lighthouse": placedShot("pier-lighthouse", { player: [-24, 44], facing: 0, cam: { pos: [-24, 7, 34.2], target: [-24, 6, 58], fov: 56 } }),
+  "pawn-shop": placedShot("pawn-shop", { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } }),
+  "figure-front": figureCam(0),
+  "figure-side": figureCam(Math.PI / 2),
+  "figure-threequarter": figureCam(Math.PI / 4),
+  "figure-back": figureCam(Math.PI),
+};
+
+// Shots that show a space from above hide its roof.
+const SHOT_SPACE = {};
+
+// Environment map kit: a small gradient sky + four light panels rendered through one
+// PMREM generator. Re-rendering reuses the scene and materials and disposes the old target.
+const ENV_PANELS = [
+  { color: "#ffc58a", pos: [-34, 8, -22], size: 22, strength: 4.2, sun: true },
+  { color: palette.terracotta, pos: [30, 10, 14], size: 16, strength: 1.6 },
+  { color: palette.seafoam, pos: [14, 12, -32], size: 14, strength: 1.0 },
+  { color: palette.duskPlum, pos: [-10, 30, 26], size: 16, strength: 1.2 },
+];
+
+function createEnvKit(gl) {
+  const pmrem = new THREE.PMREMGenerator(gl);
+  const envScene = new THREE.Scene();
+  const u = {
+    uLow: { value: new THREE.Color() },
+    uHor: { value: new THREE.Color() },
+    uMid: { value: new THREE.Color() },
+    uTop: { value: new THREE.Color() },
+  };
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: u,
+    vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: `
+      uniform vec3 uLow;
+      uniform vec3 uHor;
+      uniform vec3 uMid;
+      uniform vec3 uTop;
+      varying vec3 vP;
+      void main() {
+        float h = normalize(vP).y;
+        vec3 c = mix(uLow, uHor, smoothstep(-0.35, 0.05, h));
+        c = mix(c, uMid, smoothstep(0.05, 0.38, h));
+        c = mix(c, uTop, smoothstep(0.38, 0.9, h));
+        gl_FragColor = vec4(c, 1.0);
+      }
+    `,
+  });
+  const sphereGeo = new THREE.SphereGeometry(50, 32, 16);
+  envScene.add(new THREE.Mesh(sphereGeo, skyMat));
+  const panelGeo = new THREE.PlaneGeometry(1, 1);
+  const panels = ENV_PANELS.map((p) => {
+    const mesh = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    mesh.scale.setScalar(p.size);
+    envScene.add(mesh);
+    return { ...p, mesh };
+  });
+  const place = (panel, pos) => {
+    panel.mesh.position.set(pos[0], pos[1], pos[2]);
+    panel.mesh.lookAt(0, 0, 0);
+  };
+  const tmp = new THREE.Color();
+  let rt = null;
+
+  return {
+    /** Renders the env map for a sky state (or the original golden-hour look) and returns it. */
+    render(sky) {
+      if (!sky) {
+        // Unchanged golden-hour environment for realms that pass no sky.
+        u.uLow.value.setRGB(0.1, 0.06, 0.07);
+        u.uHor.value.setRGB(0.95, 0.58, 0.32);
+        u.uMid.value.setRGB(0.55, 0.32, 0.36);
+        u.uTop.value.setRGB(0.14, 0.1, 0.16);
+        for (const p of panels) {
+          p.mesh.material.color.set(p.color).multiplyScalar(p.strength);
+          place(p, p.pos);
+        }
+      } else {
+        setSrgb(u.uLow.value, sky.fog).multiplyScalar(0.6);
+        setSrgb(u.uHor.value, sky.horizon);
+        setSrgb(u.uMid.value, sky.mid);
+        setSrgb(u.uTop.value, sky.zenith);
+        for (const p of panels) {
+          if (p.sun) {
+            setSrgb(p.mesh.material.color, sky.sun).multiplyScalar(0.6 + 1.2 * sky.sunIntensity);
+            const d = sky.lightDir;
+            const flat = Math.hypot(d[0], d[2]) || 1;
+            const y = Math.max(0.15, Math.min(0.75, d[1]));
+            const k = Math.sqrt(1 - y * y) / flat;
+            place(p, [d[0] * k * 40, y * 40, d[2] * k * 40]);
+          } else {
+            p.mesh.material.color.copy(tmp.set(p.color)).multiplyScalar(p.strength * sky.env);
+            place(p, p.pos);
+          }
+        }
+      }
+      const next = pmrem.fromScene(envScene, 0.05);
+      rt?.dispose();
+      rt = next;
+      return rt.texture;
+    },
+    dispose() {
+      rt?.dispose();
+      rt = null;
+      pmrem.dispose();
+      sphereGeo.dispose();
+      skyMat.dispose();
+      panelGeo.dispose();
+      panels.forEach((p) => p.mesh.material.dispose());
+    },
+  };
+}
+
+// Warm environment so glass towers and clearcoat finishes pick up sky reflections. With a
+// `sky` (skyClock state) it follows the time of day, re-rendering only when envSignature
+// changes; without one it is the original golden-hour environment.
+export function SunsetEnv({ intensity = 1, sky = null }) {
+  const { gl, scene } = useThree();
+  const kit = useRef(null);
+  useEffect(() => {
+    const k = createEnvKit(gl);
+    kit.current = k;
+    return () => {
+      scene.environment = null;
+      k.dispose();
+      if (kit.current === k) kit.current = null;
+    };
+  }, [gl, scene]);
+
+  const signature = sky ? envSignature(sky) : "golden-hour";
+  useEffect(() => {
+    const k = kit.current;
+    if (!k) return;
+    scene.environment = k.render(sky);
+    scene.environmentIntensity = intensity * (sky ? sky.env : 1);
+    // `sky` only matters through its signature.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gl, scene, intensity, signature]);
+  return null;
+}
+
+export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
+  const { gl, scene, camera, size } = useThree();
+  const passes = useMemo(() => {
+    const composer = new EffectComposer(gl);
+    const render = new RenderPass(scene, camera);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), strength, radius, threshold);
+    const output = new OutputPass();
+    composer.addPass(render);
+    composer.addPass(bloom);
+    composer.addPass(output);
+    return { composer, render, bloom, output };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gl, scene, camera]);
+
+  useEffect(
+    () => () => {
+      passes.render.dispose?.();
+      passes.bloom.dispose();
+      passes.output.dispose();
+      passes.composer.dispose();
+    },
+    [passes]
+  );
+  useEffect(() => {
+    passes.composer.setSize(size.width, size.height);
+  }, [passes, size]);
+  // Before Launch only the intro star field is drawn (IntroSky); the city stays hidden.
+  useFrame(() => {
+    if (intro.phase !== "pre") passes.composer.render();
+  }, 1);
+  return null;
+}
+
+const DECK_VIEW = { minX: STATION.deck.minX - 0.3, maxX: STATION.deck.maxX + 0.3, minZ: STATION.deck.minZ - 0.3, maxZ: STATION.deck.maxZ + 0.3 };
+
+function approach(current, target, rate, dt) {
+  return current + (target - current) * Math.min(1, dt * rate);
+}
+
+export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, rigRef }) {
+  const world = useMemo(() => buildCityWorld(), []);
+  const elevator = useMemo(() => createElevatorController(), []);
+  const rideMeshes = useMemo(() => {
+    const grp = new THREE.Group();
+    grp.name = "city-rides";
+    const byId = new Map();
+    for (const v of cityRides.vehicles) {
+      const mesh = v.kind === "scooter" ? buildScooterMesh() : v.kind === "ebike" ? buildEbikeMesh() : buildPaddleboardMesh();
+      mesh.position.set(v.x, 0.04, v.z);
+      mesh.rotation.y = v.yaw;
+      grp.add(mesh);
+      byId.set(v.id, mesh);
+    }
+    return { group: grp, byId };
+  }, []);
+  const lastPromptRef = useRef(null);
+  const bball = useMemo(() => createBasketballGame(), []);
+  const bballVis = useMemo(() => buildBasketballVisuals(), []);
+  const lastBallHeldRef = useRef(false);
+  const lastPlayPromptRef = useRef(null);
+  const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayHit(id, pad), onStateChange: (st) => onPlayState?.(st) }), []);
+  const fadeElRef = useRef(null);
+  useEffect(() => {
+    const el = document.createElement("div");
+    el.setAttribute("aria-hidden", "true");
+    Object.assign(el.style, {
+      position: "fixed", inset: "0", background: "#09070d",
+      opacity: "0", pointerEvents: "none", zIndex: "40",
+    });
+    document.body.appendChild(el);
+    fadeElRef.current = el;
+    return () => { el.remove(); fadeElRef.current = null; };
+  }, []);
+  useEffect(() => () => disposeObject(world.root), [world]);
+
+  // Time-of-day sky from the visitor's clock (?time=HH:MM pins it for testing). Lights,
+  // fog, sky and night glow update in place about once a minute; the env map re-renders
+  // only when its signature changes.
+  const fogRef = useRef();
+  const hemiRef = useRef();
+  const sunRef = useRef();
+  const fillRef = useRef();
+  const accentRef = useRef();
+  const [initialSky] = useState(currentSky);
+  const [envSky, setEnvSky] = useState(initialSky);
+  const envSig = useRef(envSignature(initialSky));
+  const applySky = useCallback(
+    (sky) => {
+      world.setTimeOfDay(sky);
+      applySkyLights(
+        {
+          fog: fogRef.current,
+          hemi: hemiRef.current,
+          sun: sunRef.current,
+          fills: [
+            { light: fillRef.current, base: 50 },
+            { light: accentRef.current, base: 30 },
+          ],
+        },
+        sky,
+      );
+      const sig = envSignature(sky);
+      if (sig !== envSig.current) {
+        envSig.current = sig;
+        setEnvSky(sky);
+      }
+    },
+    [world],
+  );
+  useSkyClock(applySky);
+  const initialFog = useMemo(() => setSrgb(new THREE.Color(), initialSky.fog), [initialSky]);
+
+  const anim = useRef({
+    spin: paused ? 0 : turntable.playingSpin,
+    yaw: paused ? TONEARM.restingYaw : TONEARM.playingYaw,
+    lift: paused ? TONEARM.restingLift : TONEARM.playingLift,
+    switchDwell: 0,
+    switchArmed: true,
+    portalDwell: 0,
+    originDwell: 0,
+    place: undefined,
+    time: 0,
+  });
+
+  const handlers = useRef({ onTogglePlayback, onEnterRealm, onPlaceChange });
+  handlers.current = { onTogglePlayback, onEnterRealm, onPlaceChange };
+
+  const onTap = useMemo(() => {
+    const hits = [];
+    return (raycaster) => {
+      hits.length = 0;
+      raycaster.intersectObjects(world.turntableTargets, true, hits);
+      if (hits.length) {
+        handlers.current.onTogglePlayback();
+        return true;
+      }
+      raycaster.intersectObject(world.originMonument, true, hits);
+      if (hits.length) {
+        handlers.current.onEnterRealm("origin");
+        return true;
+      }
+      return false;
+    };
+  }, [world]);
+
+  const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces), [spawn.position]);
+
+  // The one stable place (doorway hysteresis + cooldown). Roofs, the ?place= URL, camera
+  // memory / room-entry zoom and the space audio all follow it.
+  const placeTracker = useMemo(() => {
+    const t = createPlaceTracker(spaces);
+    t.sync(spawn.position[0], spawn.position[1], -Infinity);
+    return t;
+    // A new spawn remounts the scene; teleports go through syncPlace.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Ground lookups know the player's current level (street vs. elevated deck).
+  // While teleporting (or before the rig exists) the upper level wins.
+  const level = useRef(null);
+  const groundAt = useMemo(() => (x, z) => groundHeightAt(x, z, level.current ? level.current.groundY : Infinity), []);
+
+  // A ?place= deep link spawns at the space's own spawn and starts the camera inside.
+  const startView = useMemo(() => {
+    const space = initialPlace ? spaces.find((sp) => sp.slug === initialPlace) : null;
+    return space?.spawn === spawn.position ? placeStartView(space.slug) : spawn;
+  }, [initialPlace, spawn]);
+
+  const rig = usePlayerRig({
+    memoryKey: initialPlace || "city",
+    rides: cityRides,
+    start: spawn.position,
+    startDistance: startView.dist,
+    startYaw: startView.yaw,
+    startPitch: startView.pitch,
+    // A fresh Launch lands on the close view, whatever this session last saved for the city.
+    ignoreSavedView: Boolean(spawn.fresh),
+    groundAt,
+    colliders: buildingAABBs,
+    cameraColliders: cameraAABBs,
+    bounds: cityWalkBounds,
+    reducedMotion,
+    onTap,
+  });
+
+
+  const toggleRide = useCallback(() => {
+    if (playMode.isActive()) return;
+    const p = rig.state.pos;
+    const res = cityRides.toggle(p.x, p.z, rig.state.facing);
+    if (!res) return;
+    if (res.action === "mount") {
+      const spec = cityRides.activeSpec;
+      rig.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
+    } else {
+      rig.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
+    }
+  }, [rig, playMode]);
+  useEffect(() => {
+    window.__cyberphunkToggleRide = toggleRide;
+    const onKey = (e) => {
+      if (!input.enabled || e.repeat || playMode.isActive()) return;
+      if (commandFor(e) === "ride") {
+        e.preventDefault();
+        toggleRide();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      delete window.__cyberphunkToggleRide;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [toggleRide, playMode]);
+  useEffect(() => {
+    const startShoot = () => bball.startCharge();
+    const releaseShoot = () => {
+      if (!bball.charging) return;
+      const p = rig.state.pos;
+      bball.releaseShot(p.x, p.y, p.z, rig.state.facing);
+    };
+    window.__cyberphunkShootStart = startShoot;
+    window.__cyberphunkShootRelease = releaseShoot;
+    const unreg = registerContextAction({
+      id: "shoot",
+      priority: CONTEXT_PRIORITY.shoot,
+      available: () => !playMode.isActive() && bball.held,
+      run: () => startShoot(),
+    });
+    const onKeyUp = (e) => {
+      if (e.code === CONTEXT_KEY && bball.charging) releaseShoot();
+    };
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      unreg();
+      delete window.__cyberphunkShootStart;
+      delete window.__cyberphunkShootRelease;
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [bball, rig, playMode]);
+  useEffect(() => {
+    const enterNearby = () => {
+      const p = rig.state.pos;
+      const st = findNearbyStage(p.x, p.z, stages);
+      if (!st) return false;
+      resetInput();
+      playMode.enter(st);
+      return true;
+    };
+    const exitPlay = () => {
+      playMode.exit();
+      resetInput();
+    };
+    window.__cyberphunkEnterPlay = enterNearby;
+    window.__cyberphunkExitPlay = exitPlay;
+    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPad(group, idx);
+    setPlayKeyIntercept((e) => {
+      if (!playMode.isActive()) return false;
+      if (e.repeat) return true;
+      const res = playMode.handleKeyDown(e.code);
+      if (res.exited) resetInput();
+      return res.handled;
+    });
+    const unregPlay = registerContextAction({
+      id: "play",
+      priority: CONTEXT_PRIORITY.play,
+      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)),
+      run: () => {
+        if (playMode.isActive()) exitPlay();
+        else enterNearby();
+      },
+    });
+    const unregEsc = registerEscape({
+      id: "play",
+      priority: ESCAPE_PRIORITY.play,
+      available: () => playMode.isActive(),
+      run: () => exitPlay(),
+    });
+    return () => {
+      setPlayKeyIntercept(null);
+      unregPlay();
+      unregEsc();
+      delete window.__cyberphunkEnterPlay;
+      delete window.__cyberphunkExitPlay;
+      delete window.__cyberphunkTriggerPad;
+    };
+  }, [rig, playMode]);
+
+  // Publishes a stable place change. `enterDist` glides a first visit in from a wide view.
+  const applyPlace = useCallback(
+    (place, memory) => {
+      const a = anim.current;
+      if (memory) rig.api.setMemoryKey(place || "city", memory);
+      a.place = place;
+      worldState.place = place;
+      listener.place = place;
+      if (place) {
+        const sp = spaces.find((s) => s.slug === place);
+        cityRides.parkAtDoorway(sp);
+      }
+      handlers.current.onPlaceChange(place);
+    },
+    [rig.api],
+  );
+
+  // Teleports land on the upper level (e.g. the elevated platform), like shots do, and set
+  // the stable place at once (no doorway bounce on landing).
+  const exposedApi = useMemo(() => {
+    const syncPlace = (x, z) => {
+      const place = placeTracker.sync(x, z, anim.current.time);
+      applyPlace(place, { instant: true });
+      return place;
+    };
+    return {
+      ...rig.api,
+      syncPlace,
+      teleport(x, z) {
+        level.current = null;
+        rig.api.teleport(x, z);
+        level.current = rig.state;
+        syncPlace(rig.state.pos.x, rig.state.pos.z);
+      },
+    };
+  }, [rig.api, rig.state, placeTracker, applyPlace]);
+
+  useEffect(() => {
+    if (rigRef) rigRef.current = exposedApi;
+    return () => {
+      if (rigRef && rigRef.current === exposedApi) rigRef.current = null;
+    };
+  }, [exposedApi, rigRef]);
+
+  level.current = rig.state;
+
+  useEffect(() => {
+    const preset = shot ? CITY_SHOTS[shot] : null;
+    if (!preset) return;
+    level.current = null;
+    rig.api.setShot(preset);
+    level.current = rig.state;
+  }, [shot, rig.api, rig.state]);
+
+  useFrame(({ camera }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const a = anim.current;
+    a.time += dt;
+
+    // Sky dome + stars stay centred on the camera (after the rig has placed it).
+    world.skyRig.position.copy(camera.position);
+    if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
+    const p = rig.state.pos;
+    // Shots and the pre-launch view never trigger walk-on interactions.
+    const frozen = Boolean(rig.state.shot) || !input.enabled;
+
+    // Giant vinyl: steady slow spin while playing, smooth deceleration to a full stop when paused.
+    const spinTarget = paused ? 0 : reducedMotion ? turntable.reducedMotionSpin : turntable.playingSpin;
+    a.spin = approach(a.spin, spinTarget, paused ? 0.8 : 0.6, dt);
+    if (a.spin < 0.0005 && paused) a.spin = 0;
+    world.disc.rotation.y -= a.spin * dt;
+
+    // Tonearm: lift then swing out on pause; swing in then lower on play.
+    const liftedEnough = a.lift < TONEARM.restingLift * 0.6;
+    const overRecord = Math.abs(a.yaw - TONEARM.playingYaw) < 0.02;
+    const yawTarget = paused ? (liftedEnough ? TONEARM.restingYaw : a.yaw) : TONEARM.playingYaw;
+    const liftTarget = paused ? TONEARM.restingLift : overRecord ? TONEARM.playingLift : TONEARM.restingLift;
+    const rate = reducedMotion ? 20 : 1;
+    a.lift = approach(a.lift, liftTarget, 3 * rate, dt);
+    a.yaw = approach(a.yaw, yawTarget, 1.8 * rate, dt);
+    world.tonearmYaw.rotation.y = a.yaw;
+    world.tonearmLift.rotation.x = a.lift;
+    world.switchLever.rotation.x = approach(world.switchLever.rotation.x, paused ? -0.55 : 0.55, 10, dt);
+    world.switchLight.emissiveIntensity = approach(world.switchLight.emissiveIntensity, paused ? 0.2 : 1.2, 6, dt);
+
+    // Walk-on power switch: ~0.5 s dwell, re-armed only after stepping well off the pad.
+    const dSwitch = Math.hypot(p.x - turntable.switchPosition[0], p.z - turntable.switchPosition[1]);
+    if (!frozen && dSwitch < turntable.switchRadius) {
+      a.switchDwell += dt;
+      if (a.switchArmed && a.switchDwell >= turntable.dwellSeconds) {
+        a.switchArmed = false;
+        handlers.current.onTogglePlayback();
+      }
+    } else {
+      a.switchDwell = 0;
+      if (dSwitch > turntable.rearmDistance) a.switchArmed = true;
+    }
+
+    // Vinyl centre: glow rings, motes and the shimmer cue intensify as you near the label.
+    const rad = Math.hypot(p.x, p.z);
+    const near = 1 - smoothstep(vinylPortal.triggerRadius, vinylPortal.cueRadius, rad);
+    const pulse = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(a.time * 2.4);
+    world.portalCue.children.forEach((child, i) => {
+      if (child.isPoints) {
+        child.material.opacity = near * 0.85;
+        if (!reducedMotion) child.rotation.y += dt * (0.25 + near * 0.9);
+      } else {
+        child.material.opacity = (0.08 + near * (0.55 - i * 0.1)) * pulse;
+      }
+    });
+    if (!frozen && rad < vinylPortal.triggerRadius) {
+      a.portalDwell += dt;
+      if (a.portalDwell > vinylPortal.dwellSeconds) {
+        a.portalDwell = 0;
+        handlers.current.onEnterRealm("hidden");
+      }
+    } else {
+      a.portalDwell = 0;
+    }
+
+    // Rooftop origin monument: hovering coral cube; step onto its tile to enter.
+    world.originCube.position.y = 1.3 + (reducedMotion ? 0 : Math.sin(a.time * 1.3) * 0.12);
+    if (!reducedMotion) world.originCube.rotation.y += dt * 0.4;
+    const [mx, mz] = originMonument.position;
+    if (!frozen && p.y > ROOFTOP.deck.y - 0.5 && Math.hypot(p.x - mx, p.z - mz) < originMonument.radius) {
+      a.originDwell += dt;
+      if (a.originDwell > originMonument.dwellSeconds) {
+        a.originDwell = 0;
+        handlers.current.onEnterRealm("origin");
+      }
+    } else {
+      a.originDwell = 0;
+    }
+
+    // Brick oven warm ember pulse (steady under reduced motion)
+    if (world.ovenGlow?.userData?.light) {
+      const pulse = reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(a.time * 5.2) * Math.cos(a.time * 3.1);
+      world.ovenGlow.userData.light.intensity = world.ovenGlow.userData.baseIntensity * pulse;
+    }
+
+    // The stable place: changes at most once per doorway crossing.
+    if (a.place === undefined) applyPlace(placeTracker.place, null);
+    else if (placeTracker.update(p.x, p.z, a.time)) {
+      const place = placeTracker.place;
+      applyPlace(place, { enterDist: place ? placeEntryDistance(place) : undefined });
+    }
+
+    // Building roofs hide while you are inside (or a shot looks down into that space);
+    // outdoor spaces have no roof objects to hide.
+    const shotSpace = SHOT_SPACE[shot] ?? shot;
+    for (const r of world.roofs) {
+      const show = shotSpace !== r.slug && a.place !== r.slug;
+      for (const o of r.objects) o.visible = show;
+    }
+    const [sx, sz] = spaceLocal("elevated-train-platform", p.x, p.z);
+    world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, sx, sz));
+
+    // Phase-2 ambient motion (reduced motion: beam slows, everything else holds still)
+    world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);
+    world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
+    if (!reducedMotion) {
+      const rain = world.rainLines;
+      const { base, height, speed } = rain.userData;
+      const arr = rain.geometry.attributes.position.array;
+      const fall = a.time * speed;
+      for (let i = 0; i < base.length; i++) {
+        const y = height - ((height - base[i] + fall) % height);
+        arr[i * 6 + 1] = y + 0.55;
+        arr[i * 6 + 4] = y;
+      }
+      rain.geometry.attributes.position.needsUpdate = true;
+    }
+    for (const l of world.clubLights) {
+      const k = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(a.time * 2.2 + l.phase);
+      l.material.color.copy(l.base).multiplyScalar(k);
+    }
+
+    // Park trees sway in the wind; fountain spray and ripples run. Reduced motion: no sway,
+    // and the water holds still (a calm, thinned spray frozen in place).
+    world.sway.uSway.value = reducedMotion ? 0 : 1;
+    world.fountainWater.uCalm.value = reducedMotion ? 1 : 0;
+    if (!reducedMotion) {
+      world.sway.uTime.value = a.time;
+      world.fountainWater.uTime.value = a.time;
+    }
+
+    // The camera's heading pans the fountain water ambience (audio engine).
+    camera.getWorldDirection(heading);
+    listener.headX = heading.x;
+    listener.headZ = heading.z;
+
+    // Rooftop pool water shimmer + elevator ride (ground lobby <-> roof deck)
+    const poolWater = world.root.getObjectByName("rooftop-pool-water");
+    if (poolWater && !reducedMotion) {
+      const pos = poolWater.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const wx = pos.getX(i);
+        const wy = pos.getY(i);
+        pos.setZ(i, 0.04 * Math.sin(wx * 0.9 + a.time * 2.1) + 0.03 * Math.cos(wy * 1.1 - a.time * 1.7));
+      }
+      pos.needsUpdate = true;
+    }
+    const elevAction = elevator.step(p.x, p.y, p.z, dt);
+    if (elevAction?.teleport) {
+      const [tx, tz, ty] = elevAction.teleport;
+      rig.teleport(tx, tz, ty);
+    }
+    if (fadeElRef.current) fadeElRef.current.style.opacity = String(elevator.fade);
+
+    for (const v of cityRides.vehicles) {
+      const m = rideMeshes.byId.get(v.id);
+      if (m) {
+        m.position.set(v.x, v.kind === "paddleboard" ? 0.04 : 0, v.z);
+        m.rotation.y = v.yaw;
+        m.rotation.z = v.lean || 0;
+      }
+    }
+    const prompt = cityRides.promptAt(p.x, p.z);
+    if (prompt !== lastPromptRef.current) {
+      lastPromptRef.current = prompt;
+      onRidePrompt?.(prompt);
+    }
+    bball.step(dt, { x: p.x, y: p.y, z: p.z, facing: rig.state.facing });
+    bballVis.ballMesh.position.set(bball.ball.x, bball.ball.y, bball.ball.z);
+    const glow = bball.swishGlow;
+    bballVis.swishMat.emissiveIntensity = glow * 2.4;
+    bballVis.swishMat.opacity = glow * 0.85;
+    if (bball.held !== lastBallHeldRef.current || bball.charging) {
+      lastBallHeldRef.current = bball.held;
+      onBallState?.(bball.held ? { held: true, charge: bball.charge, charging: bball.charging } : null);
+    }
+    playMode.step(dt);
+    const nearStage = playMode.isActive() ? null : findNearbyStage(p.x, p.z, stages);
+    const playPrompt = nearStage ? `Play ${nearStage.name}` : null;
+    if (playPrompt !== lastPlayPromptRef.current) { lastPlayPromptRef.current = playPrompt; onPlayPrompt?.(playPrompt); }
+    const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
+    world.setStageGlow(playMode.applyGlowBoost(baseGlow));
+
+    listener.mode = "city";
+    listener.x = p.x;
+    listener.z = p.z;
+    listener.speed = rig.state.speed;
+    worldState.realm = "city";
+    worldState.x = p.x;
+    worldState.y = p.y;
+    worldState.z = p.z;
+  });
+
+  return (
+    <>
+      <fogExp2 ref={fogRef} attach="fog" args={[initialFog, FOG_DENSITY]} />
+      <SunsetEnv sky={envSky} />
+      <hemisphereLight ref={hemiRef} args={["#f0b08e", "#2c1a22", 1.05]} />
+      <directionalLight
+        ref={sunRef}
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-80}
+        shadow-camera-right={80}
+        shadow-camera-top={80}
+        shadow-camera-bottom={-80}
+        shadow-camera-far={220}
+        shadow-bias={-0.0004}
+      />
+      <pointLight ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
+      <pointLight ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
+      <primitive object={world.root} />
+      <primitive object={rideMeshes.group} />
+      <primitive object={bballVis.group} />
+      <PlayerFigure ref={rig.figure} scale={1.45} />
+      <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+        <ringGeometry args={[0.45, 0.65, 32]} />
+        <meshBasicMaterial color={palette.cream} transparent opacity={0.75} />
+      </mesh>
+      <BloomPost />
+    </>
+  );
+}

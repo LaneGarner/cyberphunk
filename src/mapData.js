@@ -1,0 +1,163 @@
+// Pure data for the 2D city map: what to draw and where each map jump lands.
+// Map frame: world x to the right, world z downward (north, -z, is up), matching the
+// default camera, which looks from +z toward -z.
+
+import { cameraConfig, playerConfig, spaces, stages } from "./config.js";
+import { BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
+
+// The map covers every block of the walkable city out to the ring road's outer sidewalk
+// (past it the ground fades to black).
+export const MAP_RADIUS = 165;
+export const RECORD_RADIUS = 15;
+export const ROAD_RING = (RECORD_RING[0] + RECORD_RING[1]) / 2;
+export const ROAD_RING_WIDTH = RECORD_RING[1] - RECORD_RING[0];
+
+/** Street, block and park rectangles drawn on the map, straight from cityLayout.js. */
+export const MAP_STREETS = STREETS.map((s) => streetRect(s));
+export const MAP_BLOCKS = BLOCKS.map(({ id, minX, maxX, minZ, maxZ }) => ({ id, minX, maxX, minZ, maxZ }));
+export const MAP_PARKS = PARKS.map(({ id, minX, maxX, minZ, maxZ }) => ({ id, minX, maxX, minZ, maxZ }));
+/** Open reserved lots (plazas, waterway, backstage) shown as quiet ground on the detailed map. */
+export const MAP_RESERVED = RESERVED_SITES.filter((s) => s.kind !== "park" && !s.within).map((s) => ({ id: s.id, kind: s.kind, ...s.rect }));
+/** The water of the paddleboard route (Greenbelt creek -> west-edge creek -> River Walk), drawn as water. */
+export const MAP_WATER = PADDLE_ROUTE.map(({ minX, maxX, minZ, maxZ }) => ({ minX, maxX, minZ, maxZ }));
+/** Fountains as small water circles (the park one also shows its paved plaza). */
+export const MAP_FOUNTAINS = FOUNTAINS.map(({ id, x, z, radius, plaza = null }) => ({ id, x, z, radius, plaza }));
+/** The basketball half court's painted pad inside the east park. */
+export const MAP_COURT = { ...COURT.surface };
+
+// Plain names for the detailed map, with the side each label sits on so neighbours don't collide.
+const SPACE_LABELS = {
+  rooftop: { name: "Rooftop", side: "below" },
+  pizzeria: { name: "Pizzeria", side: "above" },
+  "record-shop": { name: "Record Shop", side: "right" },
+  "underground-club": { name: "Club", side: "above" },
+  "elevated-train-platform": { name: "Train", side: "above" },
+  "rain-soaked-plaza": { name: "Rain Plaza", side: "below" },
+  "pier-lighthouse": { name: "Pier", side: "below" },
+  "pawn-shop": { name: "Pawn Shop", side: "left" },
+  "coffee-shop": { name: "Coffee Shop", side: "right" },
+  gym: { name: "Gym", side: "below" },
+  library: { name: "Library", side: "below" },
+  "juice-bar": { name: "Juice Bar", side: "left" },
+  "farmers-market": { name: "Market", side: "below" },
+  "vegetable-garden": { name: "Garden", side: "left" },
+  "rooftop-pool": { name: "Roof Pool", side: "right" },
+  "river-walk": { name: "River Walk", side: "below" },
+  greenbelt: { name: "Greenbelt", side: "above" },
+};
+
+const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
+
+// Per-stage clear landing offsets (local to stage center) on the record-facing side,
+// facing the instruments with matching camera yaw.
+const STAGE_LANDING = {
+  guitar: { dx: -5.2, dz: -4.2, lookX: 2.6, lookZ: 2.0 },
+  bass:   { dx: -4.4, dz: 4.0,  lookX: 3.0, lookZ: -2.6 },
+  drums:  { dx: 5.4,  dz: -4.4, lookX: -2.4, lookZ: 3.6 },
+  keys:   { dx: 4.4,  dz: 4.4,  lookX: -2.0, lookZ: -3.2 },
+};
+
+function stageTarget(st) {
+  const [x, z] = st.position;
+  const [w, d] = st.size;
+  const spot = STAGE_LANDING[st.id] ?? { dx: 0, dz: d / 2 - 2.2, lookX: 0, lookZ: 0 };
+  const facing = Math.atan2(spot.lookX - spot.dx, spot.lookZ - spot.dz);
+  const yaw = Math.atan2(spot.dx - spot.lookX, spot.dz - spot.lookZ);
+  return {
+    id: `stage-${st.id}`,
+    kind: "stage",
+    name: `${st.name} stage`,
+    label: st.name,
+    color: st.color,
+    at: [x, z],
+    box: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 },
+    side: "center",
+    land: [x + spot.dx, z + spot.dz],
+    facing,
+    place: null,
+    memoryKey: "city",
+    view: { dist: 22, yaw, pitch: 0.36 },
+  };
+}
+
+function spaceTarget(s) {
+  const label = SPACE_LABELS[s.slug] ?? { name: s.name, side: "below" };
+  return {
+    id: s.slug,
+    kind: "space",
+    name: label.name,
+    color: s.accent,
+    at: s.center,
+    box: s.bounds,
+    side: label.side,
+    land: s.spawn,
+    // Same as a ?place= deep link: the space's spawn, default facing, and its remembered
+    // view or the place start view.
+    facing: Math.PI,
+    place: s.slug,
+    memoryKey: s.slug,
+    view: null,
+  };
+}
+
+const record = {
+  id: "record",
+  kind: "record",
+  name: "Record",
+  color: null,
+  at: [0, 0],
+  box: null,
+  side: "center",
+  land: playerConfig.start,
+  facing: Math.PI,
+  place: null,
+  memoryKey: "city",
+  view: RECORD_VIEW,
+};
+
+// Reading order top to bottom, then left to right, so Tab follows the map.
+function byReadingOrder(a, b) {
+  return a.at[1] - b.at[1] || a.at[0] - b.at[0];
+}
+
+export const mapTargets = [
+  record,
+  ...stages.map(stageTarget).sort(byReadingOrder),
+  ...spaces.filter((s) => s.status === "built").map(spaceTarget).sort(byReadingOrder),
+];
+
+function inBox(b, x, z) {
+  return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+}
+
+/** Which map place the figure is at right now (or null on the open street). */
+export function currentTargetId(x, z, place) {
+  if (place) return mapTargets.find((t) => t.place === place)?.id ?? null;
+  for (const t of mapTargets) if (t.kind === "stage" && inBox(t.box, x, z)) return t.id;
+  if (Math.hypot(x, z) < RECORD_RADIUS) return record.id;
+  return null;
+}
+
+/** Building footprints for the map: solid boxes outside every space building, not long walls or tiny props. */
+export function towerFootprints(boxes, extents) {
+  const grow = (b) => ({ minX: b.minX - 1, maxX: b.maxX + 1, minZ: b.minZ - 1, maxZ: b.maxZ + 1 });
+  const zones = extents.map(grow);
+  const overlaps = (a, b) => a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
+  return boxes.filter((b) => {
+    const w = b.maxX - b.minX;
+    const d = b.maxZ - b.minZ;
+    if (w < 3 || d < 3 || w > 40 || d > 40) return false;
+    if (Math.hypot((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2) > MAP_RADIUS) return false;
+    return !zones.some((z) => overlaps(b, z));
+  });
+}
+
+/** Percent position of a world point inside the square map (for HTML buttons over the SVG). */
+export function mapPercent(x, z) {
+  return [((x + MAP_RADIUS) / (2 * MAP_RADIUS)) * 100, ((z + MAP_RADIUS) / (2 * MAP_RADIUS)) * 100];
+}
+
+/** SVG rotation (degrees) for an arrow drawn pointing toward +z, given the rig's facing. */
+export function facingDegrees(facing) {
+  return (-facing * 180) / Math.PI;
+}

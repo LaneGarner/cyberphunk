@@ -1,0 +1,681 @@
+import * as THREE from "three";
+import { palette, originMonument } from "../config.js";
+import { woodTexture, brickTexture, cobbleTexture, sleeveAtlasTexture, glowTexture } from "./textures.js";
+import { getInstrumentMaterials, buildStratStyleGuitar, buildPBassStyleBass, buildComboAmp } from "./instruments.js";
+import { buildPhase2Spaces, phase2Colliders, phase2Ground } from "./spaces-phase2.js";
+import { buildNewSpaces, newColliders, newGround } from "./spaces-new.js";
+
+export { CLUB, STATION, PLAZA, PIER, PAWN, trainZAt } from "./spaces-phase2.js";
+export { COFFEE, GYM } from "./spaces-new.js";
+
+// The three Phase-1 walkable spaces, built in their design coordinates (Phase-2 spaces
+// live in spaces-phase2.js, Phase-7+ ones in spaces-new.js, and are combined here).
+// city.js moves each one into its building with the `site` from config.js.
+
+export const ROOFTOP = {
+  deck: { minX: 20, maxX: 36, minZ: 15, maxZ: 29, y: 4 },
+  ramp: { minX: 6, maxX: 20, minZ: 20, maxZ: 24 },
+};
+
+// Pizzeria in the old noodle-alley building: the dining room fills the front, a closed
+// back-of-house (kitchen, storage) sits behind the oven wall. Shell walls, doorway and
+// the back-of-house block come from shells.js.
+export const PIZZERIA = {
+  shell: { minX: -41, maxX: -15, minZ: 4.6, maxZ: 32.4 },
+  room: { minX: -40.6, maxX: -15.4, minZ: 5, maxZ: 22 },
+  wall: 0.4,
+  height: 6,
+  doorMinX: -30,
+  doorMaxX: -26,
+  doorHeight: 3.6,
+};
+
+const PR = PIZZERIA.room;
+// Furniture footprints: each booth row, table + chairs group and counter is one solid box.
+const PIZZERIA_FURNITURE = {
+  boothsWest: { minX: PR.minX, maxX: -38.0, minZ: PR.minZ, maxZ: 15.8, height: 1.3 },
+  boothsEast: { minX: -18.0, maxX: PR.maxX, minZ: PR.minZ, maxZ: 15.8, height: 1.3 },
+  tableW1: { minX: -35.6, maxX: -33.4, minZ: 7.2, maxZ: 9.4, height: 1.0 },
+  tableW2: { minX: -35.6, maxX: -33.4, minZ: 11.6, maxZ: 13.8, height: 1.0 },
+  tableE1: { minX: -22.6, maxX: -20.4, minZ: 7.2, maxZ: 9.4, height: 1.0 },
+  tableE2: { minX: -22.6, maxX: -20.4, minZ: 11.6, maxZ: 13.8, height: 1.0 },
+  counter: { minX: -33, maxX: -23, minZ: 15.8, maxZ: 17, height: 1.2 },
+  oven: { minX: -31, maxX: -25, minZ: 19.2, maxZ: PR.maxZ, height: 3.2 },
+  prepTable: { minX: -37, maxX: -33.5, minZ: 20.6, maxZ: PR.maxZ, height: 1.0 },
+  woodStack: { minX: -22.6, maxX: -21.2, minZ: 20.8, maxZ: PR.maxZ, height: 1.4 },
+  palm: { minX: PR.minX, maxX: -39.8, minZ: 21.2, maxZ: PR.maxZ, height: 1.6 },
+  fridge: { minX: -16.2, maxX: PR.maxX, minZ: 19, maxZ: PR.maxZ, height: 2.1 },
+};
+
+export const SHOP = { minX: 18.5, maxX: 33.5, minZ: -33, maxZ: -17, wall: 0.4, height: 5, doorMinX: 23, doorMaxX: 29 };
+
+const BOOTH = { minX: 28.5, maxX: 33.1, minZ: -32.6, maxZ: -28.5, doorMinX: 29, doorMaxX: 30.6 };
+
+function aabb(minX, maxX, minZ, maxZ, height) {
+  return { minX, maxX, minZ, maxZ, height };
+}
+
+const T = SHOP.wall;
+// Solid boxes per space, in design coordinates.
+export const spaceColliders = {
+  rooftop: [aabb(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ, ROOFTOP.deck.y)],
+  // Pizzeria booths, tables, counter, brick oven, prep table, firewood, palm, drinks fridge
+  pizzeria: Object.values(PIZZERIA_FURNITURE),
+  // Record shop shell (wide entrance gap), bins, booth glass, counter
+  "record-shop": [
+    aabb(SHOP.minX, SHOP.doorMinX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.doorMaxX, SHOP.maxX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.minX, SHOP.minX + T, SHOP.minZ, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.maxX - T, SHOP.maxX, SHOP.minZ, SHOP.maxZ, SHOP.height),
+    aabb(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.minZ + T, SHOP.height),
+    aabb(21.6, 29.4, -23.1, -21.9, 1.0),
+    aabb(21.6, 29.4, -27.1, -25.9, 1.0),
+    aabb(BOOTH.minX, BOOTH.minX + 0.1, BOOTH.minZ, BOOTH.maxZ, 3),
+    aabb(BOOTH.minX, BOOTH.doorMinX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
+    aabb(BOOTH.doorMaxX, BOOTH.maxX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
+    aabb(30.2, 33, -21.2, -19.9, 1.1),
+  ],
+  ...phase2Colliders,
+  ...newColliders,
+};
+
+// Walkable heights per space in design coordinates, or null for the plain floor.
+// `fromY` is the player's current ground height (lets the elevated station deck sit
+// over a floor you can still walk along underneath).
+export const spaceGround = {
+  ...newGround,
+  rooftop(x, z) {
+    const d = ROOFTOP.deck;
+    if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) return d.y;
+    const r = ROOFTOP.ramp;
+    if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * d.y;
+    return null;
+  },
+  ...phase2Ground,
+};
+
+// ---------- helpers ----------
+function addMesh(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], cast = true) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(pos[0], pos[1], pos[2]);
+  m.rotation.set(rot[0], rot[1], rot[2]);
+  m.castShadow = cast;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+function boxBetween(parent, mat, minX, maxX, minY, maxY, minZ, maxZ, cast = true) {
+  return addMesh(
+    parent,
+    new THREE.BoxGeometry(maxX - minX, maxY - minY, maxZ - minZ),
+    mat,
+    [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2],
+    [0, 0, 0],
+    cast
+  );
+}
+
+const roofTop = new THREE.MeshStandardMaterial({ color: "#2a2024", roughness: 0.85, metalness: 0.1 });
+
+// Box material array with a dark tar roof on top (+y) and the facade everywhere else.
+function capped(facade) {
+  return [facade, facade, roofTop, facade, facade, facade];
+}
+
+function glowMat(color, intensity = 1) {
+  return new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), toneMapped: false });
+}
+
+function glassMat(tint = "#d9c2a8", opacity = 0.22) {
+  return new THREE.MeshPhysicalMaterial({
+    color: tint,
+    roughness: 0.05,
+    metalness: 0.1,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+// Instanced glowing bulbs along sagging strands (string lights, lanterns).
+function addStrands(parent, strands, { geo, colors, perStrand, sag }) {
+  const count = strands.length * perStrand;
+  const mat = new THREE.MeshBasicMaterial({ toneMapped: false });
+  const inst = new THREE.InstancedMesh(geo, mat, count);
+  const wireMat = new THREE.MeshBasicMaterial({ color: "#1a1412" });
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  let n = 0;
+  strands.forEach(([a, b], si) => {
+    const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+    mid.y -= sag;
+    const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+    addMesh(parent, new THREE.TubeGeometry(curve, 16, 0.012, 4, false), wireMat, [0, 0, 0], [0, 0, 0], false);
+    for (let i = 0; i < perStrand; i++) {
+      const p = curve.getPoint((i + 0.5) / perStrand);
+      dummy.position.set(p.x, p.y - 0.12, p.z);
+      dummy.updateMatrix();
+      inst.setMatrixAt(n, dummy.matrix);
+      color.set(colors[(i + si) % colors.length]);
+      inst.setColorAt(n, color);
+      n++;
+    }
+  });
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  parent.add(inst);
+  return inst;
+}
+
+function pottedAgave(M, potMat, leafMat) {
+  const grp = new THREE.Group();
+  addMesh(grp, new THREE.CylinderGeometry(0.42, 0.3, 0.6, 18), potMat, [0, 0.3, 0]);
+  for (let i = 0; i < 11; i++) {
+    const a = (i / 11) * Math.PI * 2;
+    const tilt = 0.5 + (i % 3) * 0.18;
+    const leaf = addMesh(grp, new THREE.ConeGeometry(0.07, 0.85, 5), leafMat, [Math.cos(a) * 0.12, 0.95, Math.sin(a) * 0.12]);
+    leaf.rotation.set(Math.sin(a) * tilt, 0, -Math.cos(a) * tilt);
+  }
+  return grp;
+}
+
+function pottedPalm(potMat, trunkMat, leafMat) {
+  const grp = new THREE.Group();
+  addMesh(grp, new THREE.CylinderGeometry(0.5, 0.36, 0.7, 18), potMat, [0, 0.35, 0]);
+  addMesh(grp, new THREE.CylinderGeometry(0.07, 0.11, 2.2, 8), trunkMat, [0, 1.8, 0], [0.04, 0, 0.05]);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const frond = new THREE.Group();
+    frond.position.set(0.05, 2.9, 0.05);
+    frond.rotation.y = a;
+    const leaf = addMesh(frond, new THREE.PlaneGeometry(1.4, 0.28), leafMat, [0.7, -0.15, 0], [Math.PI / 2, 0.32, 0]);
+    leaf.material.side = THREE.DoubleSide;
+    grp.add(frond);
+  }
+  return grp;
+}
+
+function bench(woodMat, metalMat, length) {
+  const grp = new THREE.Group();
+  addMesh(grp, new THREE.BoxGeometry(length, 0.12, 0.7), woodMat, [0, 0.42, 0]);
+  addMesh(grp, new THREE.BoxGeometry(length, 0.5, 0.1), woodMat, [0, 0.72, -0.32], [-0.18, 0, 0]);
+  for (const sx of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(0.08, 0.4, 0.6), metalMat, [sx * (length / 2 - 0.15), 0.2, 0]);
+  return grp;
+}
+
+// ---------- 1. Rooftop at Golden Hour ----------
+function buildRooftop(M) {
+  const grp = new THREE.Group();
+  grp.name = "space-rooftop";
+  const d = ROOFTOP.deck;
+  const r = ROOFTOP.ramp;
+
+  const brick = new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#8a4a34", repeat: [5, 1.4] }), roughness: 0.82 });
+  boxBetween(grp, brick, d.minX, d.maxX, 0, d.y - 0.2, d.minZ, d.maxZ);
+  // Warm lit ground-floor windows on the street faces
+  const win = glowMat(palette.apricot, 0.85);
+  for (let i = 0; i < 5; i++) {
+    addMesh(grp, new THREE.PlaneGeometry(1.8, 1.6), win, [d.minX + 2 + i * 3, 2, d.maxZ + 0.02], [0, 0, 0], false);
+    addMesh(grp, new THREE.PlaneGeometry(1.6, 1.6), win, [d.maxX + 0.02, 2, d.minZ + 2 + i * 2.6], [0, Math.PI / 2, 0], false);
+  }
+
+  const planks = new THREE.MeshStandardMaterial({
+    map: woodTexture({ light: "#b98154", dark: "#6b4127", lines: 60, seed: 61, vertical: true, repeat: [6, 1] }),
+    roughness: 0.55,
+  });
+  boxBetween(grp, planks, d.minX, d.maxX, d.y - 0.2, d.y, d.minZ, d.maxZ, false);
+
+  // Wide ramp up from the street
+  const run = r.maxX - r.minX;
+  const len = Math.hypot(run, d.y);
+  const ang = Math.atan2(d.y, run);
+  const rampMesh = addMesh(grp, new THREE.BoxGeometry(len, 0.2, r.maxZ - r.minZ), planks, [(r.minX + r.maxX) / 2, d.y / 2 - 0.1, (r.minZ + r.maxZ) / 2], [0, 0, ang]);
+  rampMesh.receiveShadow = true;
+  const steel = new THREE.MeshStandardMaterial({ color: "#3a3134", metalness: 0.8, roughness: 0.35 });
+  for (let x = r.minX + 3; x < r.maxX; x += 3.5) {
+    const h = ((x - r.minX) / run) * d.y;
+    for (const z of [r.minZ + 0.3, r.maxZ - 0.3]) addMesh(grp, new THREE.BoxGeometry(0.2, h, 0.2), steel, [x, h / 2, z]);
+  }
+
+  // Glass-and-steel railings (deck edges + ramp sides)
+  const glass = glassMat("#f0d2b4", 0.18);
+  const rail = new THREE.MeshStandardMaterial({ color: "#b8aca0", metalness: 0.9, roughness: 0.25 });
+  const railRun = (x1, z1, x2, z2, y1, y2) => {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const L = Math.hypot(dx, dz);
+    const g = new THREE.Group();
+    g.position.set((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2);
+    g.rotation.y = -Math.atan2(dz, dx);
+    const slope = Math.atan2(y2 - y1, L);
+    g.rotation.z = slope;
+    const Ls = Math.hypot(L, y2 - y1);
+    addMesh(g, new THREE.PlaneGeometry(Ls, 0.9), glass, [0, 0.5, 0], [0, 0, 0], false);
+    addMesh(g, new THREE.BoxGeometry(Ls, 0.06, 0.08), rail, [0, 1.0, 0], [0, 0, 0], false);
+    grp.add(g);
+  };
+  const y = d.y;
+  railRun(d.minX, d.minZ, d.maxX, d.minZ, y, y);
+  railRun(d.minX, d.maxZ, d.maxX, d.maxZ, y, y);
+  railRun(d.maxX, d.minZ, d.maxX, d.maxZ, y, y);
+  railRun(d.minX, d.minZ, d.minX, r.minZ, y, y);
+  railRun(d.minX, r.maxZ, d.minX, d.maxZ, y, y);
+  railRun(r.minX, r.minZ, r.maxX, r.minZ, 0, y);
+  railRun(r.minX, r.maxZ, r.maxX, r.maxZ, 0, y);
+
+  // Edison string lights between four steel posts
+  const posts = [
+    [d.minX + 0.4, d.minZ + 0.4],
+    [d.maxX - 0.4, d.minZ + 0.4],
+    [d.maxX - 0.4, d.maxZ - 0.4],
+    [d.minX + 0.4, d.maxZ - 0.4],
+  ];
+  const top = y + 3.4;
+  for (const [px, pz] of posts) addMesh(grp, new THREE.CylinderGeometry(0.07, 0.09, 3.4, 10), steel, [px, y + 1.7, pz]);
+  const v = (p) => new THREE.Vector3(p[0], top, p[1]);
+  const strands = [
+    [v(posts[0]), v(posts[2])],
+    [v(posts[1]), v(posts[3])],
+    [v(posts[0]), v(posts[1])],
+    [v(posts[1]), v(posts[2])],
+    [v(posts[2]), v(posts[3])],
+    [v(posts[3]), v(posts[0])],
+  ];
+  addStrands(grp, strands, {
+    geo: new THREE.SphereGeometry(0.09, 10, 8),
+    colors: ["#ffcf8a", "#ffbe72", "#ffd9a2"],
+    perStrand: 14,
+    sag: 0.7,
+  });
+
+  // Low lounge benches, potted agave + palms
+  const benchWood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#a46a40", dark: "#5c351d", seed: 71 }), roughness: 0.6 });
+  const b1 = bench(benchWood, steel, 3.2);
+  b1.position.set(24.5, y, 27.4);
+  b1.rotation.y = Math.PI;
+  grp.add(b1);
+  const b2 = bench(benchWood, steel, 3.2);
+  b2.position.set(34.6, y, 20.5);
+  b2.rotation.y = -Math.PI / 2;
+  grp.add(b2);
+  const b3 = bench(benchWood, steel, 2.6);
+  b3.position.set(29, y, 16.2);
+  grp.add(b3);
+
+  const pot = new THREE.MeshStandardMaterial({ color: palette.terracotta, roughness: 0.75 });
+  const agaveLeaf = new THREE.MeshStandardMaterial({ color: "#6f9a86", roughness: 0.6 });
+  const palmLeaf = new THREE.MeshStandardMaterial({ color: "#5f7f52", roughness: 0.7 });
+  const trunk = new THREE.MeshStandardMaterial({ color: "#6b4a34", roughness: 0.9 });
+  for (const [px, pz] of [[21.2, 16.2], [21.2, 27.8], [32, 16.2]]) {
+    const a = pottedAgave(M, pot, agaveLeaf);
+    a.position.set(px, y, pz);
+    grp.add(a);
+  }
+  for (const [px, pz] of [[35, 16.2], [30.8, 27.9]]) {
+    const p = pottedPalm(pot, trunk, palmLeaf);
+    p.position.set(px, y, pz);
+    grp.add(p);
+  }
+
+  const guitar = buildStratStyleGuitar(1.5, { mount: "upright" });
+  guitar.position.set(26.4, y, 19.2);
+  guitar.rotation.y = 0.35;
+  grp.add(guitar);
+  const amp = buildComboAmp(1.5);
+  amp.position.set(28.2, y, 18.6);
+  amp.rotation.y = -0.2;
+  grp.add(amp);
+
+  // Origin monument: a small hovering coral cube over a soft glowing tile, no text.
+  const [mx, mz] = originMonument.position;
+  const monument = new THREE.Group();
+  monument.name = "origin-monument";
+  monument.position.set(mx, y, mz);
+  const tile = addMesh(monument, new THREE.BoxGeometry(1.5, 0.05, 1.5), new THREE.MeshStandardMaterial({
+    color: "#f2b49a",
+    emissive: new THREE.Color(palette.coral),
+    emissiveIntensity: 0.7,
+    roughness: 0.4,
+  }), [0, 0.03, 0], [0, 0, 0], false);
+  tile.name = "origin-tile";
+  const cube = addMesh(monument, new THREE.BoxGeometry(0.62, 0.62, 0.62), new THREE.MeshStandardMaterial({
+    color: palette.coral,
+    emissive: new THREE.Color("#f29a7c"),
+    emissiveIntensity: 0.55,
+    roughness: 0.35,
+  }), [0, 1.3, 0]);
+  cube.name = "origin-cube";
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(palette.coral), transparent: true, opacity: 0.5, depthWrite: false }));
+  halo.scale.set(2.6, 2.6, 1);
+  halo.position.y = 1.3;
+  monument.add(halo);
+  grp.add(monument);
+
+  const light = new THREE.PointLight("#ffb978", 40, 22, 1.6);
+  light.position.set(28, y + 3.2, 22);
+  grp.add(light);
+
+  return { group: grp, monument, cube };
+}
+
+// ---------- 2. Cozy Pizzeria (replaces Noodle Bar Alley) ----------
+function buildPizzeria() {
+  const grp = new THREE.Group();
+  grp.name = "space-pizzeria";
+  const R = PIZZERIA.room;
+  const cx = (R.minX + R.maxX) / 2;
+  const cz = (R.minZ + R.maxZ) / 2;
+
+  // Warm terracotta-wood floor
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: woodTexture({ light: "#6c432b", dark: "#2c1810", lines: 65, seed: 84, repeat: [5, 4] }),
+    roughness: 0.62,
+  });
+  addMesh(grp, new THREE.PlaneGeometry(R.maxX - R.minX, R.maxZ - R.minZ), floorMat, [cx, 0.025, cz], [-Math.PI / 2, 0, 0], false);
+
+  const brick = new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#7c3f2e", mortar: "#33211b", repeat: [4, 2], seed: 88 }), roughness: 0.86 });
+  const darkWood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#6a3d24", dark: "#2b160c", seed: 82 }), roughness: 0.6 });
+  const warmWood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#a06a42", dark: "#51311c", seed: 85 }), roughness: 0.52 });
+  const leather = new THREE.MeshStandardMaterial({ color: "#6e2924", roughness: 0.68 });
+  const stone = new THREE.MeshStandardMaterial({ color: "#c9b8a4", roughness: 0.42 });
+  const steel = new THREE.MeshStandardMaterial({ color: "#b6afa7", metalness: 0.84, roughness: 0.3 });
+  const cloth = new THREE.MeshStandardMaterial({ color: "#dfd0be", roughness: 0.88 });
+  const crust = new THREE.MeshStandardMaterial({ color: "#d49752", roughness: 0.72 });
+  const sauce = new THREE.MeshStandardMaterial({ color: "#a83824", roughness: 0.55 });
+  const cheese = new THREE.MeshStandardMaterial({ color: "#ebd08b", roughness: 0.6 });
+  const glass = glassMat("#f4dec4", 0.22);
+
+  // Back wall wainscot behind the oven & prep area
+  boxBetween(grp, darkWood, R.minX, R.maxX, 0, 1.3, R.maxZ - 0.12, R.maxZ, false);
+
+  // Glowing brick pizza oven (x: -31..-25, z: 19.2..22, h: 3.2)
+  const ov = PIZZERIA_FURNITURE.oven;
+  const ox = (ov.minX + ov.maxX) / 2;
+  const oz = (ov.minZ + ov.maxZ) / 2;
+  boxBetween(grp, brick, ov.minX, ov.maxX, 0, 1.25, ov.minZ, ov.maxZ);
+  addMesh(grp, new THREE.CylinderGeometry(2.6, 2.8, 1.7, 18), brick, [ox, 2.05, oz + 0.15]);
+  addMesh(grp, new THREE.CylinderGeometry(0.55, 0.7, 2.4, 12), brick, [ox, 4.1, oz + 0.3]);
+  addMesh(grp, new THREE.BoxGeometry(1.9, 1.0, 0.3), new THREE.MeshStandardMaterial({ color: "#1c1210", roughness: 0.95 }), [ox, 1.65, ov.minZ + 0.1], [0, 0, 0], false);
+  const ovenGlow = addMesh(grp, new THREE.PlaneGeometry(1.65, 0.8), glowMat("#ff8b3d", 1.15), [ox, 1.62, ov.minZ - 0.06], [0, Math.PI, 0], false);
+  const ovenLight = new THREE.PointLight("#ff8f42", 34, 16, 1.7);
+  ovenLight.position.set(ox, 2.1, ov.minZ - 1.2);
+  grp.add(ovenLight);
+  ovenGlow.userData = { light: ovenLight, baseIntensity: 34 };
+
+  // Front service counter with pie display case & pizza peels
+  const ct = PIZZERIA_FURNITURE.counter;
+  boxBetween(grp, darkWood, ct.minX, ct.maxX, 0, 1.05, ct.minZ, ct.maxZ);
+  boxBetween(grp, stone, ct.minX - 0.12, ct.maxX + 0.12, 1.05, 1.16, ct.minZ - 0.12, ct.maxZ + 0.12, false);
+  boxBetween(grp, steel, -27.2, -23.4, 1.16, 1.22, ct.minZ + 0.08, ct.maxZ - 0.08, false);
+  boxBetween(grp, glass, -27.2, -23.4, 1.22, 1.85, ct.minZ + 0.08, ct.maxZ - 0.08, false);
+  boxBetween(grp, steel, -27.2, -23.4, 1.85, 1.9, ct.minZ + 0.08, ct.maxZ - 0.08, false);
+  for (const px of [-26.4, -25.3, -24.2]) {
+    addMesh(grp, new THREE.CylinderGeometry(0.42, 0.44, 0.05, 16), crust, [px, 1.26, (ct.minZ + ct.maxZ) / 2], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.36, 0.36, 0.02, 16), sauce, [px, 1.29, (ct.minZ + ct.maxZ) / 2], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.33, 0.33, 0.015, 16), cheese, [px, 1.305, (ct.minZ + ct.maxZ) / 2], [0, 0, 0], false);
+  }
+  for (const [px, pz, rot] of [[-24.4, 19.6, 0.18], [-24.0, 20.1, -0.14], [-31.6, 19.7, -0.2]]) {
+    const peel = new THREE.Group();
+    peel.position.set(px, 0, pz);
+    peel.rotation.set(-0.18, rot, 0);
+    addMesh(peel, new THREE.CylinderGeometry(0.025, 0.028, 1.75, 8), warmWood, [0, 0.9, 0], [0, 0, 0], false);
+    addMesh(peel, new THREE.BoxGeometry(0.46, 0.52, 0.03), warmWood, [0, 1.82, 0], [0, 0, 0], false);
+    grp.add(peel);
+  }
+
+  // Prep table, firewood stack, potted palm, drinks fridge
+  const pt = PIZZERIA_FURNITURE.prepTable;
+  boxBetween(grp, steel, pt.minX, pt.maxX, 0, 0.96, pt.minZ, pt.maxZ);
+  for (const dx of [-36.2, -35.0, -34.1]) addMesh(grp, new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12), cloth, [dx, 1.0, (pt.minZ + pt.maxZ) / 2], [0, 0, 0], false);
+  const ws = PIZZERIA_FURNITURE.woodStack;
+  boxBetween(grp, darkWood, ws.minX, ws.maxX, 0, 1.35, ws.minZ, ws.maxZ);
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      addMesh(grp, new THREE.CylinderGeometry(0.11, 0.12, 0.75, 8), warmWood, [ws.minX + 0.28 + col * 0.4, 0.2 + row * 0.28, ws.minZ + 0.3], [Math.PI / 2, 0, 0], false);
+    }
+  }
+  const fr = PIZZERIA_FURNITURE.fridge;
+  boxBetween(grp, steel, fr.minX, fr.maxX, 0, fr.height, fr.minZ, fr.maxZ);
+  addMesh(grp, new THREE.PlaneGeometry(fr.maxZ - fr.minZ - 0.3, 1.6), glowMat("#f0d8b8", 0.55), [fr.minX - 0.02, 1.2, (fr.minZ + fr.maxZ) / 2], [0, -Math.PI / 2, 0], false);
+  const palm = pottedPalm(brick, darkWood, new THREE.MeshStandardMaterial({ color: '#3c6e42', roughness: 0.8 }));
+  palm.position.set(-40.2, 0, 21.6);
+  palm.scale.setScalar(0.95);
+  grp.add(palm);
+
+  // Cozy booths along west and east walls (3 per side)
+  const buildBoothRow = (boxB, dir) => {
+    const bw = boxB.maxX - boxB.minX;
+    for (let i = 0; i < 3; i++) {
+      const bz0 = boxB.minZ + 0.4 + i * 3.45;
+      const bz1 = bz0 + 3.1;
+      const bmid = (bz0 + bz1) / 2;
+      boxBetween(grp, darkWood, boxB.minX, boxB.maxX, 0, 1.28, bz0, bz0 + 0.14);
+      boxBetween(grp, darkWood, boxB.minX, boxB.maxX, 0, 1.28, bz1 - 0.14, bz1);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.05, 0.52, bz0 + 0.16, bz0 + 0.85);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.52, 1.16, bz0 + 0.16, bz0 + 0.36);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.05, 0.52, bz1 - 0.85, bz1 - 0.16);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.52, 1.16, bz1 - 0.36, bz1 - 0.16);
+      const tx = boxB.minX + bw * 0.5;
+      boxBetween(grp, warmWood, boxB.minX + 0.35, boxB.maxX - 0.25, 0.74, 0.8, bmid - 0.48, bmid + 0.48, false);
+      addMesh(grp, new THREE.CylinderGeometry(0.06, 0.12, 0.74, 8), darkWood, [tx, 0.37, bmid], [0, 0, 0], false);
+      const lx = dir > 0 ? boxB.minX + 0.45 : boxB.maxX - 0.45;
+      addMesh(grp, new THREE.CylinderGeometry(0.12, 0.16, 0.2, 10), glowMat("#ffbd7a", 0.85), [lx, 0.94, bmid], [0, 0, 0], false);
+    }
+  };
+  buildBoothRow(PIZZERIA_FURNITURE.boothsWest, 1);
+  buildBoothRow(PIZZERIA_FURNITURE.boothsEast, -1);
+
+  // Four central tables with chairs
+  for (const tb of [PIZZERIA_FURNITURE.tableW1, PIZZERIA_FURNITURE.tableW2, PIZZERIA_FURNITURE.tableE1, PIZZERIA_FURNITURE.tableE2]) {
+    const tx = (tb.minX + tb.maxX) / 2;
+    const tz = (tb.minZ + tb.maxZ) / 2;
+    addMesh(grp, new THREE.CylinderGeometry(0.68, 0.68, 0.06, 18), warmWood, [tx, 0.76, tz]);
+    addMesh(grp, new THREE.CylinderGeometry(0.55, 0.55, 0.015, 16), cloth, [tx, 0.8, tz], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.06, 0.16, 0.74, 10), darkWood, [tx, 0.37, tz]);
+    addMesh(grp, new THREE.CylinderGeometry(0.08, 0.1, 0.15, 8), glowMat("#ffbe78", 0.9), [tx, 0.88, tz], [0, 0, 0], false);
+    for (const [ox2, oz2] of [[-0.85, 0], [0.85, 0], [0, -0.85], [0, 0.85]]) {
+      addMesh(grp, new THREE.BoxGeometry(0.42, 0.06, 0.42), darkWood, [tx + ox2, 0.46, tz + oz2], [0, 0, 0], false);
+      addMesh(grp, new THREE.CylinderGeometry(0.03, 0.04, 0.46, 6), darkWood, [tx + ox2, 0.23, tz + oz2], [0, 0, 0], false);
+    }
+  }
+
+  // Dim warm overhead pendant lights
+  for (const [lx, lz] of [[-34.5, 10.5], [-21.5, 10.5], [-28, 13.5]]) {
+    const l = new THREE.PointLight("#ffb36b", 18, 13, 1.8);
+    l.position.set(lx, 4.4, lz);
+    grp.add(l);
+    addMesh(grp, new THREE.ConeGeometry(0.32, 0.28, 12, 1, true), darkWood, [lx, 4.65, lz], [0, 0, 0], false);
+    addMesh(grp, new THREE.SphereGeometry(0.11, 10, 8), glowMat("#ffcb88", 1.0), [lx, 4.5, lz], [0, 0, 0], false);
+  }
+
+  return { group: grp, ovenGlow };
+}
+
+// ---------- 3. Record Shop with Listening Booth ----------
+// One geometry holding many album-sleeve quads, each showing a different atlas cell.
+function sleeveQuads(items, atlasCols = 8, atlasRows = 4) {
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  const tmp = new THREE.Vector3();
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  items.forEach((it, i) => {
+    e.set(it.rot[0], it.rot[1], it.rot[2]);
+    q.setFromEuler(e);
+    m.compose(new THREE.Vector3(...it.pos), q, new THREE.Vector3(1, 1, 1));
+    const h = it.size / 2;
+    const corners = [[-h, -h], [h, -h], [h, h], [-h, h]];
+    const cell = it.cell % (atlasCols * atlasRows);
+    const u0 = (cell % atlasCols) / atlasCols;
+    const v0 = 1 - (Math.floor(cell / atlasCols) + 1) / atlasRows;
+    const base = i * 4;
+    corners.forEach(([cx, cy], k) => {
+      tmp.set(cx, cy, 0).applyMatrix4(m);
+      pos.push(tmp.x, tmp.y, tmp.z);
+      uv.push(u0 + (k === 1 || k === 2 ? 1 / atlasCols : 0), v0 + (k >= 2 ? 1 / atlasRows : 0));
+    });
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildRecordShop(M) {
+  const grp = new THREE.Group();
+  grp.name = "space-record-shop";
+  const S = SHOP;
+
+  const exterior = new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#5c3a40", seed: 13, repeat: [6, 2] }), roughness: 0.85 });
+  const plaster = new THREE.MeshStandardMaterial({ color: "#c9a88a", roughness: 0.9 });
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: woodTexture({ light: "#a8703e", dark: "#5a361c", lines: 70, seed: 101, repeat: [3, 3] }),
+    roughness: 0.42,
+  });
+  addMesh(grp, new THREE.PlaneGeometry(S.maxX - S.minX - 0.8, S.maxZ - S.minZ - 0.8), floorMat, [(S.minX + S.maxX) / 2, 0.02, (S.minZ + S.maxZ) / 2], [-Math.PI / 2, 0, 0], false);
+
+  const H = S.height;
+  boxBetween(grp, exterior, S.minX, S.maxX, 0, H, S.minZ, S.minZ + T);
+  boxBetween(grp, exterior, S.minX, S.minX + T, 0, H, S.minZ, S.maxZ);
+  boxBetween(grp, exterior, S.maxX - T, S.maxX, 0, H, S.minZ, S.maxZ);
+  // Interior plaster skins
+  addMesh(grp, new THREE.PlaneGeometry(S.maxX - S.minX - 2 * T, H), plaster, [(S.minX + S.maxX) / 2, H / 2, S.minZ + T + 0.01], [0, 0, 0], false);
+  addMesh(grp, new THREE.PlaneGeometry(S.maxZ - S.minZ - 2 * T, H), plaster, [S.minX + T + 0.01, H / 2, (S.minZ + S.maxZ) / 2], [0, Math.PI / 2, 0], false);
+  addMesh(grp, new THREE.PlaneGeometry(S.maxZ - S.minZ - 2 * T, H), plaster, [S.maxX - T - 0.01, H / 2, (S.minZ + S.maxZ) / 2], [0, -Math.PI / 2, 0], false);
+
+  // Front: glass storefront windows either side of a wide open glowing entrance
+  const frame = new THREE.MeshStandardMaterial({ color: "#2c2224", metalness: 0.6, roughness: 0.4 });
+  const fz = S.maxZ - T / 2;
+  for (const [x0, x1] of [[S.minX, S.doorMinX], [S.doorMaxX, S.maxX]]) {
+    boxBetween(grp, exterior, x0, x1, 0, 0.7, S.maxZ - T, S.maxZ);
+    addMesh(grp, new THREE.PlaneGeometry(x1 - x0 - 0.2, 3.2), glassMat("#f6dcbc", 0.2), [(x0 + x1) / 2, 2.3, fz], [0, 0, 0], false);
+    boxBetween(grp, frame, x0, x1, 3.9, 4.05, S.maxZ - T, S.maxZ, false);
+    for (const x of [x0 + 0.05, (x0 + x1) / 2, x1 - 0.05]) boxBetween(grp, frame, x - 0.06, x + 0.06, 0.7, 3.9, S.maxZ - T, S.maxZ, false);
+  }
+  boxBetween(grp, exterior, S.minX, S.maxX, 4.05, H, S.maxZ - T, S.maxZ);
+  const threshold = glowMat(palette.apricot, 0.9);
+  boxBetween(grp, threshold, S.doorMinX, S.doorMaxX, 3.9, 4.05, S.maxZ - T - 0.02, S.maxZ + 0.02, false);
+  const awning = addMesh(grp, new THREE.PlaneGeometry(S.doorMaxX - S.doorMinX + 1.4, 1.4), new THREE.MeshStandardMaterial({ color: palette.seafoam, roughness: 0.85, side: THREE.DoubleSide }), [(S.doorMinX + S.doorMaxX) / 2, 4.3, S.maxZ + 0.6], [-1.05, 0, 0]);
+  awning.castShadow = false;
+  const doorGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(palette.apricot), transparent: true, opacity: 0.35, depthWrite: false }));
+  doorGlow.scale.set(8, 5, 1);
+  doorGlow.position.set((S.doorMinX + S.doorMaxX) / 2, 2, S.maxZ + 0.3);
+  grp.add(doorGlow);
+
+  // Roof (hidden while you're inside so the camera can look down into the shop)
+  const roof = boxBetween(grp, new THREE.MeshStandardMaterial({ color: "#2e2426", roughness: 0.8 }), S.minX - 0.2, S.maxX + 0.2, H, H + 0.3, S.minZ - 0.2, S.maxZ + 0.2);
+  roof.name = "record-shop-roof";
+
+  // Wooden flip bins full of warm-toned sleeves
+  const atlas = sleeveAtlasTexture();
+  const sleeveMat = new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.55, side: THREE.DoubleSide });
+  const binWood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#8e5a32", dark: "#4a2c16", seed: 111 }), roughness: 0.6 });
+  const sleeves = [];
+  let cell = 0;
+  for (const bz of [-22.5, -26.5]) {
+    boxBetween(grp, binWood, 21.6, 29.4, 0, 0.62, bz - 0.6, bz + 0.6);
+    for (const side of [-1, 1]) boxBetween(grp, binWood, 21.6, 29.4, 0.62, 1.0, bz + side * 0.6 - 0.04, bz + side * 0.6 + 0.04, false);
+    for (let x = 21.9; x < 29.2; x += 0.13) {
+      sleeves.push({ pos: [x, 0.95, bz], rot: [0, Math.PI / 2, 0.25 + Math.sin(x * 7) * 0.05], size: 0.62, cell: cell++ * 7 });
+    }
+  }
+
+  // Illuminated wall shelves with face-out sleeves
+  const ledMat = glowMat(palette.apricot, 1.1);
+  for (const [wx, facing] of [[S.minX + T + 0.25, Math.PI / 2], [S.maxX - T - 0.25, -Math.PI / 2]]) {
+    for (let level = 0; level < 3; level++) {
+      const sy = 1.6 + level * 1.05;
+      const z0 = wx > 26 ? -27.6 : -24.4;
+      const z1 = -18.6;
+      boxBetween(grp, binWood, wx - 0.25, wx + 0.25, sy - 0.04, sy + 0.04, z0, z1, false);
+      boxBetween(grp, ledMat, wx - 0.26, wx + 0.26, sy - 0.07, sy - 0.04, z0, z1, false);
+      for (let z = z0 + 0.5; z < z1 - 0.3; z += 0.85) {
+        sleeves.push({ pos: [wx + Math.sin(facing) * 0.1, sy + 0.42, z], rot: [-0.1, facing, 0], size: 0.72, cell: cell++ * 5 });
+      }
+    }
+  }
+  addMesh(grp, sleeveQuads(sleeves), sleeveMat, [0, 0, 0], [0, 0, 0], false);
+
+  // Cash counter
+  boxBetween(grp, binWood, 30.2, 33, 0, 1.05, -21.2, -19.9);
+
+  // Glass-walled listening booth: turntable, warm lamp, headphones, stool
+  const B = BOOTH;
+  const bglass = glassMat("#e8d4c0", 0.16);
+  addMesh(grp, new THREE.PlaneGeometry(B.maxZ - B.minZ, 3), bglass, [B.minX + 0.05, 1.5, (B.minZ + B.maxZ) / 2], [0, Math.PI / 2, 0], false);
+  addMesh(grp, new THREE.PlaneGeometry(B.doorMinX - B.minX, 3), bglass, [(B.minX + B.doorMinX) / 2, 1.5, B.maxZ - 0.05], [0, 0, 0], false);
+  addMesh(grp, new THREE.PlaneGeometry(B.maxX - B.doorMaxX, 3), bglass, [(B.doorMaxX + B.maxX) / 2, 1.5, B.maxZ - 0.05], [0, 0, 0], false);
+  for (const [x, z] of [[B.minX, B.maxZ], [B.minX, B.minZ], [B.doorMinX, B.maxZ], [B.doorMaxX, B.maxZ], [B.maxX, B.maxZ]]) {
+    boxBetween(grp, frame, x - 0.05, x + 0.05, 0, 3, z - 0.05, z + 0.05, false);
+  }
+  boxBetween(grp, frame, B.minX, B.maxX, 3, 3.1, B.minZ, B.maxZ, false);
+  boxBetween(grp, binWood, 31, 32.9, 0, 0.9, -32.3, -30.8);
+  const tt = new THREE.Group();
+  tt.position.set(31.95, 0.9, -31.55);
+  addMesh(tt, new THREE.BoxGeometry(0.9, 0.12, 0.7), binWood, [0, 0.06, 0]);
+  addMesh(tt, new THREE.CylinderGeometry(0.28, 0.28, 0.03, 32), new THREE.MeshStandardMaterial({ color: "#121014", roughness: 0.3 }), [-0.08, 0.135, 0]);
+  addMesh(tt, new THREE.CylinderGeometry(0.09, 0.09, 0.032, 24), new THREE.MeshStandardMaterial({ color: palette.terracotta }), [-0.08, 0.14, 0]);
+  addMesh(tt, new THREE.BoxGeometry(0.02, 0.02, 0.36), M.chrome, [0.3, 0.17, 0.02], [0, 0.35, 0]);
+  grp.add(tt);
+  const lampShade = new THREE.MeshStandardMaterial({ color: palette.apricot, emissive: new THREE.Color(palette.sunsetAmber), emissiveIntensity: 0.9, side: THREE.DoubleSide });
+  addMesh(grp, new THREE.CylinderGeometry(0.02, 0.02, 0.7, 8), M.blackMetal, [32.6, 1.25, -32.1]);
+  addMesh(grp, new THREE.ConeGeometry(0.24, 0.26, 18, 1, true), lampShade, [32.6, 1.65, -32.1]);
+  const boothLight = new THREE.PointLight("#ffb46e", 10, 6, 1.8);
+  boothLight.position.set(32.4, 1.7, -31.8);
+  grp.add(boothLight);
+  const phones = new THREE.Group();
+  phones.position.set(31.4, 0.95, -31.1);
+  phones.rotation.set(-Math.PI / 2, 0, 0.6);
+  addMesh(phones, new THREE.TorusGeometry(0.13, 0.015, 8, 20, Math.PI), M.blackMetal);
+  for (const sx of [-1, 1]) addMesh(phones, new THREE.CylinderGeometry(0.06, 0.06, 0.04, 16), M.leather, [sx * 0.13, 0, 0], [0, 0, Math.PI / 2]);
+  grp.add(phones);
+  addMesh(grp, new THREE.CylinderGeometry(0.26, 0.26, 0.08, 16), binWood, [30.7, 0.7, -30.6]);
+  addMesh(grp, new THREE.CylinderGeometry(0.04, 0.05, 0.66, 8), M.chrome, [30.7, 0.33, -30.6]);
+
+  // Instruments on display inside
+  const guitar = buildStratStyleGuitar(1.5, { mount: "upright" });
+  guitar.position.set(20.3, 0, -29.6);
+  guitar.rotation.y = Math.PI / 2;
+  grp.add(guitar);
+  const bass = buildPBassStyleBass(1.5, { mount: "upright" });
+  bass.position.set(20.3, 0, -31.6);
+  bass.rotation.y = Math.PI / 2;
+  grp.add(bass);
+  const amp = buildComboAmp(1.4);
+  amp.position.set(20.5, 0, -27.4);
+  amp.rotation.y = Math.PI / 2;
+  grp.add(amp);
+
+  for (const [lx, lz] of [[23, -21], [28, -28]]) {
+    const l = new THREE.PointLight("#ffbe84", 22, 13, 1.7);
+    l.position.set(lx, 4.2, lz);
+    grp.add(l);
+  }
+
+  return { group: grp, roof };
+}
+
+// Every space's group (design coordinates) by slug, plus the animated / toggled parts.
+export function buildSpaces() {
+  const M = getInstrumentMaterials();
+  const rooftop = buildRooftop(M);
+  const pizzeria = buildPizzeria();
+  const shop = buildRecordShop(M);
+  const phase2 = buildPhase2Spaces();
+  const added = buildNewSpaces(M);
+  return {
+    ...phase2,
+    groups: { rooftop: rooftop.group, pizzeria: pizzeria.group, "record-shop": shop.group, ...phase2.groups, ...added.groups },
+    roofs: { "record-shop": [shop.roof], ...phase2.roofs, ...added.roofs },
+    originMonument: rooftop.monument,
+    originCube: rooftop.cube,
+    ovenGlow: pizzeria.ovenGlow,
+  };
+}

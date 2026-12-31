@@ -1,0 +1,339 @@
+import PlayPads from "./PlayPads.jsx";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Canvas } from "@react-three/fiber";
+import * as THREE from "three";
+import CityScene from "./world/CityScene.jsx";
+import HiddenWorld from "./world/HiddenWorld.jsx";
+import OriginWorld from "./world/OriginWorld.jsx";
+import { IntroSky } from "./world/IntroSky.jsx";
+import { beginFlight, resetIntro } from "./world/intro.js";
+import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
+import { startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
+import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
+import { parsePlace, placeUrl } from "./places.js";
+import { CityMap } from "./CityMap.jsx";
+import { ControlsMenu } from "./ControlsMenu.jsx";
+import { cameraMemory } from "./world/rig.js";
+import { cityRides } from "./world/rides.js";
+import { placeStartView } from "./world/placeView.js";
+
+const SHOT_REALMS = { hidden: "hidden", origin: "origin" };
+
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setReduced(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
+function citySpawn(place) {
+  const space = place ? getSpace(place) : null;
+  if (space?.status === "built") {
+    return { position: space.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch };
+  }
+  return { position: playerConfig.start, dist: cameraConfig.initialDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
+}
+
+// A fresh Launch flies all the way in to the closest zoom on the figure (a built ?place=
+// still lands on its own deep-link view).
+function launchSpawn(place) {
+  const spawn = citySpawn(place);
+  if (spawn.position !== playerConfig.start) return spawn;
+  return { ...spawn, dist: cameraConfig.minDistance, fresh: true };
+}
+
+function writePlace(place) {
+  const next = placeUrl(window.location.href, place);
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (next !== current) window.history.replaceState(null, "", next);
+}
+
+// True once world input is live (after Launch and any intro flight); polled, so it only
+// re-renders when the flag actually flips.
+function useInputReady(active) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setReady(false);
+      return undefined;
+    }
+    const check = () => setReady(input.enabled);
+    check();
+    const id = setInterval(check, 250);
+    return () => clearInterval(id);
+  }, [active]);
+  return ready;
+}
+
+// Bottom-left thumb stick for phones (hidden on desktop via CSS).
+function TouchStick() {
+  const base = useRef();
+  const knob = useRef();
+  const pointerId = useRef(null);
+
+  const setKnob = (nx, ny) => {
+    input.stick.x = nx;
+    input.stick.y = ny;
+    if (knob.current) knob.current.style.transform = `translate(${nx * 36}px, ${ny * 36}px)`;
+  };
+
+  const update = (e) => {
+    const rect = base.current.getBoundingClientRect();
+    const dx = e.clientX - (rect.left + rect.width / 2);
+    const dy = e.clientY - (rect.top + rect.height / 2);
+    const max = rect.width / 2;
+    const len = Math.hypot(dx, dy);
+    const scale = len > 0 ? Math.min(len, max) / len / max : 0;
+    setKnob(dx * scale, dy * scale);
+  };
+
+  const end = () => {
+    pointerId.current = null;
+    setKnob(0, 0);
+  };
+
+  return (
+    <div
+      ref={base}
+      className="joystick"
+      aria-hidden="true"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        pointerId.current = e.pointerId;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        input.target = null;
+        update(e);
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerId === pointerId.current) update(e);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+    >
+      <div ref={knob} className="knob" />
+    </div>
+  );
+}
+
+export default function App() {
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const shot = params.get("shot");
+  const debug = params.get("debug") === "1";
+  const initial = useMemo(() => parsePlace(window.location.search, spaces), []);
+
+  const [started, setStarted] = useState(Boolean(shot));
+  const [starting, setStarting] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [ridePrompt, setRidePrompt] = useState(null);
+  const [ballState, setBallState] = useState(null);
+  const [playState, setPlayState] = useState(null);
+  const [playPrompt, setPlayPrompt] = useState(null);
+  const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
+  const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
+  // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
+  const [unlocked, setUnlocked] = useState(() => {
+    resetIntro(shot ? "done" : "pre");
+    return Boolean(shot);
+  });
+  const rigRef = useRef(null);
+  const reducedMotion = useReducedMotion();
+
+  useKeyboard();
+
+  // Nothing in the world responds to input until Launch and the fly-in have finished.
+  useEffect(() => {
+    setInputEnabled(unlocked);
+    return () => setInputEnabled(false);
+  }, [unlocked]);
+
+  useEffect(() => {
+    setEnginePaused(paused);
+  }, [paused]);
+
+  const togglePlayback = useCallback(() => setPaused((p) => !p), []);
+
+  const handleStart = async () => {
+    if (starting || started) return;
+    setStarting(true);
+    try {
+      await startAudio();
+      setStarted(true);
+      beginFlight({ reduced: reducedMotion, onDone: () => setUnlocked(true) });
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const enterRealm = useCallback((next) => {
+    if (!isAudioStarted()) startAudio().catch(() => {});
+    input.target = null;
+    writePlace(next);
+    setRealm(next);
+  }, []);
+
+  const returnToCity = useCallback((from) => {
+    const back = realms[from].returnTo;
+    input.target = null;
+    setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch });
+    writePlace(back.place);
+    setRealm("city");
+  }, []);
+
+  const onPlaceChange = useCallback((place) => writePlace(place), []);
+
+  const inputReady = useInputReady(started);
+
+  // Map jump: a space lands exactly like its ?place= deep link (spawn, remembered view or
+  // place start view); stages and the record get a framed street view.
+  const jumpTo = useCallback((target) => {
+    cityRides.forceDismount();
+    const rig = rigRef.current;
+    if (!rig || !input.enabled || worldState.realm !== "city") return;
+    resetInput();
+    const saved = target.place ? cameraMemory.get(target.memoryKey) : null;
+    const view = target.view ?? saved ?? placeStartView(target.place);
+    // Switching keys first saves the view being left (e.g. the city's) under its own key.
+    rig.setMemoryKey(target.memoryKey, { instant: true });
+    rig.setView({ ...view, instant: true });
+    // The city rig's teleport also syncs the stable place (URL, roofs, audio) with no bounce.
+    rig.teleport(target.land[0], target.land[1]);
+    rig.state.facing = target.facing;
+    rig.state.speed = 0;
+    rig.saveView();
+  }, []);
+
+  useEffect(() => {
+    window.__cyberphunkControl = {
+      setState: ({ x, z, dist, yaw, pitch } = {}) => {
+        const rig = rigRef.current;
+        if (!rig) return;
+        if (typeof x === "number" || typeof z === "number") rig.teleport(x ?? rig.state.pos.x, z ?? rig.state.pos.z);
+        rig.setView({ dist, yaw, pitch });
+      },
+      getState: () => {
+        const s = rigRef.current?.state;
+        return s ? { realm: worldState.realm, x: s.pos.x, y: s.pos.y, z: s.pos.z, dist: s.dist, yaw: s.yaw, pitch: s.pitch } : null;
+      },
+      togglePlayback,
+      setPaused,
+      enterRealm,
+      resetPeak,
+      audio: audioSnapshot,
+    };
+    return () => {
+      delete window.__cyberphunkControl;
+    };
+  }, [togglePlayback, enterRealm]);
+
+  // Debug view only with ?debug=1, rebuilt at most 4 times a second when read.
+  useEffect(() => {
+    if (!debug) return undefined;
+    let cache = null;
+    let at = 0;
+    Object.defineProperty(window, "__cyberphunk", {
+      configurable: true,
+      get() {
+        const now = performance.now();
+        if (!cache || now - at > 250) {
+          at = now;
+          cache = { ...audioSnapshot(), ...worldState };
+        }
+        return cache;
+      },
+    });
+    return () => {
+      delete window.__cyberphunk;
+    };
+  }, [debug]);
+
+  return (
+    <main className={unlocked ? "stage" : "stage stage--intro"}>
+      <Canvas
+        shadows
+        dpr={[1, 2]}
+        camera={{ fov: 44, near: 0.1, far: cameraConfig.far, position: [8, 34, 90] }}
+        gl={{ antialias: true, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
+      >
+        {realm === "city" && (
+          <CityScene
+            reducedMotion={reducedMotion}
+            paused={paused}
+            spawn={spawn}
+            shot={shot}
+            onTogglePlayback={togglePlayback}
+            onEnterRealm={enterRealm}
+            onPlaceChange={onPlaceChange}
+            onRidePrompt={setRidePrompt}
+            onBallState={setBallState}
+            onPlayState={setPlayState}
+            onPlayPrompt={setPlayPrompt}
+            rigRef={rigRef}
+          />
+        )}
+        {realm === "hidden" && <HiddenWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
+        {realm === "origin" && <OriginWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("origin")} rigRef={rigRef} />}
+        {!unlocked && <IntroSky renderWorld={realm !== "city"} reducedMotion={reducedMotion} />}
+      </Canvas>
+
+      {!started && (
+        <div className="overlay overlay--intro">
+          <button type="button" className="start-button" onClick={handleStart} disabled={starting} aria-busy={starting}>
+            Launch Cyberphunk
+          </button>
+        </div>
+      )}
+
+      {unlocked && (
+        <>
+          <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
+          <TouchStick />
+          {realm === "city" && ballState?.held && (
+            <button
+              type="button"
+              className="shoot-button"
+              onPointerDown={() => window.__cyberphunkShootStart?.()}
+              onPointerUp={() => window.__cyberphunkShootRelease?.()}
+              onPointerCancel={() => window.__cyberphunkShootRelease?.()}
+              style={{
+                position: "fixed", right: "18px", bottom: "136px", zIndex: 25,
+                padding: "10px 18px", borderRadius: "999px", border: "1px solid rgba(255,215,165,0.45)",
+                background: ballState.charging
+                  ? `linear-gradient(90deg, rgba(217,120,85,0.92) ${Math.round(ballState.charge * 100)}%, rgba(22,16,28,0.84) ${Math.round(ballState.charge * 100)}%)`
+                  : "rgba(22,16,28,0.84)",
+                color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)",
+              }}
+            >
+              Hold to Shoot (E)
+            </button>
+          )}
+          {realm === "city" && ridePrompt && (
+            <button
+              type="button"
+              className="ride-button"
+              onClick={() => window.__cyberphunkToggleRide?.()}
+              style={{
+                position: "fixed", right: "18px", bottom: "84px", zIndex: 25,
+                padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(255,235,210,0.35)",
+                background: "rgba(22,16,28,0.82)", color: "#fff4e6", fontSize: "14px",
+                fontWeight: 600, letterSpacing: "0.02em", cursor: "pointer", backdropFilter: "blur(8px)",
+              }}
+            >
+              {ridePrompt} (F)
+            </button>
+          )}
+          {realm === "city" && !playState && playPrompt && (
+            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "184px", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{playPrompt} (E)</button>
+          )}
+          {realm === "city" && playState && (
+            <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onExit={() => window.__cyberphunkExitPlay?.()} />
+          )}
+          {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
+        </>
+      )}
+    </main>
+  );
+}

@@ -1,37 +1,24 @@
 {
   "name": "cyberphunk",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
-  "dependencies": {
-    "drei": "1.5.7",
-    "react": "17.0.1",
-    "react-dom": "17.0.1",
-    "react-scripts": "4.0.0",
-    "react-three-fiber": "5.3.1",
-    "three": "0.122.0",
-    "use-cannon": "0.5.3"
-  },
+  "type": "module",
   "scripts": {
-    "start": "react-scripts start",
-    "build": "react-scripts build",
-    "test": "react-scripts test",
-    "eject": "react-scripts eject"
+    "dev": "vite",
+    "start": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test src/mix.test.js src/places.test.js src/layout.test.js src/sites.test.js src/placeView.test.js src/skyClock.test.js src/mapData.test.js src/controls.test.js src/intro.test.js src/cameraClearance.test.js src/loopFile.test.js src/songs.test.js src/doorway.test.js src/view.test.js src/stageGear.test.js src/rooftopPool.test.js src/waterway.test.js src/rides.test.js src/basketball.test.js src/colliders.test.js src/playMode.test.js"
   },
-  "eslintConfig": {
-    "extends": [
-      "react-app"
-    ]
+  "dependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0",
+    "tone": "^15.1.22"
   },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "vite": "^8.4.6"
   }
 }

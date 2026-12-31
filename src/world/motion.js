@@ -1,0 +1,211 @@
+import { resolveCircle } from "./collision.js";
+
+// Walk = walkSpeed, Shift = runSpeed, Cmd/Ctrl+Shift = runSpeed * ULTRA_MULTIPLIER.
+export const ULTRA_MULTIPLIER = 2.25;
+
+// Longest move per collision substep. Must stay under (wall thickness / 2 + radius) so a
+// 0.4-thick wall can never be crossed in one substep, even at ultra speed.
+export const MAX_SUBSTEP = 0.2;
+
+export function keySpeedFraction(keys, walkFrac) {
+  if (keys.has("ultra")) return ULTRA_MULTIPLIER;
+  if (keys.has("run")) return 1;
+  return walkFrac;
+}
+
+// ---------- Click / tap cadence -> walk speed (mouse and touch alike) ----------
+// Intervals are in seconds. A single or slow click walks; quicker clicks ramp to a jog
+// (the Shift speed) and very quick ones to ultra. Speed eases back as clicking slows.
+export const TAP_SPEED = {
+  windowSeconds: 1.2, // only taps this recent count
+  maxTaps: 4, // the rolling window holds at most this many taps
+  walkInterval: 0.6, // average gap at or above this walks
+  jogInterval: 0.34, // ...this jogs
+  ultraInterval: 0.18, // ...this or quicker is ultra
+  riseRate: 9, // per second, easing up toward the target speed
+  fallRate: 2.5, // per second, easing back down
+};
+
+export function createTapCadence() {
+  return { taps: [], frac: null };
+}
+
+export function resetTapCadence(c) {
+  c.taps.length = 0;
+  c.frac = null;
+}
+
+function recentTaps(c, now) {
+  while (c.taps.length && now - c.taps[0] > TAP_SPEED.windowSeconds) c.taps.shift();
+  return c.taps;
+}
+
+export function recordTap(c, now) {
+  const taps = recentTaps(c, now);
+  taps.push(now);
+  while (taps.length > TAP_SPEED.maxTaps) taps.shift();
+}
+
+const ramp = (from, to, t) => from + (to - from) * t * t * (3 - 2 * t);
+
+/** Speed fraction (of runSpeed) the current tap rhythm asks for. */
+export function tapTargetFraction(c, now, walkFrac) {
+  const taps = recentTaps(c, now);
+  if (taps.length < 2) return walkFrac;
+  const mean = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+  // A pause since the last tap counts as a slower rhythm, so speed falls as clicking stops.
+  const gap = Math.max(mean, now - taps[taps.length - 1]);
+  const { walkInterval: w, jogInterval: j, ultraInterval: u } = TAP_SPEED;
+  if (gap >= w) return walkFrac;
+  if (gap >= j) return ramp(walkFrac, 1, (w - gap) / (w - j));
+  if (gap > u) return ramp(1, ULTRA_MULTIPLIER, (j - gap) / (j - u));
+  return ULTRA_MULTIPLIER;
+}
+
+/** Eased tap speed for this frame. Starts at walk; rises quickly, falls gently. */
+export function stepTapSpeed(c, now, dt, walkFrac) {
+  const target = tapTargetFraction(c, now, walkFrac);
+  if (c.frac === null) c.frac = walkFrac;
+  const rate = target > c.frac ? TAP_SPEED.riseRate : TAP_SPEED.fallRate;
+  c.frac += (target - c.frac) * Math.min(1, dt * rate);
+  return c.frac;
+}
+
+/** Click-to-walk speed: the tap rhythm, unless Shift (jog) or Cmd/Ctrl+Shift (ultra) force more. */
+export function clickWalkFraction(tapFrac, keys, walkFrac) {
+  return Math.max(tapFrac, keySpeedFraction(keys, walkFrac));
+}
+
+/**
+ * Moves p by (sx, sz) in short substeps. Each substep runs the per-axis step-height
+ * check, circle collision and the bounds clamp; ground.groundY follows the floor in
+ * between so stairs taken at speed behave like stairs taken slowly.
+ */
+export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radius, stepHeight, bounds, maxStep = MAX_SUBSTEP }) {
+  const n = Math.max(1, Math.ceil(Math.hypot(sx, sz) / maxStep));
+  const dx = sx / n;
+  const dz = sz / n;
+  for (let i = 0; i < n; i++) {
+    if (Math.abs(groundAt(p.x + dx, p.z) - ground.groundY) <= stepHeight) p.x += dx;
+    if (Math.abs(groundAt(p.x, p.z + dz) - ground.groundY) <= stepHeight) p.z += dz;
+    resolveCircle(p, radius, colliders, stepHeight);
+    // `bounds` is a radius, or a function that clamps p (and the body radius) inside a shape.
+    if (typeof bounds === "function") {
+      bounds(p, radius);
+    } else {
+      const r = Math.hypot(p.x, p.z);
+      if (r > bounds) {
+        p.x *= bounds / r;
+        p.z *= bounds / r;
+      }
+    }
+    if (i < n - 1) {
+      const g = groundAt(p.x, p.z);
+      if (Math.abs(g - ground.groundY) <= stepHeight + 0.05) ground.groundY = g;
+    }
+  }
+}
+
+// ---------- Hop: a small visual arc above the ground position ----------
+export const HOP_HEIGHT = 0.55; // in figure scale units
+export const HOP_SECONDS = 0.42; // takeoff to landing
+
+export function hopPhysics(scale) {
+  const h = HOP_HEIGHT * scale;
+  return { speed: (4 * h) / HOP_SECONDS, gravity: (8 * h) / (HOP_SECONDS * HOP_SECONDS) };
+}
+
+export function createHop() {
+  return { air: false, y: 0, vy: 0, carryX: 0, carryZ: 0, squash: 0, squashV: 0 };
+}
+
+export function startHop(hop, speed, vx, vz) {
+  if (hop.air) return false;
+  hop.air = true;
+  hop.y = 0;
+  hop.vy = speed;
+  hop.carryX = vx;
+  hop.carryZ = vz;
+  return true;
+}
+
+// Returns true on the frame the figure lands.
+export function stepHop(hop, dt, gravity) {
+  if (!hop.air) return false;
+  hop.vy -= gravity * dt;
+  hop.y += hop.vy * dt;
+  if (hop.y > 0) return false;
+  hop.air = false;
+  hop.y = 0;
+  hop.vy = 0;
+  return true;
+}
+
+// Squash & stretch: stretch with vertical speed in the air, a springy squash on landing.
+export function stepSquash(hop, dt, speed, landed) {
+  const target = hop.air ? 0.08 * Math.min(1, Math.abs(hop.vy) / speed) : 0;
+  if (landed) hop.squashV -= 3.4;
+  hop.squashV += (-420 * (hop.squash - target) - 22 * hop.squashV) * dt;
+  hop.squash += hop.squashV * dt;
+  if (!hop.air && Math.abs(hop.squash) < 1e-4 && Math.abs(hop.squashV) < 1e-3) {
+    hop.squash = 0;
+    hop.squashV = 0;
+  }
+  hop.squash = Math.max(-0.2, Math.min(0.14, hop.squash));
+  return hop.squash;
+}
+
+// ---------- Wheel / trackpad / pinch zoom ----------
+export const ZOOM = {
+  trackpadPerPixel: 0.006, // log-distance per pixel of two-finger scroll (a ~300-400 px swipe crosses most of the range)
+  pinchPerPixel: 0.015, // ctrlKey wheel (macOS pinch)
+  mouseStep: 0.15, // log-distance per discrete wheel notch (~16%); also one zoom-button tap
+  holdRate: 1.4, // log-distance per second while a zoom key or button is held
+  maxStepsPerEvent: 3,
+  maxLogPerEvent: 0.6,
+  gestureGapMs: 140, // wheel events closer than this belong to one gesture
+};
+
+const looksLikeNotch = (deltaY, deltaX = 0) => Number.isInteger(deltaY) && Math.abs(deltaY) >= 50 && !deltaX;
+
+/**
+ * Tells mouse-wheel notches from trackpad scrolls by gesture history, not by single events:
+ * a trackpad gesture ramps up from small deltas and can later emit large whole-pixel ones,
+ * which must not turn into notches. A gesture that starts with a notch-like delta is a
+ * wheel until any smooth delta shows up in it. Returns "wheel" | "trackpad" | "pinch".
+ */
+export function createWheelSource() {
+  let lastAt = -Infinity;
+  let kind = "trackpad";
+  return ({ deltaY = 0, deltaX = 0, deltaMode = 0, ctrlKey = false }, now) => {
+    if (ctrlKey) return "pinch";
+    const fresh = now - lastAt > ZOOM.gestureGapMs;
+    lastAt = now;
+    if (deltaMode === 1 || deltaMode === 2) kind = "wheel";
+    else if (fresh) kind = looksLikeNotch(deltaY, deltaX) ? "wheel" : "trackpad";
+    else if (kind === "wheel" && !looksLikeNotch(deltaY, deltaX)) kind = "trackpad";
+    return kind;
+  };
+}
+
+/**
+ * Wheel event -> change in log(distance). Positive zooms out. Discrete mouse wheels
+ * move a fixed step per notch; trackpad scrolls and pinches scale with the delta, so
+ * each gesture is a percentage of the current distance. `source` comes from
+ * createWheelSource; without it a single event is judged on its own.
+ */
+export function wheelZoomLog({ deltaY = 0, deltaX = 0, deltaMode = 0, ctrlKey = false }, source) {
+  if (!deltaY || !Number.isFinite(deltaY)) return 0;
+  const kind = source ?? (ctrlKey ? "pinch" : deltaMode !== 0 || looksLikeNotch(deltaY, deltaX) ? "wheel" : "trackpad");
+  const sign = Math.sign(deltaY);
+  let log;
+  if (kind === "pinch") {
+    log = deltaY * ZOOM.pinchPerPixel;
+  } else if (kind === "wheel") {
+    const notches = deltaMode === 1 ? Math.abs(deltaY) / 3 : deltaMode === 2 ? Math.abs(deltaY) : Math.abs(deltaY) / 100;
+    log = sign * Math.min(Math.max(notches, deltaMode === 0 ? 0.5 : 1), ZOOM.maxStepsPerEvent) * ZOOM.mouseStep;
+  } else {
+    log = deltaY * ZOOM.trackpadPerPixel;
+  }
+  return Math.max(-ZOOM.maxLogPerEvent, Math.min(ZOOM.maxLogPerEvent, log));
+}
