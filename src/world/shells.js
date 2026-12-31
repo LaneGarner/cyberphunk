@@ -19,7 +19,6 @@ const inset = (b, t) => box(b.minX + t, b.maxX - t, b.minZ + t, b.maxZ - t);
 
 const ROOFTOP_SHELL = { box: box(5, 37.6, 13.4, 30.6), height: 9.5, wall: 0.4, door: { side: "minX", from: 19.6, to: 24.4, height: 3.6 }, style: "brick", floor: true };
 const STATION_SHELL = { box: box(38, 66.4, -19, 19), height: 10.5, wall: 0.4, door: { side: "minX", from: -15, to: -9.5, height: 4.2 }, style: "concrete", floor: true, ownEnds: true };
-const PLAZA_SHELL = { box: box(-14.8, 14.8, -62.8, -37.2), height: 17, wall: 0.4, door: { side: "maxZ", from: -3, to: 3, height: 4.2 }, style: "brick" };
 const PIER_SHELL = { box: box(PIER.hall.minX, PIER.hall.maxX, PIER.hall.minZ, PIER.hall.maxZ), height: 21, wall: PIER.hall.wall, door: { side: "minZ", from: -26.5, to: -21.5, height: 4.2 }, style: "stone" };
 const PIZZERIA_SHELL = { box: PIZZERIA.shell, height: PIZZERIA.height, wall: PIZZERIA.wall, door: { side: "minZ", from: PIZZERIA.doorMinX, to: PIZZERIA.doorMaxX, height: PIZZERIA.doorHeight }, style: "brick" };
 
@@ -30,7 +29,6 @@ export const SHELL_SPECS = {
   rooftop: ROOFTOP_SHELL,
   pizzeria: PIZZERIA_SHELL,
   "elevated-train-platform": STATION_SHELL,
-  "rain-soaked-plaza": PLAZA_SHELL,
   "pier-lighthouse": PIER_SHELL,
   ...Object.fromEntries(Object.entries(NEW_SPACES).filter(([, s]) => s.shell).map(([slug, s]) => [slug, s.shell])),
 };
@@ -42,7 +40,6 @@ export const SPACE_INTERIORS = {
   "record-shop": box(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.maxZ),
   "underground-club": box(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.maxZ),
   "elevated-train-platform": inset(STATION_SHELL.box, STATION_SHELL.wall),
-  "rain-soaked-plaza": inset(PLAZA_SHELL.box, PLAZA_SHELL.wall),
   "pier-lighthouse": inset(PIER_SHELL.box, PIER_SHELL.wall),
   "music-store": box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ),
 };
@@ -55,7 +52,6 @@ export const SPACE_CEILINGS = {
   "record-shop": SHOP.height,
   "underground-club": CLUB.height,
   "elevated-train-platform": STATION_SHELL.height,
-  "rain-soaked-plaza": PLAZA_SHELL.height,
   "pier-lighthouse": PIER_SHELL.height,
   "music-store": PAWN.height,
 };
@@ -71,7 +67,6 @@ export const SPACE_EXTENTS = {
     box(TUNNEL.minX, TUNNEL.maxX, STATION_SHELL.box.maxZ, TUNNEL.reach),
     box(TUNNEL.minX, TUNNEL.maxX, -TUNNEL.reach, STATION_SHELL.box.minZ),
   ],
-  "rain-soaked-plaza": [PLAZA_SHELL.box],
   "pier-lighthouse": [PIER_SHELL.box],
   "music-store": [box(PAWN.minX, PAWN.maxX, PAWN.minZ, PAWN.maxZ + 0.6)],
 };

@@ -32,7 +32,6 @@ const SPACE_LABELS = {
   "record-shop": { name: "Record Shop", side: "right" },
   "underground-club": { name: "Club", side: "above" },
   "elevated-train-platform": { name: "Train", side: "above" },
-  "rain-soaked-plaza": { name: "Rain Plaza", side: "below" },
   "pier-lighthouse": { name: "Pier", side: "below" },
   "music-store": { name: "Music Store", side: "left" },
   "recording-studio": { name: "Recording Studio", side: "right" },
@@ -53,10 +52,10 @@ const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfi
 // Per-stage clear landing offsets (local to stage center) on the record-facing side,
 // facing the instruments with matching camera yaw.
 const STAGE_LANDING = {
-  guitar: { dx: -5.4, dz: -4.2, lookX: 1.8,  lookZ: 1.4 },
-  bass:   { dx: -4.6, dz: 4.2,  lookX: 1.8,  lookZ: -1.8 },
+  guitar: { dx: -5.2, dz: -4.2, lookX: 2.6,  lookZ: 2.0 },
+  bass:   { dx: -4.4, dz: 4.0,  lookX: 3.0,  lookZ: -2.6 },
   drums:  { dx: 5.2,  dz: -4.2, lookX: -1.2, lookZ: 1.4 },
-  keys:   { dx: 4.6,  dz: 4.6,  lookX: -1.8, lookZ: -1.8 },
+  keys:   { dx: 4.4,  dz: 4.4,  lookX: -2.0, lookZ: -3.2 },
 };
 
 function stageTarget(st) {

@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyn
 import { handlePopoverKey, registerCommand, registerEscape, registeredCommands } from "./world/input.js";
 import { COMMAND_KEYS, ESCAPE_PRIORITY, isMacPlatform, keyLabel, shortcutSections } from "./world/keys.js";
 import { getViewSnapshot, subscribeView, toggleFirstPerson, toggleFollowCamera } from "./world/view.js";
+import { getEnvSettings, setTimeSetting, setWeatherSetting, subscribeEnvSettings } from "./world/weather.js";
 
 const HOLD_DELAY_MS = 320;
 
 const isTouchDevice = () => window.matchMedia?.("(pointer: coarse)").matches || (navigator.maxTouchPoints ?? 0) > 0;
 
 const useView = () => useSyncExternalStore(subscribeView, getViewSnapshot);
+const useEnv = () => useSyncExternalStore(subscribeEnvSettings, getEnvSettings);
 
 function commandHint(name, isMac) {
   const def = COMMAND_KEYS[name];
@@ -162,6 +164,7 @@ function ShortcutsList({ isMac, uid }) {
  */
 export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
   const view = useView();
+  const env = useEnv();
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState("main");
   const menuButton = useRef(null);
@@ -274,6 +277,33 @@ export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
                     <span className={`controls-switch${view.firstPerson ? " is-on" : ""}`}>{view.firstPerson ? "On" : "Off"}</span>
                   </span>
                 </button>
+              </li>
+              <li>
+                <label className="controls-item controls-select-row">
+                  <span className="controls-item-label">time</span>
+                  <select className="controls-select" aria-label="time" value={env.timeSetting} onChange={(e) => setTimeSetting(e.target.value)}>
+                    <option value="local">local</option>
+                    <option value="dawn">dawn</option>
+                    <option value="day">day</option>
+                    <option value="golden">golden hour</option>
+                    <option value="dusk">dusk</option>
+                    <option value="night">night</option>
+                  </select>
+                </label>
+              </li>
+              <li>
+                <label className="controls-item controls-select-row">
+                  <span className="controls-item-label">weather</span>
+                  <select className="controls-select" aria-label="weather" value={env.weatherSetting} onChange={(e) => setWeatherSetting(e.target.value)}>
+                    <option value="local">local</option>
+                    <option value="clear">clear</option>
+                    <option value="cloudy">cloudy</option>
+                    <option value="fog">fog</option>
+                    <option value="rain">rain</option>
+                    <option value="snow">snow</option>
+                    <option value="thunder">thunder</option>
+                  </select>
+                </label>
               </li>
               <li>
                 <button ref={shortcutsItem} type="button" className="controls-item" onClick={() => setPage("shortcuts")}>

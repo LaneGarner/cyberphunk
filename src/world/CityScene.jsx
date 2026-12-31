@@ -10,6 +10,7 @@ import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBoun
 import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
+import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
@@ -87,7 +88,6 @@ export const CITY_SHOTS = {
   bass: { player: [33, -12], facing: Math.PI, cam: { pos: [24, 9, -6], target: [25.6, 3, -21], fov: 42 } },
   "underground-club": placedShot("underground-club", { player: [-52, -47], facing: Math.PI, cam: { pos: [-52, 15.5, -33.5], target: [-52, 0.4, -50.5], fov: 52 } }),
   "elevated-train-platform": placedShot("elevated-train-platform", { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 17, -27], target: [56, 4.5, -1], fov: 46 } }),
-  "rain-soaked-plaza": placedShot("rain-soaked-plaza", { player: [0, -43], facing: Math.PI, cam: { pos: [0, 14.5, -39.5], target: [0, 1.2, -54], fov: 58 } }),
   "pier-lighthouse": placedShot("pier-lighthouse", { player: [-24, 44], facing: 0, cam: { pos: [-24, 7, 34.2], target: [-24, 6, 58], fov: 56 } }),
   "music-store": placedShot("music-store", { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } }),
   "stages-top": { player: [0, 11.5], facing: Math.PI, cam: { pos: [0, 88, 0.01], target: [0, 0, 0], fov: 52 } },
@@ -289,6 +289,33 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const world = useMemo(() => buildCityWorld(), []);
   const qualityScaler = useMemo(() => createQualityScaler(), []);
   const bloomEnabledRef = useRef(true);
+  const weatherRef = useRef(weatherVisuals(CLEAR_WEATHER));
+  const lightningRef = useRef(0);
+  useEffect(() => {
+    let alive = true;
+    const load = () => fetchLiveWeather({ search: window.location.search }).then((w) => { if (alive) weatherRef.current = weatherVisuals(w); });
+    load();
+    const off = subscribeEnvSettings(load);
+    const id = setInterval(load, WEATHER_REFRESH_MS);
+    return () => { alive = false; off(); clearInterval(id); };
+  }, []);
+  const precip = useMemo(() => {
+    const N = 720;
+    const pos = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 90;
+      pos[i * 3 + 1] = Math.random() * 28;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: "#cfe6f8", size: 0.24, transparent: true, opacity: 0, depthWrite: false });
+    const pts = new THREE.Points(geo, mat);
+    pts.name = "weather-precip";
+    pts.frustumCulled = false;
+    return { pts, geo, mat, pos, N };
+  }, []);
+  useEffect(() => () => { precip.geo.dispose(); precip.mat.dispose(); }, [precip]);
   useEffect(() => {
     onReady?.();
   }, [world, onReady]);
@@ -725,9 +752,49 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     const camDistNow = rig.state.dist || 0;
     const skyScale = Math.max(1, camDistNow / 240);
     world.skyRig.scale.setScalar(skyScale);
+    const wv = weatherRef.current;
     if (fogRef.current) {
       const fogKeep = 1 - Math.max(0, Math.min(1, (camDistNow - 140) / 240));
-      fogRef.current.density = FOG_DENSITY * fogKeep;
+      const targetFog = FOG_DENSITY * wv.fogMul * fogKeep;
+      fogRef.current.density += (targetFog - fogRef.current.density) * (reducedMotion ? 1 : Math.min(1, dt * 3));
+    }
+    const indoors = Boolean(a.place && spaceInteriors[a.place] && !spaces.find((s) => s.slug === a.place)?.outdoor);
+    const isRain = wv.rainRate > 0;
+    const isSnow = wv.snowRate > 0;
+    if (!indoors && (isRain || isSnow)) {
+      const rate = isRain ? wv.rainRate : wv.snowRate;
+      const qual = qualityScaler.spec.waterQuality;
+      precip.pts.visible = true;
+      precip.mat.color.set(isSnow ? "#f2f7ff" : "#b8d6ee");
+      precip.mat.size = isSnow ? 0.34 : 0.22;
+      precip.mat.opacity = Math.min(0.85, (0.35 + rate * 0.45) * (0.5 + 0.5 * qual));
+      const fallSpeed = isSnow ? 3.2 : 22.0 + rate * 10;
+      const driftX = (isSnow ? Math.sin(a.time * 1.4) * 1.8 : 2.5) * (0.4 + wv.wind * 0.04);
+      const arr = precip.pos;
+      const stepDt = reducedMotion ? 0 : dt;
+      const activeCount = Math.floor(precip.N * (0.45 + 0.55 * qual));
+      precip.geo.setDrawRange(0, activeCount);
+      for (let i = 0; i < activeCount; i++) {
+        let x = arr[i * 3] + driftX * stepDt;
+        let y = arr[i * 3 + 1] - fallSpeed * stepDt;
+        let z = arr[i * 3 + 2];
+        if (y < 0.2) {
+          x = p.x + (Math.random() - 0.5) * 76;
+          y = 18 + Math.random() * 14;
+          z = p.z + (Math.random() - 0.5) * 76;
+        }
+        arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z;
+      }
+      precip.geo.attributes.position.needsUpdate = true;
+    } else {
+      precip.pts.visible = false;
+    }
+    if (wv.thunder && !reducedMotion && !indoors) {
+      if (lightningRef.current <= 0 && Math.random() < dt * 0.12) lightningRef.current = 0.22;
+      if (lightningRef.current > 0) {
+        lightningRef.current = Math.max(0, lightningRef.current - dt);
+        if (sunRef.current) sunRef.current.intensity += lightningRef.current * 4.5;
+      }
     }
     if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
     const starU = world.stars.material.uniforms;
@@ -1030,6 +1097,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       <pointLight ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
       <pointLight ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
       <primitive object={world.root} />
+      <primitive object={precip.pts} />
       <primitive object={rideMeshes.group} />
       <primitive object={bballVis.group} />
       <PlayerFigure ref={rig.figure} scale={1.45} />

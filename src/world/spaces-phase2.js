@@ -125,16 +125,7 @@ export const phase2Colliders = {
     })),
   ],
 
-  // Rain plaza: fountain basin, arcade pillars + back walls, wet stone benches, lamps
-  "rain-soaked-plaza": [
-    aabb(-PLAZA.basinR, PLAZA.basinR, PLAZA.fountain[1] - PLAZA.basinR, PLAZA.fountain[1] + PLAZA.basinR, 1.4),
-    ...[-1, 1].flatMap((sg) => [
-    ...ARCADE_Z.flatMap((z) => [column(sg * 11.2, z, 0.18, 3.8), column(sg * 13.8, z, 0.18, 3.8)]),
-    ...ARCADE_BENCH_Z.map((z) => aabb(Math.min(sg * 12.6, sg * 13.4), Math.max(sg * 12.6, sg * 13.4), z - 1.2, z + 1.2, 1.0)),
-    aabb(Math.min(sg * 14, sg * 14.4), Math.max(sg * 14, sg * 14.4), PLAZA.minZ, PLAZA.maxZ, 4.2),
-    ]),
-    ...PLAZA_LAMPS.map(([x, z]) => column(x, z, 0.22, 4.5)),
-  ],
+
 
   // Pier: basin wall either side of the pier entrance, pier side rails, end rail, lighthouse, benches
   "pier-lighthouse": [
@@ -1458,14 +1449,12 @@ export function buildPhase2Spaces() {
   };
   const club = buildClub(K);
   const station = buildStation(K);
-  const plaza = buildPlaza(K);
   const pier = buildPier(K);
   const pawn = buildMusicStore(K, M);
   return {
     groups: {
       "underground-club": club.group,
       "elevated-train-platform": station.group,
-      "rain-soaked-plaza": plaza.group,
       "pier-lighthouse": pier.group,
       "music-store": pawn.group,
     },
@@ -1473,7 +1462,7 @@ export function buildPhase2Spaces() {
     clubLights: club.lights,
     stationCanopy: station.canopy,
     trainGroup: station.train,
-    rainLines: plaza.rain,
+    rainLines: null,
     lighthouseBeam: pier.beam,
   };
 }

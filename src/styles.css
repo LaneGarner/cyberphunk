@@ -727,3 +727,6 @@ html[data-dev-site="1"] {
 @media (prefers-reduced-motion: reduce) { .map-board__zoom { transition: none; } }
 
 .joystick.overdrive .knob { background: rgb(255 196 128 / 0.92); box-shadow: 0 0 12px rgb(255 180 100 / 0.65); }
+
+.controls-select-row { cursor: default; }
+.controls-select { background: rgb(255 255 255 / 0.08); color: inherit; border: 1px solid rgb(255 255 255 / 0.16); border-radius: 6px; padding: 0.25rem 0.5rem; font: inherit; font-size: 0.85rem; }

@@ -93,8 +93,6 @@ test("every park, market, street, plaza, rooftop, pier and station bench blocks 
   const bySlug = Object.fromEntries(builtSpaces.map((s) => [s.slug, s]));
   const rooftopB1 = siteBox(bySlug.rooftop.site, { minX: 22.9, maxX: 26.1, minZ: 27.0, maxZ: 27.8, height: 4.85 });
   assertBlocked("rooftop bench 1", (rooftopB1.minX + rooftopB1.maxX) / 2, (rooftopB1.minZ + rooftopB1.maxZ) / 2, 4.0);
-  const plazaBench = siteBox(bySlug["rain-soaked-plaza"].site, { minX: 12.6, maxX: 13.4, minZ: -51.2, maxZ: -48.8, height: 1.0 });
-  assertBlocked("rain plaza bench", (plazaBench.minX + plazaBench.maxX) / 2, (plazaBench.minZ + plazaBench.maxZ) / 2);
   const { STATION } = await import("./world/spaces-phase2.js");
   const stationBench = siteBox(bySlug["elevated-train-platform"].site, { minX: 54.85, maxX: 55.55, minZ: -8.72, maxZ: -6.28, height: STATION.deck.y + 0.9 });
   assertBlocked("station bench", (stationBench.minX + stationBench.maxX) / 2, (stationBench.minZ + stationBench.maxZ) / 2, STATION.deck.y);
