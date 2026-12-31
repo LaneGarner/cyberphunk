@@ -26,7 +26,7 @@ import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
-import { createSpaceInteractions, leaveAreaActivities } from "./spaceInteractions.js";
+import { createSpaceInteractions, leaveAreaActivities , isNearInteractionSpot } from "./spaceInteractions.js";
 import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack, getMixBands } from "../audio/engine.js";
 import { createClubLights } from "./clubLights.js";
 import { setPlayKeyIntercept, resetInput, registerEscape, registerContextAction } from "./input.js";

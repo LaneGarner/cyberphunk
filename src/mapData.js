@@ -250,58 +250,46 @@ export function resolveMapLabels(targets, { zoom = 1, currentId = null, mapPx = 
   const ordered = [...targets].sort((a, b) => priority(a) - priority(b));
   const placed = [];
   const result = {};
-  const pad = (3.5 / px) * 100 / z;
-  const dotR = Math.max(1.2, (7.0 / px) * 100 / z);
-  const gap = Math.max(dotR + 0.6, (10.5 / px) * 100 / z);
+  const pad = (5.0 / px) * 100 / z;
+  const dotR = Math.max(1.25, (7.5 / px) * 100 / z);
+  const gap = Math.max(dotR + 0.8, (12.0 / px) * 100 / z);
 
   const dotBoxes = targets.map((t) => {
     const [lx, ly] = mapPercent(t.at[0], t.at[1]);
     return { id: t.id, x0: lx - dotR, x1: lx + dotR, y0: ly - dotR, y1: ly + dotR };
   });
 
-  const boxFor = (left, top, w, h, side, dx = 0, dy = 0) => {
-    const l = left + dx;
-    const tp = top + dy;
-    if (side === "left") return { x0: l - gap - w, x1: l - gap, y0: tp - h / 2, y1: tp + h / 2 };
-    if (side === "right") return { x0: l + gap, x1: l + gap + w, y0: tp - h / 2, y1: tp + h / 2 };
-    if (side === "top") return { x0: l - w / 2, x1: l + w / 2, y0: tp - gap - h, y1: tp - gap };
-    return { x0: l - w / 2, x1: l + w / 2, y0: tp + gap, y1: tp + gap + h };
+  const boxFor = (left, top, w, h, side) => {
+    if (side === "left") return { x0: left - gap - w, x1: left - gap, y0: top - h / 2, y1: top + h / 2 };
+    if (side === "right") return { x0: left + gap, x1: left + gap + w, y0: top - h / 2, y1: top + h / 2 };
+    if (side === "top") return { x0: left - w / 2, x1: left + w / 2, y0: top - gap - h, y1: top - gap };
+    return { x0: left - w / 2, x1: left + w / 2, y0: top + gap, y1: top + gap + h };
   };
   const hits = (a, b, extra = pad) => a.x0 - extra < b.x1 && a.x1 + extra > b.x0 && a.y0 - extra < b.y1 && a.y1 + extra > b.y0;
   const opp = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
   for (const t of ordered) {
     const [left, top] = mapPercent(t.at[0], t.at[1]);
-    const text = (t.label ?? t.name).toLowerCase();
-    const w = Math.min(34, ((text.length * 7.6 + 18) / px) * 100 / z);
-    const h = (20 / px) * 100 / z;
+    const baseText = (t.label ?? t.name).toLowerCase();
+    const text = t.id === currentId ? baseText + " · here" : baseText;
+    const w = Math.min(44, ((text.length * 9.0 + 26) / px) * 100 / z);
+    const h = (26 / px) * 100 / z;
     const pref = normSide(t.side);
     const sides = [...new Set([pref, opp[pref], "top", "bottom", "right", "left"])];
-    const nudges = [
-      [0, 0],
-      [0, -h * 0.9],
-      [0, h * 0.9],
-      [-w * 0.35, -h * 0.9],
-      [w * 0.35, -h * 0.9],
-      [-w * 0.35, h * 0.9],
-      [w * 0.35, h * 0.9],
-    ];
     let chosen = null;
-    outer: for (const [dx, dy] of nudges) {
-      for (const s of sides) {
-        const box = boxFor(left, top, w, h, s, dx, dy);
-        if (box.x0 < 1 || box.x1 > 99 || box.y0 < 1 || box.y1 > 99) continue;
-        if (placed.some((p) => hits(box, p, pad))) continue;
-        if (dotBoxes.some((d) => hits(box, d, 0.25))) continue;
-        chosen = { side: s, box, dx, dy, hidden: false };
-        break outer;
-      }
+    for (const s of sides) {
+      const box = boxFor(left, top, w, h, s);
+      if (box.x0 < 1 || box.x1 > 99 || box.y0 < 1 || box.y1 > 99) continue;
+      if (placed.some((p) => hits(box, p, pad))) continue;
+      if (dotBoxes.some((d) => hits(box, d, 0.3))) continue;
+      chosen = { side: s, box, hidden: false };
+      break;
     }
     if (chosen) {
       placed.push(chosen.box);
-      result[t.id] = { side: chosen.side, dx: chosen.dx, dy: chosen.dy, hidden: false, box: chosen.box };
+      result[t.id] = { side: chosen.side, hidden: false, box: chosen.box };
     } else {
-      result[t.id] = { side: pref, dx: 0, dy: 0, hidden: true, box: null };
+      result[t.id] = { side: pref, hidden: true, box: null };
     }
   }
   return result;
