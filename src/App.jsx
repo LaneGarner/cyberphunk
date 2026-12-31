@@ -340,13 +340,20 @@ export default function App() {
             {preloadReady ? (
               <button
                 type="button"
-                className="start-button start-button--ready launch-word"
+                className="start-button start-button--ready launch-word launch-word--kerned"
                 aria-label="enter cyberphunk"
                 onClick={handleStart}
                 disabled={starting}
                 aria-busy={starting}
               >
-                cyberphunk
+                {[
+                  ["c", "-0.10em"], ["y", "-0.08em"], ["b", "-0.08em"], ["e", "-0.10em"], ["r", "-0.10em"],
+                  ["p", "-0.08em"], ["h", "-0.08em"], ["u", "-0.08em"], ["n", "-0.14em"], ["k", "0em"],
+                ].map(([ch, mr], i) => (
+                  <span key={i} aria-hidden="true" style={{ marginRight: mr }}>
+                    {ch}
+                  </span>
+                ))}
               </button>
             ) : (
               <span className="launch-word launch-word--loading" aria-hidden="true">

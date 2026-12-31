@@ -813,3 +813,5 @@ html, body, button, input, select, option, kbd, h1, h2, h3, th, td, span, a { te
   .start-button.launch-word { animation: none; text-shadow: 0 0 14px rgba(240, 179, 118, 0.6); }
   .launch-progress--done { transition: none; }
 }
+
+.launch-word--kerned { letter-spacing: 0; }
