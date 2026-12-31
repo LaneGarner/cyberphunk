@@ -29,7 +29,8 @@
 
 import * as Tone from "tone";
 import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones, stages, stageBand } from "../config.js";
-import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload } from "../mix.js";
+import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload, SPACE_FADE_TIME_CONSTANT } from "../mix.js";
+import { SPACE_CEILINGS } from "../world/shells.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
@@ -37,7 +38,7 @@ const STEPS = 32;
 
 // `place`: the city's stable doorway place (null = street), written by the city scene.
 // `headX` / `headZ`: the camera's horizontal heading, for panning the fountain water.
-export const listener = { mode: "city", x: 0, z: 0, speed: 0, place: null, headX: 0, headZ: -1 };
+export const listener = { mode: "city", x: 0, y: 0, z: 0, speed: 0, place: null, headX: 0, headZ: -1 };
 
 let engine = null;
 let starting = null;
@@ -844,10 +845,10 @@ function computeMix() {
     return computeHiddenMix({ ...common, x: listener.x, z: listener.z, speed: listener.speed, zones: hiddenZones });
   }
   if (listener.mode === "origin") return computeOriginMix(common);
-  return computeCityMix({ ...common, x: listener.x, z: listener.z, place: listener.place, shimmer: shimmerCfg, portal: vinylPortal, band: stageBand });
+  return computeCityMix({ ...common, x: listener.x, y: listener.y, z: listener.z, place: listener.place, ceilings: SPACE_CEILINGS, shimmer: shimmerCfg, portal: vinylPortal, band: stageBand });
 }
 
-function moveLevel(layer, target, force) {
+function moveLevel(layer, target, force, tau = masterBus.paramTimeConstant) {
   const now = performance.now();
   if (target > 0) {
     layer.idleSince = null;
@@ -858,7 +859,7 @@ function moveLevel(layer, target, force) {
   if (force || Math.abs(target - layer.level) >= 0.001 || (target === 0 && layer.level !== 0)) {
     layer.level = target;
     const swapping = layer.swapUntil && now < layer.swapUntil;
-    setParam(layer.channel.gain, target, swapping ? masterBus.fileSwapSeconds / 4 : masterBus.paramTimeConstant);
+    setParam(layer.channel.gain, target, swapping ? masterBus.fileSwapSeconds / 4 : tau);
   }
   if (layer.idleSince !== null && now - layer.idleSince > masterBus.idleReleaseMs) {
     layer.idleSince = null;
@@ -890,7 +891,11 @@ function applyMix(force = false) {
   add(engine.shimmer, mix.shimmerLevel);
   for (const st of engine.stageSlots) add(slotRoute(st), mix.stageLevels[st.key] ?? 0);
   for (const s of builtSpaces) add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
-  for (const layer of allLayers()) moveLevel(layer, targets.get(layer) ?? 0, force);
+  const spaceLayers = new Set([...engine.grooves, ...engine.fileLayers.values(), engine.drone.synth]);
+  for (const layer of allLayers()) {
+    const tau = spaceLayers.has(layer) ? SPACE_FADE_TIME_CONSTANT : masterBus.paramTimeConstant;
+    moveLevel(layer, targets.get(layer) ?? 0, force, tau);
+  }
   applyWater(force);
   if (force || Math.abs(mix.filterHz - engine.filterHz) > 10) {
     engine.filterHz = mix.filterHz;

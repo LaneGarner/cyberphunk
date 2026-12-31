@@ -142,6 +142,27 @@ test("hidden world keeps its quiet ambient bed and silences the stage band", () 
   assert.ok(Object.values(m.stageLevels).every((v) => v === 0));
 });
 
+test("Phase 13 strict space audio: zero bleed outside doorways, beside walls, on rooftops, or far away", () => {
+  for (const s of builtSpaces) {
+    const outDoor = city(s.entrance[0], s.entrance[1]);
+    for (const other of builtSpaces) {
+      assert.equal(outDoor.levels[other.slug], 0, other.slug + " leaked at " + s.slug + " entrance");
+    }
+    assert.ok(outDoor.droneLevel > 0, "street drone silent at " + s.slug + " entrance");
+    const wall = city(s.bounds.minX - 0.5, s.center[1]);
+    assert.equal(wall.levels[s.slug], 0, s.slug + " leaked through exterior wall");
+    const roof = city(s.center[0], s.center[1], { y: 12, ceilings: { [s.slug]: 6 } });
+    assert.equal(roof.levels[s.slug], 0, s.slug + " leaked onto rooftop");
+    assert.equal(roof.activeSpace, null, s.slug + " activeSpace on rooftop");
+    const inside = city(s.spawn[0], s.spawn[1]);
+    assert.equal(inside.levels[s.slug], s.volume, s.slug + " silent at spawn");
+    assert.equal(inside.droneLevel, 0, "street drone not faded down inside " + s.slug);
+    for (const other of builtSpaces) {
+      if (other !== s) assert.equal(inside.levels[other.slug], 0, other.slug + " bled inside " + s.slug);
+    }
+  }
+});
+
 test("the main area plays the 5174 drone at its 5174 level", () => {
   assert.equal(drone.volume, 0.72);
   const m = city(0, 11.5);

@@ -924,6 +924,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
 
     listener.mode = "city";
     listener.x = p.x;
+    listener.y = p.y;
     listener.z = p.z;
     listener.speed = rig.state.speed;
     worldState.realm = "city";

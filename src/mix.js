@@ -77,19 +77,40 @@ export function computeStageLevels(x, z, stages, band) {
  * Levels stay continuous in position (smooth crossfades); `place`, the stable doorway
  * place state (null = street), decides the active space and stage when given.
  */
-export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, stages = [], band = null, paused = false, place }) {
+/** Smooth ~1.3-1.7s crossfade time constant (setTargetAtTime tau) when entering/exiting a space. */
+export const SPACE_FADE_TIME_CONSTANT = 0.42;
+
+/**
+ * Phase 13 strict zero-bleed city mix:
+ * - Space songs are completely silent (0) outside every space (streets, walls, rooftops, zoomed out).
+ * - Only the street drone (and outdoor stages) play outside.
+ * - Stepping strictly inside a space sets that space's target to s.volume and the street drone to 0;
+ *   engine.js ramps them smoothly over ~1.3-1.7s via SPACE_FADE_TIME_CONSTANT.
+ */
+export function computeCityMix({ x, y = 0, z, spaces, drone, shimmer, portal, master, stages = [], band = null, paused = false, place, ceilings = null }) {
   const levels = emptyLevels(spaces);
-  let presence = 0;
-  let activeSpace = null;
-  for (const s of spaces) {
-    const p = spacePresence(x, z, s);
-    levels[s.slug] = equalPower(p).fadeIn * s.volume;
-    if (p > presence) {
-      presence = p;
-      activeSpace = s.slug;
+  const stable = place !== undefined;
+  let inSpace = null;
+  if (stable) {
+    inSpace = place && place in levels ? place : null;
+  } else {
+    for (const s of spaces) {
+      const b = s.bounds;
+      if (b && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+        inSpace = s.slug;
+        break;
+      }
     }
   }
-  const street = equalPower(presence).fadeOut;
+  if (inSpace && ceilings && ceilings[inSpace] != null && y >= ceilings[inSpace] - 0.25) {
+    inSpace = null;
+  }
+  const presence = inSpace ? 1 : 0;
+  if (inSpace) {
+    const sp = spaces.find((s) => s.slug === inSpace);
+    if (sp) levels[inSpace] = sp.volume;
+  }
+  const street = inSpace ? 0 : 1;
   const stage = band ? computeStageLevels(x, z, stages, band) : { levels: emptyStageLevels(stages), focus: 0, activeStage: null };
   const stageLevels = {};
   for (const id of Object.keys(stage.levels)) stageLevels[id] = stage.levels[id] * street;
@@ -97,8 +118,6 @@ export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, s
   const droneLevel = street * dip * drone.volume;
   const rad = Math.hypot(x, z);
   const cue = portal ? 1 - smoothstep(portal.triggerRadius, portal.cueRadius, rad) : 0;
-  const stable = place !== undefined;
-  const inSpace = stable ? (place && place in levels ? place : null) : presence > 0.5 ? activeSpace : null;
   return {
     mode: "city",
     master: paused ? 0 : master,
@@ -106,7 +125,7 @@ export function computeCityMix({ x, z, spaces, drone, shimmer, portal, master, s
     realmDroneLevel: 0,
     stageLevels,
     stageFocus: stage.focus,
-    activeStage: (stable ? place : presence > 0.5) ? null : stage.activeStage,
+    activeStage: inSpace ? null : stage.activeStage,
     levels,
     shimmerLevel: shimmer ? cue * shimmer.volume : 0,
     filterHz: 18000,
