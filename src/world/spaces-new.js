@@ -649,6 +649,15 @@ function buildGym(M) {
   const light = new THREE.PointLight("#ffd4a8", 34, 22, 1.5);
   light.position.set(73, 5.4, 83);
   grp.add(light);
+  // Phase 6: energetic cyberpunk neon cove strips (cyan + coral) + mirror accent
+  const gymCyan = new THREE.MeshBasicMaterial({ color: new THREE.Color("#4ae8ff").multiplyScalar(1.8), toneMapped: false });
+  const gymCoral = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff6e88").multiplyScalar(1.6), toneMapped: false });
+  B.add(new THREE.BoxGeometry(18.5, 0.08, 0.08), gymCyan, [73, 5.8, GI.minZ + 0.14]);
+  B.add(new THREE.BoxGeometry(18.5, 0.08, 0.08), gymCoral, [73, 5.8, GI.maxZ - 0.14]);
+  B.add(new THREE.BoxGeometry(0.08, 0.08, 12.5), gymCyan, [GI.maxX - 0.14, 3.6, 83]);
+  const gymNeonLight = new THREE.PointLight("#46e0ff", 16, 18, 1.6);
+  gymNeonLight.position.set(73, 5.2, GI.minZ + 1.5);
+  grp.add(gymNeonLight);
 
   B.flush(grp);
   return { group: grp, roofs: [lamps] };
@@ -780,6 +789,10 @@ function buildLibrary() {
   const light = new THREE.PointLight("#ffd6a0", 30, 28, 1.5);
   light.position.set(-22, 5.8, -114.5);
   grp.add(light);
+  // Phase 6: cozy golden-hour warm wash, no neon
+  const warmWash = new THREE.PointLight("#ffb66c", 20, 26, 1.5);
+  warmWash.position.set(-22, 5.4, -114.5);
+  grp.add(warmWash);
 
   B.flush(grp);
   return { group: grp, roofs: [lamps] };
@@ -877,6 +890,14 @@ function buildJuiceBar() {
   const light = new THREE.PointLight("#fff0d4", 24, 16, 1.5);
   light.position.set(-60.5, 4.0, 61);
   grp.add(light);
+  // Phase 6: energetic sunset-coral & seafoam neon menu strip + under-counter glow
+  const juiceNeonA = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff7e5f").multiplyScalar(1.9), toneMapped: false });
+  const juiceNeonB = new THREE.MeshBasicMaterial({ color: new THREE.Color("#4df0c8").multiplyScalar(1.7), toneMapped: false });
+  B.add(new THREE.BoxGeometry(0.08, 0.1, 6.2), juiceNeonA, [JI.minX + 0.12, 3.45, 59.5]);
+  B.add(new THREE.BoxGeometry(0.08, 0.06, 5.6), juiceNeonB, [-61.55, 0.2, 59.2]);
+  const juiceGlow = new THREE.PointLight("#ff8c6a", 18, 14, 1.6);
+  juiceGlow.position.set(-61.0, 3.6, 60.0);
+  grp.add(juiceGlow);
 
   B.flush(grp);
   return { group: grp, roofs: [lamps] };
@@ -958,6 +979,10 @@ function buildFarmersMarket() {
   const light = new THREE.PointLight("#ffdca0", 28, 32, 1.5);
   light.position.set(24, 5.2, 124);
   grp.add(light);
+  // Phase 6: warm golden-hour market lantern glow, no neon
+  const marketGold = new THREE.PointLight("#ffbe76", 24, 36, 1.4);
+  marketGold.position.set(24, 5.6, 124);
+  grp.add(marketGold);
 
   B.flush(grp);
   return { group: grp };
@@ -1026,6 +1051,10 @@ function buildVegetableGarden() {
   addBox(B, soil, sc.minX + 0.1, sc.minX + 1.0, 0.88, 0.95, sc.minZ + 0.2, sc.minZ + 1.35);
   addBox(B, cedar, sc.minX, sc.minX + 1.1, 0, 0.92, sc.minZ + 1.65, sc.maxZ - 0.1);
   addBox(B, soil, sc.minX + 0.1, sc.minX + 1.0, 0.88, 0.95, sc.minZ + 1.75, sc.maxZ - 0.2);
+  // Phase 6: warm golden-hour lantern light over the organic garden, no neon
+  const gardenGold = new THREE.PointLight("#ffc77d", 14, 16, 1.5);
+  gardenGold.position.set(-33.5, 3.6, 63.5);
+  grp.add(gardenGold);
 
   B.flush(grp);
   return { group: grp };
