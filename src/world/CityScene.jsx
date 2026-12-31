@@ -497,6 +497,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const autopilotRef = useRef(null);
   const skyProjVec = useMemo(() => new THREE.Vector3(), []);
   const skyTimerRef = useRef(0);
+  const cullTimerRef = useRef(0);
+  const spaceInteriorsRef = useRef(null);
   const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayDown(id, pad), onRelease: (id, pad) => triggerPlayUp(id, pad), onReleaseAll: () => releaseAllPlayNotes(), onStateChange: (st) => onPlayState?.(st) }), []);
   const spaceInteractions = useMemo(() => createSpaceInteractions(), []);
   const fadeElRef = useRef(null);
@@ -752,6 +754,26 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
           rig.state.jump.vy = 0;
           autopilotRef.current = null;
         }
+      }
+    }
+    cullTimerRef.current += dt;
+    if (cullTimerRef.current >= 0.25) {
+      cullTimerRef.current = 0;
+      if (!spaceInteriorsRef.current) {
+        const list = [];
+        (scene).traverse((obj) => {
+          if (obj.name && obj.name.startsWith("space-")) {
+            const slug = obj.name.slice(6);
+            const sp = spaces.find((s) => s.slug === slug && !s.outdoor);
+            if (sp) list.push({ obj, slug, cx: sp.center[0], cz: sp.center[1] });
+          }
+        });
+        spaceInteriorsRef.current = list;
+      }
+      for (const item of spaceInteriorsRef.current) {
+        const dx = p.x - item.cx;
+        const dz = p.z - item.cz;
+        item.obj.visible = !shouldCullInterior(dx * dx + dz * dz, anim.current.place, item.slug);
       }
     }
     skyTimerRef.current += dt;

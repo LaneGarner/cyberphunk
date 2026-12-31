@@ -37,3 +37,13 @@ export function renderMode({ hidden, launchStatic, idle }) {
   if (idle) return "idle";
   return "full";
 }
+
+/**
+ * Enclosed interior furniture is invisible behind exterior walls beyond 95m;
+ * culling only distant interior props cuts draw calls without changing a single visible pixel.
+ */
+export const INTERIOR_CULL_DIST = 95;
+export function shouldCullInterior(distSq, activePlace, slug) {
+  if (activePlace === slug) return false;
+  return distSq > INTERIOR_CULL_DIST * INTERIOR_CULL_DIST;
+}
