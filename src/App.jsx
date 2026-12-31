@@ -382,6 +382,22 @@ export default function App() {
         </div>
       )}
 
+      {started && (
+        <span
+          className={`city-wordmark launch-word--kerned${unlocked ? " city-wordmark--docked" : " city-wordmark--gliding"}`}
+          aria-label="cyberphunk"
+        >
+          {[
+            ["c", "-0.10em"], ["y", "-0.08em"], ["b", "-0.08em"], ["e", "-0.10em"], ["r", "-0.10em"],
+            ["p", "-0.08em"], ["h", "-0.08em"], ["u", "-0.08em"], ["n", "-0.14em"], ["k", "0em"],
+          ].map(([ch, mr], i) => (
+            <span key={i} aria-hidden="true" style={{ marginRight: mr }}>
+              {ch}
+            </span>
+          ))}
+        </span>
+      )}
+
       {unlocked && (
         <>
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
