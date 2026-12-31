@@ -915,9 +915,9 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         let y = arr[i * 3 + 1] - fallSpeed * stepDt;
         let z = arr[i * 3 + 2];
         if (y < 0.2) {
-          x = p.x + (Math.random() - 0.5) * 76;
+          x = rig.state.pos.x + (Math.random() - 0.5) * 76;
           y = 18 + Math.random() * 14;
-          z = p.z + (Math.random() - 0.5) * 76;
+          z = rig.state.pos.z + (Math.random() - 0.5) * 76;
         }
         arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z;
       }
