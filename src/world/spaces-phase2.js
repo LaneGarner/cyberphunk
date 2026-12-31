@@ -783,8 +783,45 @@ function buildStation(K) {
     for (const sx of [-1.05, 1.05]) B.add(benchLeg, K.darkSteel, base, [sx, 0.22, 0]);
   }
 
-  const light = new THREE.PointLight("#ffc48c", 28, 20, 1.6);
-  light.position.set(56, 7.4, -2);
+  // Phase 7: Kansas City Union Station nod — Beaux-Arts limestone arches & iconic hanging grand clock
+  const limestone = std({ map: concreteTexture({ repeat: [3, 2], seed: 189 }), color: "#e0d2bc", roughness: 0.58 });
+  const brass = std({ color: "#c99b49", metalness: 0.82, roughness: 0.28 });
+  const clockFaceMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#fff3d6").multiplyScalar(1.35), toneMapped: false });
+  const clockHandMat = std({ color: "#1c1714", roughness: 0.4 });
+  const archSpan = 7.6;
+  const archGeo = new THREE.TorusGeometry(archSpan / 2, 0.28, 10, 28, Math.PI);
+  for (const az of [-15.4, -10, 0, 10, 15.4]) {
+    const arch = addMesh(canopy, archGeo, limestone, [56.8, S.canopyY - 0.15, az], [0, 0, 0]);
+    arch.castShadow = true;
+    // Brass keystone at the crown of each grand arch
+    addMesh(canopy, new THREE.BoxGeometry(0.42, 0.62, 0.68), brass, [56.8, S.canopyY + archSpan / 2 - 0.18, az]);
+  }
+  // Beaux-Arts cornice & arched header fascia along the west platform side
+  addMesh(canopy, new THREE.BoxGeometry(0.55, 0.48, D.maxZ - D.minZ + 0.4), limestone, [53.0, S.canopyY + 0.18, 0]);
+  addMesh(canopy, new THREE.BoxGeometry(0.62, 0.12, D.maxZ - D.minZ + 0.5), brass, [53.0, S.canopyY + 0.46, 0]);
+  // Iconic hanging Union Station grand clock centered under the main arch (z = 0, high overhead)
+  const clock = new THREE.Group();
+  clock.name = "union-station-clock";
+  clock.position.set(56.8, 7.55, 0);
+  addMesh(clock, new THREE.CylinderGeometry(0.95, 0.95, 0.26, 28), brass, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  for (const sg of [-1, 1]) {
+    addMesh(clock, new THREE.CircleGeometry(0.84, 28), clockFaceMat, [0, 0, sg * 0.138], [0, sg > 0 ? 0 : Math.PI, 0]);
+    // 12 brass hour ticks + hour/minute hands
+    for (let h = 0; h < 12; h++) {
+      const a = (h * Math.PI) / 6;
+      addMesh(clock, new THREE.BoxGeometry(0.04, h % 3 === 0 ? 0.14 : 0.08, 0.02), clockHandMat, [Math.sin(a) * 0.7, Math.cos(a) * 0.7, sg * 0.145], [0, 0, -a]);
+    }
+    addMesh(clock, new THREE.BoxGeometry(0.055, 0.44, 0.02), clockHandMat, [0.14, 0.14, sg * 0.152], [0, 0, -0.78]);
+    addMesh(clock, new THREE.BoxGeometry(0.038, 0.62, 0.02), clockHandMat, [-0.14, 0.24, sg * 0.156], [0, 0, 0.52]);
+  }
+  // Twin brass suspension rods from the central arch
+  for (const dx of [-0.42, 0.42]) {
+    addMesh(clock, new THREE.CylinderGeometry(0.03, 0.03, 2.4, 8), brass, [dx, 1.95, 0]);
+  }
+  grp.add(clock);
+
+  const light = new THREE.PointLight("#ffc48c", 32, 24, 1.5);
+  light.position.set(56.4, 7.6, 0);
   grp.add(light);
 
   const train = buildTrain(K);
