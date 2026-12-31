@@ -157,6 +157,7 @@ export default function App() {
   const [ballState, setBallState] = useState(null);
   const [playState, setPlayState] = useState(null);
   const [playPrompt, setPlayPrompt] = useState(null);
+  const hintAnchorRef = useRef(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [cityKept] = useState(true);
   const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
@@ -439,6 +440,7 @@ export default function App() {
             onBallState={setBallState}
             onPlayState={setPlayState}
             onPlayPrompt={setPlayPrompt}
+            hintAnchorRef={hintAnchorRef}
             onReady={markSceneReady}
             rigRef={rigRef}
             active={realm === "city"}
@@ -536,42 +538,102 @@ export default function App() {
         <>
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
-          {realm === "city" && ballState?.held && (
-            <button
-              type="button"
-              className="shoot-button"
-              onPointerDown={() => window.__cyberphunkShootStart?.()}
-              onPointerUp={() => window.__cyberphunkShootRelease?.()}
-              onPointerCancel={() => window.__cyberphunkShootRelease?.()}
+          {realm === "city" && (
+            <div
+              ref={hintAnchorRef}
+              className="world-action-hints"
               style={{
-                position: "fixed", right: "18px", bottom: "calc(136px + var(--dev-bottom-inset, 0px))", zIndex: 25,
-                padding: "10px 18px", borderRadius: "999px", border: "1px solid rgba(255,215,165,0.45)",
-                background: ballState.charging
-                  ? `linear-gradient(90deg, rgba(217,120,85,0.92) ${Math.round(ballState.charge * 100)}%, rgba(22,16,28,0.84) ${Math.round(ballState.charge * 100)}%)`
-                  : "rgba(22,16,28,0.84)",
-                color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)",
+                position: "fixed",
+                top: 0,
+                left: 0,
+                zIndex: 25,
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+                pointerEvents: "none",
+                willChange: "transform",
               }}
             >
-              Hold to Shoot (E)
-            </button>
-          )}
-          {realm === "city" && ridePrompt && (
-            <button
-              type="button"
-              className="ride-button"
-              onClick={() => window.__cyberphunkToggleRide?.()}
-              style={{
-                position: "fixed", right: "18px", bottom: "calc(84px + var(--dev-bottom-inset, 0px))", zIndex: 25,
-                padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(255,235,210,0.35)",
-                background: "rgba(22,16,28,0.82)", color: "#fff4e6", fontSize: "14px",
-                fontWeight: 600, letterSpacing: "0.02em", cursor: "pointer", backdropFilter: "blur(8px)",
-              }}
-            >
-              {ridePrompt} (F)
-            </button>
-          )}
-          {realm === "city" && !playState && playPrompt && (
-            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "calc(184px + var(--dev-bottom-inset, 0px))", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{typeof playPrompt === "string" ? `${playPrompt} (e)` : `${playPrompt.text} (${playPrompt.key})`}</button>
+              <span className="sr-only" role="status" aria-live="polite">
+                {!playState && playPrompt
+                  ? (typeof playPrompt === "string" ? `${playPrompt} (e)` : `${playPrompt.text} (${playPrompt.key})`)
+                  : ridePrompt
+                    ? `${ridePrompt} (f)`
+                    : ballState?.held
+                      ? "hold to shoot (e)"
+                      : ""}
+              </span>
+              {!playState && playPrompt && (
+                <button
+                  type="button"
+                  className="play-prompt-button"
+                  onClick={() => window.__cyberphunkEnterPlay?.()}
+                  style={{
+                    pointerEvents: "auto",
+                    padding: "10px 16px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(175,235,215,0.45)",
+                    background: "rgba(22,16,28,0.84)",
+                    color: "#fff4e6",
+                    fontSize: "14px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    backdropFilter: "blur(8px)",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {typeof playPrompt === "string" ? `${playPrompt} (e)` : `${playPrompt.text} (${playPrompt.key})`}
+                </button>
+              )}
+              {ridePrompt && (
+                <button
+                  type="button"
+                  className="ride-button"
+                  onClick={() => window.__cyberphunkToggleRide?.()}
+                  style={{
+                    pointerEvents: "auto",
+                    padding: "10px 16px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(255,215,165,0.4)",
+                    background: "rgba(22,16,28,0.84)",
+                    color: "#fff4e6",
+                    fontSize: "14px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    backdropFilter: "blur(8px)",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {ridePrompt} (f)
+                </button>
+              )}
+              {ballState?.held && (
+                <button
+                  type="button"
+                  className="shoot-button"
+                  onPointerDown={() => window.__cyberphunkShootStart?.()}
+                  onPointerUp={() => window.__cyberphunkShootRelease?.()}
+                  onPointerCancel={() => window.__cyberphunkShootRelease?.()}
+                  style={{
+                    pointerEvents: "auto",
+                    padding: "10px 18px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(255,215,165,0.45)",
+                    background: ballState.charging
+                      ? `linear-gradient(90deg, rgba(217,120,85,0.92) ${Math.round(ballState.charge * 100)}%, rgba(22,16,28,0.84) ${Math.round(ballState.charge * 100)}%)`
+                      : "rgba(22,16,28,0.84)",
+                    color: "#fff4e6",
+                    fontSize: "14px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    backdropFilter: "blur(8px)",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  hold to shoot (e)
+                </button>
+              )}
+            </div>
           )}
           {realm === "city" && playState && (
             <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onRelease={(g, i) => window.__cyberphunkTriggerPadUp?.(g, i)} onOctave={(d) => window.__cyberphunkShiftOctave?.(d)} onExit={() => window.__cyberphunkExitPlay?.()} />

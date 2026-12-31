@@ -30,6 +30,8 @@ import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironmen
 import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
+import { buildStarGlobe } from "./starGlobe.js";
+import { projectHintPosition } from "./actionHint.js";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
@@ -320,6 +322,7 @@ function approach(current, target, rate, dt) {
 }
 
 const _sunDir = new THREE.Vector3();
+const _hintVec = new THREE.Vector3();
 
 
 // Tiny props cast shadows that are not visible, but they still cost a shadow draw.
@@ -355,8 +358,10 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, hintAnchorRef, onReady, rigRef }) {
   const world = useMemo(() => getCityWorld(), []);
+  const starGlobe = useMemo(() => buildStarGlobe(), []);
+  useEffect(() => () => starGlobe.dispose(), [starGlobe]);
   const qualityScaler = useMemo(() => createQualityScaler(), []);
   const bloomEnabledRef = useRef(true)
   const activeRef = useRef(active);
@@ -900,6 +905,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const camDistNow = rig.state.dist || 0;
     const skyScale = Math.max(1, camDistNow / 240);
     world.skyRig.scale.setScalar(skyScale);
+    starGlobe.update(camDistNow, a.time, gl.getPixelRatio(), reducedMotion);
     const wv = weatherRef.current;
     if (fogRef.current) {
       const fogKeep = 1 - Math.max(0, Math.min(1, (camDistNow - 140) / 240));
@@ -1239,6 +1245,17 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
             })();
     const promptKey = promptObj ? `${promptObj.text}:${promptObj.key}` : null;
     if (promptKey !== lastPlayPromptRef.current) { lastPlayPromptRef.current = promptKey; onPlayPrompt?.(promptObj); }
+    if (hintAnchorRef?.current) {
+      _hintVec.set(p.x, p.y + 1.55, p.z).project(camera);
+      const pos2d = projectHintPosition({
+        ndcX: _hintVec.x,
+        ndcY: _hintVec.y,
+        ndcZ: _hintVec.z,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      hintAnchorRef.current.style.transform = `translate3d(${pos2d.x}px, ${pos2d.y}px, 0)`;
+    }
     const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
     world.setStageGlow(playMode.applyGlowBoost(baseGlow));
 
@@ -1296,6 +1313,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       <primitive object={precip.pts} visible={active} />
       <primitive object={rideMeshes.group} visible={active} />
       <primitive object={bballVis.group} visible={active} />
+      <primitive object={starGlobe.group} />
       <group visible={active}><PlayerFigure ref={rig.figure} scale={1.45} /></group>
       <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <ringGeometry args={[0.45, 0.65, 32]} />
