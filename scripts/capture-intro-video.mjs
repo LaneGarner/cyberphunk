@@ -37,7 +37,7 @@ async function capture(name, width, height) {
     await cdp.send("Page.screencastFrameAck", { sessionId: ev.sessionId }).catch(() => {});
   });
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 86, maxWidth: width, maxHeight: height, everyNthFrame: 1 });
-  await page.click("button.start-button");
+  await page.click("button.start-button", { force: true });
   await page.waitForTimeout(4200);
   await cdp.send("Page.stopScreencast").catch(() => {});
   await ctx.close();

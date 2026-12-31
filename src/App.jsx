@@ -201,15 +201,6 @@ export default function App() {
       if (prev && typeof prev.focus === "function") prev.focus();
     };
   }, [creditsOpen]);
-
-  useEffect(() => {
-    if (!unlocked || realm !== "city") return;
-    const id = setInterval(() => {
-      const m = window.__cyberphunkSkyMarkers;
-      if (Array.isArray(m)) setSkyMarkers(m);
-    }, 120);
-    return () => clearInterval(id);
-  }, [unlocked, realm]);
   const hintAnchorRef = useRef(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [cityKept] = useState(true);
@@ -223,6 +214,15 @@ export default function App() {
   const reducedMotion = useReducedMotion();
 
   useKeyboard();
+
+  useEffect(() => {
+    if (!unlocked || realm !== "city") return;
+    const id = setInterval(() => {
+      const m = window.__cyberphunkSkyMarkers;
+      if (Array.isArray(m)) setSkyMarkers(m);
+    }, 120);
+    return () => clearInterval(id);
+  }, [unlocked, realm]);
 
   // A deep link downloads only its destination's music immediately, at high priority.
   useEffect(() => {
