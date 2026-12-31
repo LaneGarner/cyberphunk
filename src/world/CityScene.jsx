@@ -358,7 +358,7 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, hintAnchorRef, onReady, rigRef }) {
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, onOpenCredits, hintAnchorRef, onReady, rigRef }) {
   const world = useMemo(() => getCityWorld(), []);
   const starGlobe = useMemo(() => buildStarGlobe(), []);
   useEffect(() => () => starGlobe.dispose(), [starGlobe]);
@@ -719,8 +719,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       // Listening booth sits in the back-right quadrant of the record shop
       return Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5);
     };
+    const isNearTacoTruck = () => {
+      const p = rig.position;
+      return Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4;
+    };
     const runInteract = () => {
-      const pl = anim.current.place;
+      const pl = isNearTacoTruck() ? "taco-truck" : anim.current.place;
       const inListeningRoom = isInListeningRoom();
       const act = spaceInteractions.interact(pl, { inListeningRoom });
       if (act) {
@@ -731,6 +735,33 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         }
         if (act.kind === "pizza-skip") {
           world.spaces?.pizzeria?.pizzeriaAnim?.skip();
+        }
+        if (act.kind === "coffee") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.spaces?.["coffee-shop"]?.coffeeAnim?.start(rm);
+          if (rm) spaceInteractions.finishCoffee();
+        }
+        if (act.kind === "coffee-skip") {
+          world.spaces?.["coffee-shop"]?.coffeeAnim?.skip();
+        }
+        if (act.kind === "taco-start") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.root.userData?.tacoAnim?.start(rm);
+          if (rm) spaceInteractions.finishTaco();
+        }
+        if (act.kind === "taco-skip") {
+          world.root.userData?.tacoAnim?.skip();
+        }
+        if (act.kind === "gym-start") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.spaces?.gym?.gymAnim?.start(rm);
+          if (rm) spaceInteractions.finishGym();
+        }
+        if (act.kind === "gym-skip") {
+          world.spaces?.gym?.gymAnim?.skip();
+        }
+        if (act.kind === "credits-open") {
+          onOpenCredits?.();
         }
         if (act.kind === "turntable-play") {
           setRecordShopTrack(act.record.file);
@@ -781,7 +812,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const unregInteract = registerContextAction({
       id: "play",
       priority: CONTEXT_PRIORITY.play,
-      available: () => !playMode.isActive() && !spaceInteractions.instrumentFor(anim.current.place) && Boolean(spaceInteractions.promptFor(anim.current.place)),
+      available: () => {
+        const pl = isNearTacoTruck() ? "taco-truck" : anim.current.place;
+        return !playMode.isActive() && !spaceInteractions.instrumentFor(pl) && Boolean(spaceInteractions.promptFor(pl, { inListeningRoom: isInListeningRoom() }));
+      },
       run: () => runInteract(),
     });
     const unregEsc = registerEscape({
@@ -939,6 +973,24 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       const wasActive = pa.active;
       pa.update(dt);
       if (wasActive && !pa.active) spaceInteractions.finishPizza();
+    }
+    const ca = world.spaces?.["coffee-shop"]?.coffeeAnim;
+    if (ca) {
+      const wasActive = ca.active;
+      ca.update(dt);
+      if (wasActive && !ca.active) spaceInteractions.finishCoffee();
+    }
+    const ga = world.spaces?.gym?.gymAnim;
+    if (ga) {
+      const wasActive = ga.active;
+      ga.update(dt);
+      if (wasActive && !ga.active) spaceInteractions.finishGym();
+    }
+    const ta = world.root.userData?.tacoAnim;
+    if (ta) {
+      const wasActive = ta.active;
+      ta.update(dt);
+      if (wasActive && !ta.active) spaceInteractions.finishTaco();
     }
     const wv = weatherRef.current;
     if (fogRef.current) {
@@ -1287,7 +1339,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
                 const sp = spaces.find((s) => s.slug === "record-shop");
                 return sp ? (Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5)) : false;
               })();
-              const t = spaceInteractions.promptFor(a.place, { inListeningRoom: inLR });
+              const effPl = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4 ? "taco-truck" : a.place;
+              const t = spaceInteractions.promptFor(effPl, { inListeningRoom: inLR });
               return t ? { text: t.toLowerCase(), key: "e" } : null;
             })();
     const promptKey = promptObj ? `${promptObj.text}:${promptObj.key}` : null;

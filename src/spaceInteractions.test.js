@@ -17,6 +17,8 @@ test("Phase 15 space interactions: record shop turntable, music store/hall/studi
   const c = inter.interact("coffee-shop");
   assert.equal(c.kind, "coffee");
   assert.equal(c.count, 1);
+  assert.equal(inter.promptFor("coffee-shop"), "skip pour-over");
+  inter.finishCoffee();
   assert.equal(inter.promptFor("coffee-shop"), "make another pour-over");
 });
 
@@ -50,4 +52,20 @@ test("Round 4 Phase 9: pizzeria one-press automatic pizza making + skippable bak
   assert.equal(si.pizzaBaking, false);
   assert.equal(si.pizzaCount, 1);
   assert.equal(si.promptFor("pizzeria"), "make another pizza");
+});
+
+
+test("Round 4 Phase 10: coffee pour-over, taco truck, gym weights and library credits", async () => {
+  const { CREDITS } = await import("./data/credits.js");
+  assert.ok(CREDITS.sections.length >= 2);
+  assert.ok(CREDITS.sections[0].items.some((i) => i.name.includes("lane")));
+  const si = createSpaceInteractions();
+  assert.equal(si.promptFor("taco-truck"), "get tacos");
+  assert.equal(si.interact("taco-truck").kind, "taco-start");
+  assert.equal(si.promptFor("taco-truck"), "skip taco prep");
+  assert.equal(si.interact("taco-truck").kind, "taco-skip");
+  assert.equal(si.promptFor("gym"), "lift weights");
+  assert.equal(si.interact("gym").kind, "gym-start");
+  assert.equal(si.promptFor("library"), "read credits");
+  assert.equal(si.interact("library").kind, "credits-open");
 });

@@ -724,6 +724,84 @@ export function buildCityWorld() {
       add(new THREE.BoxGeometry(0.82 - (r % 2) * 0.18, 0.08, 0.03), r === 0 ? menuCyan : warmWin, -2.65, 2.12 - r * 0.18, 1.33);
     }
     add(new THREE.BoxGeometry(1.4, 0.35, 1.1), steel, -0.8, 2.98, 0);
+    // Round 4 Phase 10: Taco truck sign banner + animated taco plate hand-off at the service window
+    const tacoCanvas = document.createElement("canvas");
+    tacoCanvas.width = 256;
+    tacoCanvas.height = 64;
+    const tctx = tacoCanvas.getContext("2d");
+    if (tctx) {
+      tctx.fillStyle = "#1d1a20";
+      tctx.fillRect(0, 0, 256, 64);
+      tctx.strokeStyle = "#ffd166";
+      tctx.lineWidth = 4;
+      tctx.strokeRect(4, 4, 248, 56);
+      tctx.fillStyle = "#ffd166";
+      tctx.font = "bold 36px monospace";
+      tctx.textAlign = "center";
+      tctx.textBaseline = "middle";
+      tctx.fillText("tacos", 128, 34);
+    }
+    const tacoSignTex = new THREE.CanvasTexture(tacoCanvas);
+    const tacoSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 0.6),
+      new THREE.MeshBasicMaterial({ map: tacoSignTex, toneMapped: false })
+    );
+    tacoSign.position.set(-0.5, 3.05, 1.28);
+    ft.add(tacoSign);
+
+    const tacoPlate = new THREE.Group();
+    tacoPlate.userData.nonSolid = true;
+    tacoPlate.visible = false;
+    const plateMat = new THREE.MeshStandardMaterial({ color: "#f2eadc", roughness: 0.45 });
+    const shellMat = new THREE.MeshStandardMaterial({ color: "#e8b44e", roughness: 0.72 });
+    const fillingMat = new THREE.MeshStandardMaterial({ color: "#5c9e47", roughness: 0.78 });
+    const pMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.03, 14), plateMat);
+    tacoPlate.add(pMesh);
+    for (const ox of [-0.1, 0, 0.1]) {
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.22, 10, 1, false, 0, Math.PI), shellMat);
+      sh.rotation.set(Math.PI / 2, 0, 0);
+      sh.position.set(ox, 0.06, 0);
+      tacoPlate.add(sh);
+      const fl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.18), fillingMat);
+      fl.position.set(ox, 0.08, 0);
+      tacoPlate.add(fl);
+    }
+    tacoPlate.position.set(-0.5, 1.32, 0.9);
+    ft.add(tacoPlate);
+
+    root.userData.tacoAnim = {
+      active: false,
+      t: 0,
+      duration: 4.5,
+      start(reducedMotion = false) {
+        if (reducedMotion) {
+          this.active = false;
+          tacoPlate.visible = true;
+          tacoPlate.position.set(-0.5, 1.32, 1.56);
+          return;
+        }
+        this.active = true;
+        this.t = 0;
+        tacoPlate.visible = true;
+        tacoPlate.position.set(-0.5, 1.32, 0.8);
+      },
+      skip() { this.start(true); },
+      update(dt) {
+        if (!this.active) return;
+        this.t += dt;
+        const p = Math.min(1, this.t / this.duration);
+        if (p < 0.55) {
+          tacoPlate.position.set(-0.5 + Math.sin(p * Math.PI * 10) * 0.06, 1.32, 0.85);
+        } else if (p < 1) {
+          const u = (p - 0.55) / 0.45;
+          tacoPlate.position.set(-0.5, 1.32, 0.85 + u * 0.72);
+        } else {
+          this.active = false;
+          tacoPlate.position.set(-0.5, 1.32, 1.56);
+        }
+      },
+    };
+
     const ftLight = new THREE.PointLight("#ffc87c", 18, 14, 1.5);
     ftLight.position.set(-0.5, 2.35, 2.1);
     ft.add(ftLight);

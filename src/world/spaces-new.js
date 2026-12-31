@@ -461,8 +461,85 @@ function buildCoffeeShop(M) {
   light.position.set(61, 5.2, 14.5);
   grp.add(light);
 
+  // Round 4 Phase 10: Chemex-style glass pour-over station on the counter (spiral pour, bloom, drip, fill, steam)
+  const chemex = new THREE.Group();
+  chemex.userData.nonSolid = true;
+  const px = (CI.minX + CI.maxX) / 2 - 1.2;
+  const pz = (CI.minZ + CI.maxZ) / 2 + 1.8;
+  chemex.position.set(px, 1.05, pz);
+  const carafeGlass = glassMat("#eef5f8", 0.28);
+  const coffeeLiquidMat = std({ color: "#3b1e0e", roughness: 0.2 });
+  const kettleMat = std({ color: "#232024", metalness: 0.78, roughness: 0.3 });
+  const steamMat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.0, depthWrite: false });
+  addMesh(chemex, new THREE.CylinderGeometry(0.11, 0.2, 0.24, 16), carafeGlass, [0, 0.12, 0]);
+  addMesh(chemex, new THREE.CylinderGeometry(0.22, 0.1, 0.2, 16), carafeGlass, [0, 0.32, 0]);
+  addMesh(chemex, new THREE.CylinderGeometry(0.12, 0.12, 0.08, 14), walnut, [0, 0.23, 0]);
+  const coffeeFill = addMesh(chemex, new THREE.CylinderGeometry(0.14, 0.17, 0.14, 14), coffeeLiquidMat, [0, 0.08, 0]);
+  coffeeFill.scale.y = 0.2;
+  const kettle = new THREE.Group();
+  kettle.position.set(0.42, 0.12, 0);
+  addMesh(kettle, new THREE.CylinderGeometry(0.12, 0.15, 0.2, 14), kettleMat, [0, 0.1, 0]);
+  addMesh(kettle, new THREE.CylinderGeometry(0.018, 0.022, 0.22, 8), kettleMat, [-0.14, 0.15, 0], [0, 0, 0.75]);
+  chemex.add(kettle);
+  const stream = addMesh(chemex, new THREE.CylinderGeometry(0.01, 0.012, 0.22, 8), coffeeLiquidMat, [0, 0.48, 0]);
+  stream.visible = false;
+  const steam = addMesh(chemex, new THREE.SphereGeometry(0.11, 10, 8), steamMat, [0, 0.48, 0]);
+  grp.add(chemex);
+
+  const coffeeAnim = {
+    active: false,
+    t: 0,
+    duration: 7.5,
+    start(reducedMotion = false) {
+      if (reducedMotion) {
+        this.active = false;
+        coffeeFill.scale.y = 1.0;
+        stream.visible = false;
+        steamMat.opacity = 0.28;
+        kettle.position.set(0.42, 0.12, 0);
+        kettle.rotation.set(0, 0, 0);
+        return;
+      }
+      this.active = true;
+      this.t = 0;
+      coffeeFill.scale.y = 0.15;
+    },
+    skip() { if (this.active) this.start(true); },
+    update(dt) {
+      if (!this.active) return;
+      this.t += dt;
+      const p = Math.min(1, this.t / this.duration);
+      if (p < 0.72) {
+        const ang = p * Math.PI * 10;
+        const rad = 0.055 * (1 - Math.abs(p - 0.36));
+        kettle.position.set(0.22 + Math.cos(ang) * rad, 0.46, Math.sin(ang) * rad);
+        kettle.rotation.set(0, 0, 0.45);
+        stream.visible = true;
+        stream.position.set(Math.cos(ang) * rad * 0.5, 0.46, Math.sin(ang) * rad * 0.5);
+        coffeeFill.scale.y = 0.15 + (p / 0.72) * 0.75;
+        steamMat.opacity = 0.16 + p * 0.2;
+        steam.position.y = 0.46 + ((this.t * 0.35) % 0.35);
+      } else if (p < 1) {
+        const u = (p - 0.72) / 0.28;
+        kettle.position.set(0.22 + u * 0.2, 0.46 - u * 0.34, 0);
+        kettle.rotation.set(0, 0, 0.45 * (1 - u));
+        stream.visible = false;
+        coffeeFill.scale.y = 0.9 + u * 0.1;
+        steamMat.opacity = 0.35 * (1 - u * 0.4);
+        steam.position.y = 0.48 + ((this.t * 0.35) % 0.35);
+      } else {
+        this.active = false;
+        stream.visible = false;
+        kettle.position.set(0.42, 0.12, 0);
+        kettle.rotation.set(0, 0, 0);
+        coffeeFill.scale.y = 1.0;
+        steamMat.opacity = 0.22;
+      }
+    },
+  };
+
   B.flush(grp);
-  return { group: grp };
+  return { group: grp, coffeeAnim };
 }
 
 // ---------- 2. Gym ----------
@@ -659,8 +736,50 @@ function buildGym(M) {
   gymNeonLight.position.set(73, 5.2, GI.minZ + 1.5);
   grp.add(gymNeonLight);
 
+  // Round 4 Phase 10: Interactive animated barbell on the timber lifting platform
+  const liftBar = new THREE.Group();
+  liftBar.userData.nonSolid = true;
+  liftBar.position.set(65.5, 0.28, 76.2);
+  addMesh(liftBar, new THREE.CylinderGeometry(0.025, 0.025, 2.2, 10), steel, [0, 0, 0], [0, 0, Math.PI / 2]);
+  for (const sx of [-0.88, -0.78, 0.78, 0.88]) {
+    addMesh(liftBar, new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16), plateMat, [sx, 0, 0], [0, 0, Math.PI / 2]);
+  }
+  grp.add(liftBar);
+
+  const gymAnim = {
+    active: false,
+    t: 0,
+    duration: 4.8,
+    start(reducedMotion = false) {
+      if (reducedMotion) {
+        this.active = false;
+        liftBar.position.y = 0.28;
+        return;
+      }
+      this.active = true;
+      this.t = 0;
+    },
+    skip() {
+      this.active = false;
+      liftBar.position.y = 0.28;
+    },
+    update(dt) {
+      if (!this.active) return;
+      this.t += dt;
+      const p = Math.min(1, this.t / this.duration);
+      const rep = Math.sin(p * Math.PI * 3);
+      liftBar.position.y = 0.28 + Math.max(0, rep) * 1.65;
+      liftBar.rotation.z = Math.sin(p * Math.PI * 18) * 0.025;
+      if (p >= 1) {
+        this.active = false;
+        liftBar.position.y = 0.28;
+        liftBar.rotation.z = 0;
+      }
+    },
+  };
+
   B.flush(grp);
-  return { group: grp, roofs: [lamps] };
+  return { group: grp, roofs: [lamps], gymAnim };
 }
 
 
@@ -793,6 +912,16 @@ function buildLibrary() {
   const warmWash = new THREE.PointLight("#ffb66c", 20, 26, 1.5);
   warmWash.position.set(-22, 5.4, -114.5);
   grp.add(warmWash);
+
+  // Round 4 Phase 10: Reading lectern with open credits book on the central runner rug
+  const lectern = new THREE.Group();
+  lectern.name = "library-credits-lectern";
+  lectern.userData.nonSolid = true;
+  lectern.position.set(-22.5, 0, -114.5);
+  addMesh(lectern, new THREE.CylinderGeometry(0.1, 0.24, 1.05, 10), woodDark, [0, 0.52, 0]);
+  addMesh(lectern, new THREE.BoxGeometry(0.72, 0.06, 0.48), woodWarm, [0, 1.06, 0], [0.28, 0, 0]);
+  addMesh(lectern, new THREE.BoxGeometry(0.58, 0.04, 0.36), glowMat("#fff0d4", 0.55), [0, 1.11, 0], [0.28, 0, 0]);
+  grp.add(lectern);
 
   B.flush(grp);
   return { group: grp, roofs: [lamps] };

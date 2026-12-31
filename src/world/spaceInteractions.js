@@ -17,8 +17,13 @@ export function createSpaceInteractions() {
   let carriedRecord = null;
   let playingRecord = null;
   let coffeesPoured = 0;
+  let coffeePouring = false;
   let pizzaCount = 0;
   let pizzaBaking = false;
+  let tacosServed = 0;
+  let tacoPrepping = false;
+  let gymReps = 0;
+  let gymLifting = false;
 
   return {
     promptFor(place, opts = {}) {
@@ -32,8 +37,11 @@ export function createSpaceInteractions() {
         if (carriedRecord) return `swap or put back (${carriedRecord.title})`;
         return "pick up a record";
       }
-      if (place === "coffee-shop") return coffeesPoured > 0 ? "make another pour-over" : "make pour-over";
+      if (place === "coffee-shop") return coffeePouring ? "skip pour-over" : coffeesPoured > 0 ? "make another pour-over" : "make pour-over";
       if (place === "pizzeria") return pizzaBaking ? "skip pizza bake" : pizzaCount === 0 ? "make pizza" : "make another pizza";
+      if (place === "taco-truck") return tacoPrepping ? "skip taco prep" : tacosServed > 0 ? "get more tacos" : "get tacos";
+      if (place === "gym") return gymLifting ? "finish set" : "lift weights";
+      if (place === "library") return "read credits";
       return null;
     },
     instrumentFor(place) {
@@ -75,8 +83,34 @@ export function createSpaceInteractions() {
         return { kind: "pizza-start", count: pizzaCount + 1 };
       }
       if (place === "coffee-shop") {
+        if (coffeePouring) {
+          coffeePouring = false;
+          return { kind: "coffee-skip", count: coffeesPoured };
+        }
+        coffeePouring = true;
         coffeesPoured += 1;
         return { kind: "coffee", count: coffeesPoured, notes: ["A4", "C#5", "E5"] };
+      }
+      if (place === "taco-truck") {
+        if (tacoPrepping) {
+          tacoPrepping = false;
+          return { kind: "taco-skip", count: tacosServed };
+        }
+        tacoPrepping = true;
+        tacosServed += 1;
+        return { kind: "taco-start", count: tacosServed, notes: ["E4", "G#4", "B4"] };
+      }
+      if (place === "gym") {
+        if (gymLifting) {
+          gymLifting = false;
+          return { kind: "gym-skip", count: gymReps };
+        }
+        gymLifting = true;
+        gymReps += 1;
+        return { kind: "gym-start", count: gymReps, notes: ["D3", "A3"] };
+      }
+      if (place === "library") {
+        return { kind: "credits-open" };
       }
       return null;
     },
@@ -89,6 +123,11 @@ export function createSpaceInteractions() {
     },
     get vinylIndex() { return vinylIndex; },
     finishPizza() { if (pizzaBaking) { pizzaBaking = false; pizzaCount += 1; } return pizzaCount; },
+    finishCoffee() { coffeePouring = false; return coffeesPoured; },
+    finishTaco() { tacoPrepping = false; return tacosServed; },
+    finishGym() { gymLifting = false; return gymReps; },
+    get tacosServed() { return tacosServed; },
+    get gymReps() { return gymReps; },
     get pizzaCount() { return pizzaCount; },
     get pizzaBaking() { return pizzaBaking; },
     get carriedRecord() { return carriedRecord; },

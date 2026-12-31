@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
 import CityScene from "./world/CityScene.jsx";
+import { CREDITS } from "./data/credits.js";
 import HiddenWorld from "./world/HiddenWorld.jsx";
 import OriginWorld from "./world/OriginWorld.jsx";
 import { IntroSky } from "./world/IntroSky.jsx";
@@ -158,6 +159,11 @@ export default function App() {
   const [playState, setPlayState] = useState(null);
   const [playPrompt, setPlayPrompt] = useState(null);
   const [holdingRecord, setHoldingRecord] = useState(null);
+  const [creditsOpen, setCreditsOpen] = useState(false);
+  useEffect(() => {
+    if (!creditsOpen) return;
+    return input.on("escape", () => setCreditsOpen(false));
+  }, [creditsOpen]);
   const hintAnchorRef = useRef(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [cityKept] = useState(true);
@@ -442,6 +448,7 @@ export default function App() {
             onPlayState={setPlayState}
             onPlayPrompt={setPlayPrompt}
             onHoldingRecord={setHoldingRecord}
+            onOpenCredits={() => setCreditsOpen(true)}
             hintAnchorRef={hintAnchorRef}
             onReady={markSceneReady}
             rigRef={rigRef}
@@ -540,6 +547,30 @@ export default function App() {
         <>
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
+          {creditsOpen && (
+            <div className="map-backdrop" role="dialog" aria-modal="true" aria-label="cyberphunk credits" onClick={() => setCreditsOpen(false)}>
+              <div className="map-panel" style={{ maxWidth: "520px", padding: "24px 28px", textAlign: "left" }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                  <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 500, letterSpacing: "0.04em" }}>{CREDITS.title}</h2>
+                  <button type="button" className="map-close" onClick={() => setCreditsOpen(false)} aria-label="close credits">close</button>
+                </div>
+                <p style={{ margin: "0 0 18px", opacity: 0.75, fontSize: "13px" }}>{CREDITS.subtitle}</p>
+                {CREDITS.sections.map((sec) => (
+                  <div key={sec.heading} style={{ marginBottom: "16px" }}>
+                    <h3 style={{ margin: "0 0 8px", fontSize: "12px", opacity: 0.6, letterSpacing: "0.08em" }}>{sec.heading}</h3>
+                    <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "6px" }}>
+                      {sec.items.map((item) => (
+                        <li key={item.name} style={{ display: "flex", justifyContent: "space-between", gap: "12px", fontSize: "13px" }}>
+                          <span style={{ fontWeight: 500 }}>{item.name}</span>
+                          <span style={{ opacity: 0.72, textAlign: "right" }}>{item.role}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {realm === "city" && holdingRecord && (
             <div className="holding-cue" role="status" aria-live="polite" style={{ position: "fixed", left: "50%", top: "calc(max(1rem, env(safe-area-inset-top)) + 0.4rem)", transform: "translateX(-50%)", zIndex: 24, padding: "6px 14px", borderRadius: "999px", background: "rgba(22,16,28,0.82)", border: "1px solid rgba(255,209,102,0.45)", color: "#fff4e6", fontSize: "13px", pointerEvents: "none", backdropFilter: "blur(8px)" }}>
               holding: {holdingRecord}
