@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
+import { useRealmWarmup } from "./realmWarmup.js";
 import * as THREE from "three";
 import { PlayerFigure } from "./PlayerFigure.jsx";
-import { usePlayerRig } from "./rig.js";
+import { cameraMemory, usePlayerRig } from "./rig.js";
 import { buildStarField } from "./city.js";
 import { input, worldState } from "./input.js";
 import { palette } from "../config.js";
@@ -27,7 +28,10 @@ export const ORIGIN_SHOTS = {
   origin: { player: [-2.5, 6], facing: Math.PI * 0.9, dist: 12, yaw: 0.25, pitch: 0.42 },
 };
 
-export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
+export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef, active = true }) {
+  const group = useRef();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const stars = useMemo(() => buildStarField({ count: 3000, radius: 100, minY: 0.02, seed: 2022 }), []);
   useEffect(
     () => () => {
@@ -66,17 +70,32 @@ export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
     walkSpeed: 3.5,
     runSpeed: 7.5,
     maxDistance: 1500,
+    active,
     wideLift: false,
     reducedMotion,
     onTap,
   });
 
+  const background = useMemo(() => new THREE.Color("#241a22"), []);
+  const fog = useMemo(() => new THREE.Fog("#3a2a30", 30, 120), []);
+  useRealmWarmup(group, activeRef, () => {
+    rig.api.teleport(0, 6);
+    const saved = cameraMemory.get("origin");
+    rig.api.setView({ ...(saved ?? { dist: 12, yaw: 0.25, pitch: 0.42 }), instant: true });
+    rig.state.speed = 0;
+    rig.state.facing = Math.PI;
+    ringTimer.current = 0;
+    body.current = { y: 2, vy: 0, spin: 0 };
+  }, active, background, fog);
+
   useEffect(() => {
+    if (!active) return undefined;
     if (rigRef) rigRef.current = rig.api;
     return () => {
+      rig.api.saveView();
       if (rigRef && rigRef.current === rig.api) rigRef.current = null;
     };
-  }, [rig.api, rigRef]);
+  }, [rig.api, rigRef, active]);
 
   useEffect(() => {
     if (shot && ORIGIN_SHOTS[shot]) rig.api.setShot(ORIGIN_SHOTS[shot]);
@@ -87,6 +106,7 @@ export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
   onReturnRef.current = onReturn;
 
   useFrame((_, rawDelta) => {
+    if (!activeRef.current) return;
     const dt = Math.min(rawDelta, 0.05);
 
     // Smooth gravity + damped bounce on the tilted plane.
@@ -127,8 +147,9 @@ export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
 
   return (
     <>
-      <color attach="background" args={["#241a22"]} />
-      <fog attach="fog" args={["#3a2a30", 30, 120]} />
+      {active && <primitive object={background} attach="background" />}
+      {active && <primitive object={fog} attach="fog" />}
+      <group ref={group} visible={active}>
       <primitive object={stars} />
       <ambientLight intensity={0.55} color="#ffe2cc" />
       <hemisphereLight args={["#f3c3a4", "#2a2230", 0.5]} />
@@ -162,6 +183,7 @@ export default function OriginWorld({ reducedMotion, shot, onReturn, rigRef }) {
         <ringGeometry args={[0.3, 0.42, 32]} />
         <meshBasicMaterial color={palette.cream} transparent opacity={0.7} />
       </mesh>
+      </group>
     </>
   );
 }

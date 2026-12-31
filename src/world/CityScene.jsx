@@ -299,7 +299,11 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, ena
   // Before Launch only the intro star field is drawn (IntroSky); the city stays hidden.
   useFrame(() => {
     if (intro.phase === "pre") return;
-    if (activeRef && !activeRef.current) return;
+    if (activeRef && !activeRef.current) {
+      // This callback disables R3F's automatic render, so draw the other realm here.
+      gl.render(scene, camera);
+      return;
+    }
     if (enabledRef && !enabledRef.current) {
       gl.render(scene, camera);
       return;
@@ -608,6 +612,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     memoryKey: initialPlace || "city",
     ignoreCameraBox,
     onTeleport: loadTeleportAudio,
+    active,
     rides: cityRides,
     start: spawn.position,
     startDistance: startView.dist,

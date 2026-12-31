@@ -857,3 +857,21 @@ html, body, button, input, select, option, kbd, h1, h2, h3, th, td, span, a { te
   .city-wordmark { transition: opacity 200ms ease; }
   .city-wordmark--gliding { transform: translate(0, 0) scale(1); }
 }
+
+/* Cover both directions of a realm change. */
+.realm-transition {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #120c16;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 350ms ease-out, visibility 0s linear 350ms;
+}
+.realm-transition.is-on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 280ms ease-in, visibility 0s;
+}

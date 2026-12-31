@@ -814,6 +814,18 @@ function spaceRoute(slug) {
   return (file && engine.fileLayers.get(`space:${file}`)) || engine.grooveBySpace[slug];
 }
 
+let realmCrossfadeUntil = 0;
+export function fadeRealmAudio(direction) {
+  if (!engine || paused) return;
+  if (direction === "out") {
+    setOutputs(false, 0.32);
+  } else {
+    realmCrossfadeUntil = performance.now() + 700;
+    applyMix(true);
+    setOutputs(true, 0.4);
+  }
+}
+
 function setOutputs(on, seconds) {
   setParam(engine.master.gain, on ? masterBus.gain : 0, seconds / 4);
   setParam(engine.songMaster.gain, on ? 1 : 0, seconds / 4);
@@ -1014,7 +1026,7 @@ function applyMix(force = false) {
   for (const s of builtSpaces) add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
   const spaceLayers = new Set([...engine.grooves, ...engine.fileLayers.values(), engine.drone.synth]);
   for (const layer of allLayers()) {
-    const tau = spaceLayers.has(layer) ? SPACE_FADE_TIME_CONSTANT : masterBus.paramTimeConstant;
+    const tau = performance.now() < realmCrossfadeUntil ? 0.12 : spaceLayers.has(layer) ? SPACE_FADE_TIME_CONSTANT : masterBus.paramTimeConstant;
     moveLevel(layer, targets.get(layer) ?? 0, force, tau);
   }
   applyWater(force);

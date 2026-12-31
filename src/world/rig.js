@@ -130,6 +130,7 @@ export function usePlayerRig({
   ignoreSavedView = false,
   ignoreCameraBox = null,
   onTeleport,
+  active = true,
   onTap,
 }) {
   const { camera, gl, size } = useThree();
@@ -137,6 +138,8 @@ export function usePlayerRig({
   const marker = useRef();
   const onTeleportRef = useRef(onTeleport);
   onTeleportRef.current = onTeleport;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const onTapRef = useRef(onTap);
   onTapRef.current = onTap;
   const ignoreCameraBoxRef = useRef(ignoreCameraBox);
@@ -283,7 +286,7 @@ export function usePlayerRig({
     };
 
     const onDown = (e) => {
-      if (!input.enabled) return;
+      if (!input.enabled || !activeRef.current) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) {
@@ -304,6 +307,7 @@ export function usePlayerRig({
     // Trackpad, pinch (ctrlKey) and mouse wheel all zoom by a percentage of the distance.
     // Always swallowed, so the page never scrolls or zooms, even in first person.
     const onWheel = (e) => {
+      if (!activeRef.current) return;
       e.preventDefault();
       if (!input.enabled) return;
       disarmHop();
@@ -398,6 +402,7 @@ export function usePlayerRig({
   const squashBody = useRef(null);
 
   useFrame((_, rawDelta) => {
+    if (!activeRef.current) return;
     const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 1 / 240), 0.05) : 1 / 60;
     const p = state.pos;
     const k = input.keys;

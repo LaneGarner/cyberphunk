@@ -10,10 +10,12 @@ import { FrameBudget } from "./world/FrameBudget.jsx";
 import { cappedPixelRatio, isCoarsePointer } from "./world/frameBudget.js";
 import { beginFlight, resetIntro } from "./world/intro.js";
 import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
-import { loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
+import { fadeRealmAudio, loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
 import { CityMap } from "./CityMap.jsx";
+import { createRealmTransition } from "./world/realmTransition.js";
+import { idle } from "./world/realmWarmup.js";
 import { ControlsMenu } from "./ControlsMenu.jsx";
 import { cameraMemory } from "./world/rig.js";
 import { cityRides } from "./world/rides.js";
@@ -244,21 +246,77 @@ export default function App() {
     }
   };
 
+  const transitionOverlay = useRef(null);
+  const realmTransition = useRef(null);
+  if (!realmTransition.current) {
+    let restoreInput = false;
+    realmTransition.current = createRealmTransition({
+      setOverlay(covered) {
+        transitionOverlay.current?.classList.toggle("is-on", covered);
+      },
+      swapAudio: fadeRealmAudio,
+      isCovered() {
+        const el = transitionOverlay.current;
+        return !el || Number(getComputedStyle(el).opacity) >= 0.99;
+      },
+      lock() {
+        restoreInput = input.enabled;
+        setInputEnabled(false);
+      },
+      unlock() {
+        if (restoreInput) setInputEnabled(true);
+      },
+    });
+  }
+  useEffect(() => () => realmTransition.current.cancel(), []);
+
+  const realmRef = useRef(realm);
+  realmRef.current = realm;
+  const [keptRealms, setKeptRealms] = useState(() => ({
+    hidden: realm === "hidden",
+    origin: realm === "origin",
+  }));
+
+  // Mount one realm at a time in idle time after the entry flight.
+  useEffect(() => {
+    if (!unlocked || shot) return undefined;
+    let cancel = () => {};
+    const mount = (next) => {
+      cancel = idle(() => {
+        setKeptRealms((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+        if (next === "hidden") cancel = idle(() => mount("origin"));
+      });
+    };
+    const delay = setTimeout(() => mount("hidden"), 1500);
+    return () => {
+      clearTimeout(delay);
+      cancel();
+    };
+  }, [unlocked, shot]);
+
   const enterRealm = useCallback((next) => {
+    if (realmTransition.current.busy || realmRef.current === next) return;
+    // Start loading the destination music when the transition begins.
     loadDestinationAudio(next === "hidden" ? { mode: "hidden", x: 0, z: 8.5 } : { mode: next });
     if (!isAudioStarted()) startAudio().catch(() => {});
-    input.target = null;
-    writePlace(next);
-    setRealm(next);
+    realmTransition.current.start(() => {
+      input.target = null;
+      writePlace(next);
+      setKeptRealms((prev) => ({ ...prev, [next]: true }));
+      setRealm(next);
+    });
   }, []);
 
   const returnToCity = useCallback((from) => {
+    if (realmTransition.current.busy || realmRef.current !== from) return;
     const back = realms[from].returnTo;
     loadDestinationAudio({ place: back.place, x: back.spawn[0], z: back.spawn[1] });
-    input.target = null;
-    setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch });
-    writePlace(back.place);
-    setRealm("city");
+    realmTransition.current.start(() => {
+      input.target = null;
+      setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch });
+      writePlace(back.place);
+      setRealm("city");
+    });
   }, []);
 
   const onPlaceChange = useCallback((place) => writePlace(place), []);
@@ -358,10 +416,12 @@ export default function App() {
             active={realm === "city"}
           />
         )}
-        {realm === "hidden" && <HiddenWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
-        {realm === "origin" && <OriginWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("origin")} rigRef={rigRef} />}
+        {(realm === "hidden" || keptRealms.hidden) && <HiddenWorld active={realm === "hidden"} reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
+        {(realm === "origin" || keptRealms.origin) && <OriginWorld active={realm === "origin"} reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("origin")} rigRef={rigRef} />}
         {!unlocked && <IntroSky renderWorld={realm !== "city"} reducedMotion={reducedMotion} onShadersReady={markShadersReady} />}
       </Canvas>
+
+      <div ref={transitionOverlay} className="realm-transition" aria-hidden="true" />
 
       {!started && (
         <div className="overlay overlay--intro">
