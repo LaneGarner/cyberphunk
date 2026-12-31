@@ -33,6 +33,8 @@ export const worldState = { realm: "city", place: null, x: 0, y: 0, z: 0 };
 const commandHandlers = new Map();
 const contextActions = createPriorityChain();
 const escapeChain = createPriorityChain();
+let playKeyIntercept = null;
+export function setPlayKeyIntercept(fn) { playKeyIntercept = fn; }
 
 /** Handle a COMMAND_KEYS command ("map", "ride", ...). Returns an unregister function. */
 export function registerCommand(name, handler) {
@@ -130,6 +132,7 @@ export function useKeyboard() {
   useEffect(() => {
     const down = (e) => {
       if (!input.enabled || isEditable(e.target)) return;
+      if (playKeyIntercept && playKeyIntercept(e)) { e.preventDefault(); return; }
       const command = commandFor(e);
       if (command && runCommand(command)) {
         e.preventDefault();

@@ -17,7 +17,10 @@ import { cityRides } from "./rides.js";
 import { buildPaddleboardMesh } from "./waterway.js";
 import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
-import { CONTEXT_KEY, CONTEXT_PRIORITY } from "./keys.js";
+import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
+import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
+import { triggerPlayHit } from "../audio/engine.js";
+import { setPlayKeyIntercept, resetInput, registerEscape } from "./input.js";
 import { registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
@@ -218,58 +221,6 @@ export function SunsetEnv({ intensity = 1, sky = null }) {
     scene.environment = k.render(sky);
     scene.environmentIntensity = intensity * (sky ? sky.env : 1);
     // `sky` only matters through its signature.
-    const toggleRide = useCallback(() => {
-    const p = rig.state.pos;
-    const res = cityRides.toggle(p.x, p.z, rig.state.facing);
-    if (!res) return;
-    if (res.action === "mount") {
-      const spec = cityRides.activeSpec;
-      rig.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
-    } else {
-      rig.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
-    }
-  }, [rig]);
-  useEffect(() => {
-    window.__cyberphunkToggleRide = toggleRide;
-    const onKey = (e) => {
-      if (!input.enabled || e.repeat) return;
-      if (commandFor(e) === "ride") {
-        e.preventDefault();
-        toggleRide();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      delete window.__cyberphunkToggleRide;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [toggleRide]);
-  useEffect(() => {
-    const startShoot = () => bball.startCharge();
-    const releaseShoot = () => {
-      if (!bball.charging) return;
-      const p = rig.state.pos;
-      bball.releaseShot(p.x, p.y, p.z, rig.state.facing);
-    };
-    window.__cyberphunkShootStart = startShoot;
-    window.__cyberphunkShootRelease = releaseShoot;
-    const unreg = registerContextAction({
-      id: "shoot",
-      priority: CONTEXT_PRIORITY.shoot,
-      available: () => bball.held,
-      run: () => startShoot(),
-    });
-    const onKeyUp = (e) => {
-      if (e.code === CONTEXT_KEY && bball.charging) releaseShoot();
-    };
-    window.addEventListener("keyup", onKeyUp);
-    return () => {
-      unreg();
-      delete window.__cyberphunkShootStart;
-      delete window.__cyberphunkShootRelease;
-      window.removeEventListener("keyup", onKeyUp);
-    };
-  }, [bball, rig]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, scene, intensity, signature]);
   return null;
@@ -314,7 +265,7 @@ function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, dt * rate);
 }
 
-export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, rigRef }) {
+export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
   const elevator = useMemo(() => createElevatorController(), []);
   const rideMeshes = useMemo(() => {
@@ -334,6 +285,8 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const bball = useMemo(() => createBasketballGame(), []);
   const bballVis = useMemo(() => buildBasketballVisuals(), []);
   const lastBallHeldRef = useRef(false);
+  const lastPlayPromptRef = useRef(null);
+  const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayHit(id, pad), onStateChange: (st) => onPlayState?.(st) }), []);
   const fadeElRef = useRef(null);
   useEffect(() => {
     const el = document.createElement("div");
@@ -457,6 +410,108 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     reducedMotion,
     onTap,
   });
+
+
+  const toggleRide = useCallback(() => {
+    if (playMode.isActive()) return;
+    const p = rig.state.pos;
+    const res = cityRides.toggle(p.x, p.z, rig.state.facing);
+    if (!res) return;
+    if (res.action === "mount") {
+      const spec = cityRides.activeSpec;
+      rig.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
+    } else {
+      rig.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
+    }
+  }, [rig, playMode]);
+  useEffect(() => {
+    window.__cyberphunkToggleRide = toggleRide;
+    const onKey = (e) => {
+      if (!input.enabled || e.repeat || playMode.isActive()) return;
+      if (commandFor(e) === "ride") {
+        e.preventDefault();
+        toggleRide();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      delete window.__cyberphunkToggleRide;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [toggleRide, playMode]);
+  useEffect(() => {
+    const startShoot = () => bball.startCharge();
+    const releaseShoot = () => {
+      if (!bball.charging) return;
+      const p = rig.state.pos;
+      bball.releaseShot(p.x, p.y, p.z, rig.state.facing);
+    };
+    window.__cyberphunkShootStart = startShoot;
+    window.__cyberphunkShootRelease = releaseShoot;
+    const unreg = registerContextAction({
+      id: "shoot",
+      priority: CONTEXT_PRIORITY.shoot,
+      available: () => !playMode.isActive() && bball.held,
+      run: () => startShoot(),
+    });
+    const onKeyUp = (e) => {
+      if (e.code === CONTEXT_KEY && bball.charging) releaseShoot();
+    };
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      unreg();
+      delete window.__cyberphunkShootStart;
+      delete window.__cyberphunkShootRelease;
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [bball, rig, playMode]);
+  useEffect(() => {
+    const enterNearby = () => {
+      const p = rig.state.pos;
+      const st = findNearbyStage(p.x, p.z, stages);
+      if (!st) return false;
+      resetInput();
+      playMode.enter(st);
+      return true;
+    };
+    const exitPlay = () => {
+      playMode.exit();
+      resetInput();
+    };
+    window.__cyberphunkEnterPlay = enterNearby;
+    window.__cyberphunkExitPlay = exitPlay;
+    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPad(group, idx);
+    setPlayKeyIntercept((e) => {
+      if (!playMode.isActive()) return false;
+      if (e.repeat) return true;
+      const res = playMode.handleKeyDown(e.code);
+      if (res.exited) resetInput();
+      return res.handled;
+    });
+    const unregPlay = registerContextAction({
+      id: "play",
+      priority: CONTEXT_PRIORITY.play,
+      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)),
+      run: () => {
+        if (playMode.isActive()) exitPlay();
+        else enterNearby();
+      },
+    });
+    const unregEsc = registerEscape({
+      id: "play",
+      priority: ESCAPE_PRIORITY.play,
+      available: () => playMode.isActive(),
+      run: () => exitPlay(),
+    });
+    return () => {
+      setPlayKeyIntercept(null);
+      unregPlay();
+      unregEsc();
+      delete window.__cyberphunkEnterPlay;
+      delete window.__cyberphunkExitPlay;
+      delete window.__cyberphunkTriggerPad;
+    };
+  }, [rig, playMode]);
 
   // Publishes a stable place change. `enterDist` glides a first visit in from a wide view.
   const applyPlace = useCallback(
@@ -689,7 +744,12 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       lastBallHeldRef.current = bball.held;
       onBallState?.(bball.held ? { held: true, charge: bball.charge, charging: bball.charging } : null);
     }
-    world.setStageGlow(computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion }));
+    playMode.step(dt);
+    const nearStage = playMode.isActive() ? null : findNearbyStage(p.x, p.z, stages);
+    const playPrompt = nearStage ? `Play ${nearStage.name}` : null;
+    if (playPrompt !== lastPlayPromptRef.current) { lastPlayPromptRef.current = playPrompt; onPlayPrompt?.(playPrompt); }
+    const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
+    world.setStageGlow(playMode.applyGlowBoost(baseGlow));
 
     listener.mode = "city";
     listener.x = p.x;

@@ -1,3 +1,4 @@
+import PlayPads from "./PlayPads.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
@@ -129,6 +130,8 @@ export default function App() {
   const [paused, setPaused] = useState(false);
   const [ridePrompt, setRidePrompt] = useState(null);
   const [ballState, setBallState] = useState(null);
+  const [playState, setPlayState] = useState(null);
+  const [playPrompt, setPlayPrompt] = useState(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
   // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
@@ -266,6 +269,8 @@ export default function App() {
             onPlaceChange={onPlaceChange}
             onRidePrompt={setRidePrompt}
             onBallState={setBallState}
+            onPlayState={setPlayState}
+            onPlayPrompt={setPlayPrompt}
             rigRef={rigRef}
           />
         )}
@@ -319,6 +324,12 @@ export default function App() {
             >
               {ridePrompt} (F)
             </button>
+          )}
+          {realm === "city" && !playState && playPrompt && (
+            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "184px", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{playPrompt} (E)</button>
+          )}
+          {realm === "city" && playState && (
+            <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onExit={() => window.__cyberphunkExitPlay?.()} />
           )}
           {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
         </>

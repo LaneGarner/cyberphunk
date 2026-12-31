@@ -960,3 +960,63 @@ export function audioSnapshot() {
     maxSamplePeakDb: Number.isFinite(maxSamplePeakDb) ? Number(maxSamplePeakDb.toFixed(2)) : null,
   };
 }
+
+
+import { quantizeTime } from "./playMode.js";
+let playRack = null;
+function ensurePlayRack() {
+  if (!engine) return null;
+  if (playRack) return playRack;
+  const guitar = new Tone.PolySynth(Tone.Synth, { maxPolyphony: 10, oscillator: { type: "triangle" }, envelope: { attack: 0.006, decay: 0.28, sustain: 0.14, release: 0.45 } });
+  guitar.volume.value = -9;
+  guitar.connect(engine.master);
+  const keys = new Tone.PolySynth(Tone.FMSynth, { maxPolyphony: 12, harmonicity: 2, modulationIndex: 1.8, envelope: { attack: 0.008, decay: 0.35, sustain: 0.22, release: 0.6 } });
+  keys.volume.value = -10;
+  keys.connect(engine.master);
+  const bass = new Tone.MonoSynth({ oscillator: { type: "triangle" }, filter: { Q: 1.5, type: "lowpass", rolloff: -24 }, envelope: { attack: 0.008, decay: 0.22, sustain: 0.3, release: 0.25 }, filterEnvelope: { attack: 0.008, decay: 0.18, sustain: 0.2, baseFrequency: 110, octaves: 2.2 } });
+  bass.volume.value = -7;
+  bass.connect(engine.master);
+  const kick = new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.002, decay: 0.26, sustain: 0, release: 0.1 } });
+  kick.volume.value = -5; kick.connect(engine.master);
+  const tom = new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.003, decay: 0.2, sustain: 0, release: 0.1 } });
+  tom.volume.value = -8; tom.connect(engine.master);
+  const snare = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.002, decay: 0.15, sustain: 0, release: 0.06 } });
+  snare.volume.value = -9; snare.connect(engine.master);
+  const hat = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.001, decay: 0.045, sustain: 0, release: 0.02 } });
+  hat.volume.value = -13; hat.connect(engine.master);
+  const openHat = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.002, decay: 0.22, sustain: 0, release: 0.08 } });
+  openHat.volume.value = -12; openHat.connect(engine.master);
+  playRack = { guitar, keys, bass, kick, tom, snare, hat, openHat };
+  return playRack;
+}
+export function triggerPlayHit(stageId, pad) {
+  const rack = ensurePlayRack();
+  if (!rack || !pad) return;
+  const now = Tone.now();
+  const bpm = Tone.getTransport().bpm?.value || 104;
+  const t = Tone.getTransport().state === "started" ? quantizeTime(now, bpm) : now;
+  if (stageId === "drums" && pad.kit) {
+    for (const piece of pad.kit) {
+      if (piece === "kick") rack.kick.triggerAttackRelease("C1", "8n", t);
+      else if (piece === "lowTom") rack.tom.triggerAttackRelease("G2", "8n", t);
+      else if (piece === "midTom") rack.tom.triggerAttackRelease("C3", "8n", t);
+      else if (piece === "rim") rack.tom.triggerAttackRelease("E4", "32n", t);
+      else if (piece === "snare" || piece === "clap") rack.snare.triggerAttackRelease("16n", t);
+      else if (piece === "openHat" || piece === "crash") rack.openHat.triggerAttackRelease("8n", t);
+      else rack.hat.triggerAttackRelease("32n", t);
+    }
+    return;
+  }
+  if (stageId === "bass" && pad.notes?.length) {
+    rack.bass.triggerAttackRelease(pad.notes[0], "8n", t);
+    if (pad.notes[1]) rack.bass.triggerAttackRelease(pad.notes[1], "16n", t + 0.09);
+    return;
+  }
+  if (stageId === "guitar" && pad.notes?.length) {
+    rack.guitar.triggerAttackRelease(pad.notes, pad.kind === "chord" ? "4n" : "8n", t);
+    return;
+  }
+  if (pad.notes?.length) {
+    rack.keys.triggerAttackRelease(pad.notes, pad.kind === "chord" ? "2n" : "8n", t);
+  }
+}

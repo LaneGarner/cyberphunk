@@ -42,6 +42,9 @@ export const ESCAPE_PRIORITY = { map: 30, menu: 30, play: 10 };
 
 // E context actions, highest priority first. Zoom in is the fallback when none applies.
 export const CONTEXT_PRIORITY = { shoot: 30, play: 20 };
+export const PLAY_NOTE_KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK"];
+export const PLAY_CHORD_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8"];
+export const PLAY_EXIT_KEYS = [CONTEXT_KEY, "Escape"];
 
 const MOVE_CODES = new Set(Object.values(MOVE_KEYS).flat());
 
@@ -406,8 +409,15 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     { label: "Zoom one step, or hold to keep zooming", ways: [{ keys: [word("Zoom in / Zoom out buttons")], join: "+" }] },
   ];
 
+  const playMode = [
+    { label: "Enter or leave play mode near a stage", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
+    { label: "Play notes or drum kit", ways: [{ keys: [word("A–K")], join: "+" }] },
+    { label: "Play chords or drum accents", ways: [{ keys: [word("1–8")], join: "+" }] },
+    { label: "Leave play mode", ways: [{ keys: [L("Escape")], join: "+" }] },
+  ];
   const sections = [
     { title: "Keyboard", rows: keyboard },
+    { title: "Play mode", rows: playMode },
     { title: "Mouse and trackpad", rows: pointer },
   ];
   if (touch) {
