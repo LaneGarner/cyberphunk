@@ -9,6 +9,8 @@ import {
   loopStepSeconds,
   summedLevel,
   spacePresence,
+  DRONE_OUTDOOR_PLACES,
+  SILENT_SPACE_SLUGS,
 } from "./mix.js";
 import { builtSpaces, drone, shimmer, vinylPortal, masterBus, hiddenZones, stages, stageBand } from "./config.js";
 
@@ -24,11 +26,20 @@ test("open street between spaces plays the drone alone", () => {
 });
 
 for (const s of builtSpaces) {
-  test(`standing in ${s.slug} plays its ${s.bpm} BPM loop and fades the drone out`, () => {
+  test(`standing in ${s.slug} follows Round 4 place music rules`, () => {
     const m = city(s.center[0], s.center[1]);
     assert.equal(m.activeSpace, s.slug);
-    assert.ok(Math.abs(m.levels[s.slug] - s.volume) < 1e-9, `expected full ${s.slug}`);
-    assert.ok(m.droneLevel < 1e-9, `expected drone out, got ${m.droneLevel}`);
+    if (SILENT_SPACE_SLUGS.has(s.slug)) {
+      assert.equal(m.levels[s.slug], 0, `${s.slug} is silent until a record plays`);
+      assert.equal(m.droneLevel, 0, `drone silent in ${s.slug}`);
+    } else if (DRONE_OUTDOOR_PLACES.has(s.slug)) {
+      assert.equal(m.levels[s.slug], 0, `${s.slug} uses live drone instead of its own song`);
+      assert.ok(Math.abs(m.droneLevel - drone.volume) < 1e-9, `expected full drone in ${s.slug}`);
+      assert.equal(m.droneVibe, s.slug);
+    } else {
+      assert.ok(Math.abs(m.levels[s.slug] - s.volume) < 1e-9, `expected full ${s.slug}`);
+      assert.ok(m.droneLevel < 1e-9, `expected drone out, got ${m.droneLevel}`);
+    }
     for (const other of builtSpaces) {
       if (other !== s) assert.equal(m.levels[other.slug], 0, `${other.slug} should be silent in ${s.slug}`);
     }
@@ -48,8 +59,9 @@ test("equal-power crossfade keeps constant energy for every t", () => {
   }
 });
 
-test("walking out of each space through its doorway keeps normalized energy constant", () => {
+test("walking out of each song space through its doorway keeps normalized energy constant", () => {
   for (const s of builtSpaces) {
+    if (SILENT_SPACE_SLUGS.has(s.slug) || DRONE_OUTDOOR_PLACES.has(s.slug)) continue;
     const len = Math.hypot(s.entrance[0] - s.center[0], s.entrance[1] - s.center[1]);
     const ux = (s.entrance[0] - s.center[0]) / len;
     const uz = (s.entrance[1] - s.center[1]) / len;
@@ -155,8 +167,16 @@ test("Phase 13 strict space audio: zero bleed outside doorways, beside walls, on
     assert.equal(roof.levels[s.slug], 0, s.slug + " leaked onto rooftop");
     assert.equal(roof.activeSpace, null, s.slug + " activeSpace on rooftop");
     const inside = city(s.spawn[0], s.spawn[1]);
-    assert.equal(inside.levels[s.slug], s.volume, s.slug + " silent at spawn");
-    assert.equal(inside.droneLevel, 0, "street drone not faded down inside " + s.slug);
+    if (SILENT_SPACE_SLUGS.has(s.slug)) {
+      assert.equal(inside.levels[s.slug], 0, s.slug + " stays silent at spawn");
+      assert.equal(inside.droneLevel, 0, "street drone silent inside " + s.slug);
+    } else if (DRONE_OUTDOOR_PLACES.has(s.slug)) {
+      assert.equal(inside.levels[s.slug], 0, s.slug + " uses drone at spawn");
+      assert.equal(inside.droneLevel, drone.volume, "live drone plays inside " + s.slug);
+    } else {
+      assert.equal(inside.levels[s.slug], s.volume, s.slug + " silent at spawn");
+      assert.equal(inside.droneLevel, 0, "street drone not faded down inside " + s.slug);
+    }
     for (const other of builtSpaces) {
       if (other !== s) assert.equal(inside.levels[other.slug], 0, other.slug + " bled inside " + s.slug);
     }
@@ -213,13 +233,13 @@ test("out on the record the drone plays alone, and the band bed comes in near th
   for (const st of stages) assert.ok(near.stageLevels[st.id] > 0, `${st.id} bed between the east stages`);
 });
 
-test("inside every space the stage band and the drone are silent", () => {
+test("inside every space the stage band is silent and song spaces mute the drone", () => {
   for (const s of builtSpaces) {
     for (const [x, z] of [s.center, s.spawn]) {
       const m = city(x, z);
       if (m.presence < 0.999) continue;
       for (const st of stages) assert.ok(m.stageLevels[st.id] < 1e-9, `${st.id} heard in ${s.slug}`);
-      assert.ok(m.droneLevel < 1e-9);
+      if (!DRONE_OUTDOOR_PLACES.has(s.slug)) assert.ok(m.droneLevel < 1e-9);
     }
     const m = city(...s.center);
     assert.ok(m.presence > 0.999, `${s.slug} centre presence`);

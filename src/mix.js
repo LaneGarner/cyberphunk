@@ -80,6 +80,13 @@ export function computeStageLevels(x, z, stages, band) {
 /** Smooth ~1.3-1.7s crossfade time constant (setTargetAtTime tau) when entering/exiting a space. */
 export const SPACE_FADE_TIME_CONSTANT = 0.42;
 
+// Round 4 place music split:
+// - Outdoor spaces below play the live drone (with per-place vibe modulation) instead of their own songs.
+// - Record shop goes silent and only plays whichever record Dude carries into the listening room.
+// - All other spaces (farmers market, rooftop, pier, indoor places) and the 4 stages keep their own songs.
+export const DRONE_OUTDOOR_PLACES = new Set(["vegetable-garden", "rooftop-pool", "river-walk", "the-boardwalk", "greenbelt"]);
+export const SILENT_SPACE_SLUGS = new Set(["record-shop"]);
+
 /**
  * Phase 13 strict zero-bleed city mix:
  * - Space songs are completely silent (0) outside every space (streets, walls, rooftops, zoomed out).
@@ -106,7 +113,9 @@ export function computeCityMix({ x, y = 0, z, spaces, drone, shimmer, portal, ma
     inSpace = null;
   }
   const presence = inSpace ? 1 : 0;
-  if (inSpace) {
+  const isSilentSpace = Boolean(inSpace && SILENT_SPACE_SLUGS.has(inSpace));
+  const isOutdoorDroneSpace = Boolean(inSpace && DRONE_OUTDOOR_PLACES.has(inSpace));
+  if (inSpace && !isSilentSpace && !isOutdoorDroneSpace) {
     const sp = spaces.find((s) => s.slug === inSpace);
     if (sp) levels[inSpace] = sp.volume;
   }
@@ -115,13 +124,14 @@ export function computeCityMix({ x, y = 0, z, spaces, drone, shimmer, portal, ma
   const stageLevels = {};
   for (const id of Object.keys(stage.levels)) stageLevels[id] = stage.levels[id] * street;
   const dip = band ? band.droneFloor + (1 - band.droneFloor) * equalPower(stage.focus).fadeOut : 1;
-  const droneLevel = street * dip * drone.volume;
+  const droneLevel = isOutdoorDroneSpace ? drone.volume : street * dip * drone.volume;
   const rad = Math.hypot(x, z);
   const cue = portal ? 1 - smoothstep(portal.triggerRadius, portal.cueRadius, rad) : 0;
   return {
     mode: "city",
     master: paused ? 0 : master,
     droneLevel,
+    droneVibe: isOutdoorDroneSpace ? inSpace : null,
     realmDroneLevel: 0,
     stageLevels,
     stageFocus: stage.focus,

@@ -26,7 +26,7 @@ import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
 import { createSpaceInteractions } from "./spaceInteractions.js";
-import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes } from "../audio/engine.js";
+import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment } from "../audio/engine.js";
 import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
@@ -1256,6 +1256,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
     }
 
+    setDroneEnvironment({ weather: a.weather || "clear", hour: a.hour ?? 18, place: a.place });
     listener.mode = "city";
     listener.x = p.x;
     listener.y = p.y;

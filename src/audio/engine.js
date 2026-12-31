@@ -36,7 +36,7 @@ import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, sm
 import { SPACE_CEILINGS } from "../world/shells.js";
 import { placeAt } from "../places.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
-import { createSeamlessDroneBuffer } from "./droneBuffer.js";
+import { createLiveDrone, computeDroneParams } from "./liveDrone.js";
 import { intro, onIntroDone } from "../world/intro.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
@@ -151,34 +151,31 @@ const BAND = {
   n32: BAND_BEAT / 8,
 };
 
+const droneEnv = { weather: "clear", hour: 18, starDrag: null, place: null };
+
+export function setDroneEnvironment(update = {}) {
+  if (update.weather !== undefined) droneEnv.weather = update.weather;
+  if (update.hour !== undefined) droneEnv.hour = update.hour;
+  if (update.starDrag !== undefined) droneEnv.starDrag = update.starDrag;
+  if (update.place !== undefined) droneEnv.place = update.place;
+  if (engine?.drone?.synth?.gate?.updateParams) {
+    engine.drone.synth.gate.updateParams(computeDroneParams(droneEnv));
+  }
+}
+
+export function getDroneEnvironment() {
+  return { ...droneEnv };
+}
+
 function makeDrone(out, gate) {
-  // Seamless pre-rendered AudioBuffer loop: zero main-thread Tone scheduling and zero
-  // live convolver/poly-synth CPU load, so busy frames never cause drone crackles or gaps.
+  // Lean live interactive 4-oscillator Web Audio drone driven by weather, time, stars & place vibe.
   const rawCtx = Tone.getContext().rawContext;
-  const buffer = createSeamlessDroneBuffer(rawCtx);
-  const trim = rawCtx.createGain();
-  trim.gain.value = 0.72;
-  Tone.connect(trim, out);
-  let src = null;
-  const ensureRunning = () => {
-    if (src) return;
-    const node = rawCtx.createBufferSource();
-    node.buffer = buffer;
-    node.loop = true;
-    node.connect(trim);
-    node.onended = () => {
-      if (src === node) src = null;
-    };
-    try {
-      node.start(0);
-      src = node;
-    } catch {
-      src = null;
-    }
-  };
-  ensureRunning();
-  gate.ensureRunning = ensureRunning;
-  gate.resume = () => ensureRunning();
+  const live = createLiveDrone(rawCtx, null);
+  Tone.connect(live.output, out);
+  live.updateParams(computeDroneParams(droneEnv));
+  gate.ensureRunning = live.ensureRunning;
+  gate.updateParams = live.updateParams;
+  gate.resume = () => live.ensureRunning();
 }
 
 function makeDrums(out, gate) {
@@ -1028,6 +1025,9 @@ function applyMix(force = false) {
   for (const layer of allLayers()) {
     const tau = performance.now() < realmCrossfadeUntil ? 0.12 : spaceLayers.has(layer) ? SPACE_FADE_TIME_CONSTANT : masterBus.paramTimeConstant;
     moveLevel(layer, targets.get(layer) ?? 0, force, tau);
+  }
+  if (engine.drone?.synth?.gate?.updateParams) {
+    engine.drone.synth.gate.updateParams(computeDroneParams({ ...droneEnv, place: mix.droneVibe || droneEnv.place }));
   }
   applyWater(force);
   if (force || Math.abs(mix.filterHz - engine.filterHz) > 10) {

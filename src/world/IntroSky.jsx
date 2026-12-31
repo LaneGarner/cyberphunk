@@ -3,6 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { intro, advanceIntro, introProgress, flightOverlay, finishIntro, originalStarData } from "./intro.js";
 import { warmRenderer } from "./warmup.js";
+import { setDroneEnvironment } from "../audio/engine.js";
 
 const vertexShader = `
   uniform float time;
@@ -107,6 +108,8 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
         d.vyaw = dx * sens * 0.85;
         d.vpitch = dy * sens * 0.85;
       }
+      const dragEnergy = Math.min(1, Math.hypot(dx, dy) / 28);
+      setDroneEnvironment({ starDrag: { vx: Math.max(-1, Math.min(1, dx / 24)), vy: Math.max(-1, Math.min(1, dy / 24)), energy: dragEnergy } });
     };
     const onUp = (e) => {
       if (!d.active || (e && e.pointerId !== d.pid)) return;
