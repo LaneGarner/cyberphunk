@@ -181,3 +181,64 @@ export function buildLoopTrain(glow = []) {
   update(0);
   return { group, update };
 }
+
+
+/**
+ * Round 4 Phase 7: Smart train scheduler.
+ * When Dude approaches any station platform (or its stairs/elevator), smoothly accelerates
+ * the nearest train along the track (zero teleporting!) so it arrives right as he gets there,
+ * then holds it at the platform while he is waiting until he boards or leaves.
+ */
+export function createSmartTrainScheduler({ approachRadius = 28, holdRadius = 11.5, maxCatchupRate = 2.6 } = {}) {
+  let trainTime = 0;
+
+  function step(dt, { pos = null, riding = false } = {}) {
+    const safeDt = Math.max(0, Math.min(dt || 0, 0.1));
+    if (!pos || riding) {
+      trainTime = (trainTime + safeDt) % FULL_LOOP_S;
+      return { trainTime, state: trainStateAt(trainTime), mode: "normal" };
+    }
+
+    // Find nearest station to Dude
+    let nearest = null;
+    let nearestIdx = -1;
+    let nearestDist = Infinity;
+    for (let i = 0; i < TRAIN_STATIONS.length; i++) {
+      const st = TRAIN_STATIONS[i];
+      const d = Math.hypot(pos.x - st.platform[0], pos.z - st.platform[1]);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearest = st;
+        nearestIdx = i;
+      }
+    }
+
+    if (!nearest || nearestDist > approachRadius) {
+      trainTime = (trainTime + safeDt) % FULL_LOOP_S;
+      return { trainTime, state: trainStateAt(trainTime), mode: "normal" };
+    }
+
+    const cur = trainStateAt(trainTime);
+    // Hold train smoothly at the platform while Dude is right there and hasn't boarded yet
+    if (cur.stoppedAt && cur.stoppedAt.id === nearest.id && nearestDist <= holdRadius) {
+      const dwellMid = nearestIdx * LEG_CYCLE_S + STATION_DWELL_S * 0.45;
+      const curMod = ((trainTime % FULL_LOOP_S) + FULL_LOOP_S) % FULL_LOOP_S;
+      if (curMod > dwellMid) trainTime = dwellMid;
+      else trainTime = Math.min(dwellMid, curMod + safeDt * 0.35);
+      return { trainTime, state: trainStateAt(trainTime), mode: "holding" };
+    }
+
+    // Smoothly retime train forward (no teleporting!) so it arrives as Dude reaches the platform
+    const targetArrival = nearestIdx * LEG_CYCLE_S + 0.2;
+    const forwardGap = ((targetArrival - trainTime) % FULL_LOOP_S + FULL_LOOP_S) % FULL_LOOP_S;
+    const rate = forwardGap > 2.2 ? Math.min(maxCatchupRate, 1 + (forwardGap / 14)) : 1.0;
+    trainTime = (trainTime + safeDt * rate) % FULL_LOOP_S;
+    return { trainTime, state: trainStateAt(trainTime), mode: rate > 1.05 ? "arriving" : "normal" };
+  }
+
+  return {
+    step,
+    getTime: () => trainTime,
+    setTime: (t) => { trainTime = ((t % FULL_LOOP_S) + FULL_LOOP_S) % FULL_LOOP_S; },
+  };
+}

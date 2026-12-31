@@ -1381,7 +1381,7 @@ export const NEW_SPACES = {
     ground: rooftopPoolGround,
     build: buildRooftopPool,
   },
-  "river-walk": {
+  "the-boardwalk": {
     interior: RIVER_WALK,
     extents: [],
     colliders: RIVER_WALK_COLLIDERS,

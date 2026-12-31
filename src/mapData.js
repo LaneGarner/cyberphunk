@@ -43,7 +43,7 @@ const SPACE_LABELS = {
   "farmers-market": { name: "Market", side: "below" },
   "vegetable-garden": { name: "Garden", side: "left" },
   "rooftop-pool": { name: "Roof Pool", side: "right" },
-  "river-walk": { name: "River Walk", side: "below" },
+  "the-boardwalk": { name: "the boardwalk", side: "below" },
   greenbelt: { name: "Greenbelt", side: "above" },
 };
 

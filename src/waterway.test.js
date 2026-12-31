@@ -26,7 +26,7 @@ const EXPECTED_17_SPACES = [
   "farmers-market",
   "vegetable-garden",
   "rooftop-pool",
-  "river-walk",
+  "the-boardwalk",
   "greenbelt",
   "recording-studio",
   "music-hall",
@@ -35,7 +35,7 @@ const EXPECTED_17_SPACES = [
 test("exactly 17 spaces exist, each with deep link and map target", () => {
   assert.deepEqual(builtSpaces.map((s) => s.slug), EXPECTED_17_SPACES);
   assert.equal(spaces.length, 18);
-  for (const slug of ["river-walk", "greenbelt"]) {
+  for (const slug of ["the-boardwalk", "greenbelt"]) {
     assert.deepEqual(parsePlace(`?place=${slug}`, spaces), { realm: "city", place: slug, built: true });
     assert.ok(mapTargets.some((t) => t.id === slug), `map missing ${slug}`);
   }
@@ -54,7 +54,7 @@ test("paddleboard mounts at River Walk dock, travels up the west creek to Greenb
   for (const [x, z] of [[-142, 120], [-142, 50], [-142, 0], [-142, -80], [-142, -135], [-80, -135], [-21, -135]]) {
     assert.ok(isInPaddleWater(x, z, 0.5), `water gap at ${x},${z}`);
   }
-  assert.equal(placeAt(-120, 120, spaces), "river-walk");
+  assert.equal(placeAt(-120, 120, spaces), "the-boardwalk");
   assert.equal(placeAt(-21, -135, spaces), "greenbelt");
 
   const [cx, cz] = clampToPaddleWater(-100, 90, 0.7);

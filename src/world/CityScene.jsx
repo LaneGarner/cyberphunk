@@ -12,7 +12,7 @@ import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraCleara
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
 import { cappedPixelRatio, isCoarsePointer, shadowExtentForDistance } from "./frameBudget.js";
-import { stepTrainBoarding, trainStateAt } from "./loopTrain.js";
+import { stepTrainBoarding, trainStateAt, createSmartTrainScheduler } from "./loopTrain.js";
 import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
@@ -82,7 +82,7 @@ export const CITY_SHOTS = {
   "farmers-market": placedShot("farmers-market", { player: [24, 114], facing: 0, cam: { pos: [24, 14, 102], target: [24, 1.4, 126], fov: 52 } }),
   "vegetable-garden": placedShot("vegetable-garden", { player: [-33.5, 63.75], facing: -Math.PI / 2, cam: { pos: [-22, 11, 64], target: [-34, 1.0, 64], fov: 50 } }),
   "rooftop-pool": placedShot("rooftop-pool", { player: [115, 69.2], facing: Math.PI, cam: { pos: [115, 34, 78], target: [115, 27.2, 62], fov: 52 } }),
-  "river-walk": placedShot("river-walk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
+  "the-boardwalk": placedShot("the-boardwalk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
   greenbelt: placedShot("greenbelt", { player: [0, -128.5], facing: Math.PI, cam: { pos: [8, 12, -120], target: [-4, 1.2, -138], fov: 52 } }),
   "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
   turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
@@ -369,6 +369,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const weatherRef = useRef(weatherVisuals(CLEAR_WEATHER));
   const trainRidingRef = useRef(false);
   const trainClockRef = useRef(0);
+  const trainScheduler = useMemo(() => createSmartTrainScheduler(), []);
   const trainAudioStationRef = useRef(null);
   const lightningRef = useRef(0);
   useEffect(() => {
@@ -1162,8 +1163,9 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     if (!reducedMotion) {
       world.sway.uTime.value = a.time;
       world.fountainWater.uTime.value = a.time;
-    trainClockRef.current = a.time;
-    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(a.time) : null;
+    const sched = trainScheduler.step(dt, { pos: p, riding: trainRidingRef.current });
+    trainClockRef.current = sched.trainTime;
+    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(sched.trainTime) : null;
     if (trainRidingRef.current && trainNow) {
       const station = trainNow.stoppedAt;
       if (station && trainAudioStationRef.current !== station.id) {

@@ -2,7 +2,7 @@
 // a position is inside, and the URL to write back with history.replaceState.
 
 export const REALM_SLUGS = ["hidden", "origin"];
-export const PLACE_REDIRECTS = { "noodle-alley": "pizzeria", "pawn-shop": "music-store" };
+export const PLACE_REDIRECTS = { "noodle-alley": "pizzeria", "pawn-shop": "music-store", "river-walk": "the-boardwalk" };
 
 /** Spaces that were removed: old links open the city start, old saved views are ignored. */
 export const RETIRED_PLACES = ["laundromat-2am", "rain-soaked-plaza"];
