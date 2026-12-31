@@ -944,7 +944,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
 
   useFrame((frameState, rawDelta) => {
     if (!activeRef.current) return;
-    const { camera, gl } = frameState;
+    const { camera, gl, scene } = frameState;
     const dt = Math.min(rawDelta, 0.05);
     // Phase 14: Automatic live-FPS mobile/desktop quality scaling
     // Don't treat a deliberate idle/launch throttle as a slow device.
@@ -977,15 +977,16 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       a.gpuWarmed = true;
       warmupSceneGPU(gl, scene, camera);
     }
+    const rp = rig.position;
     if (a.time - (a.lastLodAt || 0) > 0.22) {
       a.lastLodAt = a.time;
-      updateInteriorProximityLOD(world.spaces, spaces, [p.x, p.z], camDistNow);
+      updateInteriorProximityLOD(world.spaces, spaces, [rp.x, rp.z], camDistNow);
     }
     const skyScale = Math.max(1, camDistNow / 240);
     world.skyRig.scale.setScalar(skyScale);
     starGlobe.update(camDistNow, a.time, gl.getPixelRatio(), reducedMotion);
     world.hiddenRooms?.update(a.time, reducedMotion);
-    const hr = detectHiddenRoom(p.x, p.y, p.z);
+    const hr = detectHiddenRoom(rp.x, rp.y, rp.z);
     if (hr && a.lastHiddenRoom !== hr.id) {
       a.lastHiddenRoom = hr.id;
       playChord?.(hr.tone, 1.4);
