@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { input, pollKeys, consumeJump, disarmHop, queueTouchJump } from "./input.js";
+import { input, pollKeys, consumeJump, disarmHop, queueTouchJump, setTouchJumpHold, setTouchFastDrop } from "./input.js";
 import { hitsFigureTap } from "./tapJump.js";
 import { boxAt, springArmTarget, stepSpringArm, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
 import {
@@ -14,6 +14,8 @@ import {
   stepTurn,
   triggerJump,
   stepJump,
+  applyLandingGrip,
+  HOLD_TO_FLY_TAPS,
   JUMP_VY,
   JUMP_GRAVITY,
   stepSquash,
@@ -251,6 +253,8 @@ export function usePlayerRig({
       if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > cameraConfig.dragThresholdPx) {
         drag.moved = true;
         draggingRef.current = true;
+        if (drag.holdTimer) { clearTimeout(drag.holdTimer); drag.holdTimer = null; }
+        if (drag.figureHeld) { setTouchFastDrop(false); setTouchJumpHold(false); drag.figureHeld = false; }
       }
       if (drag.moved && wantsFirstPerson()) {
         // Look around: same heading direction as the orbit, dragging down looks down.
@@ -274,7 +278,10 @@ export function usePlayerRig({
 
     const onUp = (e) => {
       if (!pointers.has(e.pointerId)) return;
-      const wasTap = pointers.size === 1 && drag && !drag.moved && e.type === "pointerup";
+      const wasHold = Boolean(drag?.figureHeld);
+      if (drag?.holdTimer) { clearTimeout(drag.holdTimer); drag.holdTimer = null; }
+      if (wasHold) { setTouchFastDrop(false); setTouchJumpHold(false); }
+      const wasTap = pointers.size === 1 && drag && !drag.moved && !wasHold && e.type === "pointerup";
       pointers.delete(e.pointerId);
       if (pointers.size < 2) pinch = null;
       if (pointers.size === 0) {
@@ -290,7 +297,22 @@ export function usePlayerRig({
       if (e.pointerType === "mouse" && e.button !== 0) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) {
-        drag = { x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, moved: false };
+        const rect = dom.getBoundingClientRect();
+        const onFigure = e.pointerType === "touch" && !wantsFirstPerson() && hitsFigureTap({ clientX: e.clientX, clientY: e.clientY, rect, camera, pos: state.pos, pointerType: e.pointerType });
+        drag = { x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, figureHeld: false, holdTimer: null };
+        if (onFigure && state.jump.air) {
+          const curDrag = drag;
+          const recentTap = state.jump.tapTimes?.length ? (performance.now() / 1000 - state.jump.tapTimes[state.jump.tapTimes.length - 1]) < 0.45 : false;
+          const cruiseReady = state.jump.boosts >= HOLD_TO_FLY_TAPS && recentTap;
+          curDrag.holdTimer = window.setTimeout(() => {
+            curDrag.holdTimer = null;
+            if (!curDrag.moved && state.jump.air) {
+              curDrag.figureHeld = true;
+              if (cruiseReady) setTouchJumpHold(true);
+              else setTouchFastDrop(true);
+            }
+          }, 220);
+        }
       } else {
         if (drag) drag.moved = true;
         const [a, b] = [...pointers.values()];
@@ -494,11 +516,12 @@ export function usePlayerRig({
       let step = 0;
       if (len > 0) {
         const waterScale = state.inWater ? (state.inWater.mode === "swim" ? (k.has("run") ? 0.84 : 0.58) : 0.78) : 1;
+        const airMult = !rideSpec && jump.air ? (jump.airSpeedMult || 1) : 1;
         const activeSpeed = rideSpec
           ? (stickActive
               ? stickSpeedForMagnitude(stickMag, walkFrac, { rideSpeeds: rideSpec.speeds })
               : (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0]))
-          : speedFrac * runSpeed * waterScale;
+          : speedFrac * runSpeed * waterScale * airMult;
         step = activeSpeed * dt;
         if (fromTarget) step = Math.min(step, len);
         sx = (dx / len) * step;
@@ -506,6 +529,12 @@ export function usePlayerRig({
       } else if (jump.air) {
         sx = jump.carryX * dt;
         sz = jump.carryZ * dt;
+      } else if (jump.landingGripTimer > 0 && (jump.carryX !== 0 || jump.carryZ !== 0)) {
+        const g = applyLandingGrip(jump.carryX, jump.carryZ, dt, { hasMoveInput: false, groundSpeed: runSpeed });
+        jump.carryX = g.vx;
+        jump.carryZ = g.vz;
+        sx = g.vx * dt;
+        sz = g.vz * dt;
       }
 
       if (sx !== 0 || sz !== 0) {
@@ -567,7 +596,9 @@ export function usePlayerRig({
         p.y += (sp.y - p.y) * Math.min(1, dt * 10);
       } else {
         const prevY = p.y;
-        const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY });
+        const holdJump = k.has("jumpHold") || input.touchJumpHeld;
+        const fastDrop = k.has("fastDrop") || input.touchFastDrop;
+        const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY, holdJump, fastDrop });
         landed = res.landed;
         if (jump.air || res.landed) {
           const swept = sweepVertical(p.x, p.z, prevY, res.y, colliders, colRadius);
@@ -585,6 +616,12 @@ export function usePlayerRig({
         if (!jump.air && landed) {
           p.y = res.y;
           state.groundY = res.y;
+          const hasMove = k.has("forward") || k.has("back") || k.has("left") || k.has("right") || (input.stick.mag || 0) > 0.08 || Boolean(input.target);
+          const g = applyLandingGrip(jump.carryX, jump.carryZ, dt, { hasMoveInput: hasMove, groundSpeed: runSpeed });
+          jump.carryX = hasMove ? g.vx : g.vx * 0.25;
+          jump.carryZ = hasMove ? g.vz : g.vz * 0.25;
+          state.vx = jump.carryX;
+          state.vz = jump.carryZ;
         } else if (jump.air) {
           p.y = res.y;
           state.groundY = floorY;
@@ -636,6 +673,8 @@ export function usePlayerRig({
       figure.current.position.copy(p);
       figure.current.position.y += state.hop.y;
       figure.current.rotation.y = state.facing;
+      figure.current.userData.thrusterLevel = jump.air ? (jump.thrusterLevel || 0.25) : 0;
+      figure.current.userData.reducedMotion = Boolean(reducedMotion);
       if (!squashBody.current) squashBody.current = figure.current.getObjectByName("squash") ?? null;
       const sq = reducedMotion ? 0 : stepSquash(state.hop, dt, hopPhys.speed, landed);
       if (squashBody.current) {

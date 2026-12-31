@@ -96,7 +96,7 @@ const EXPECTED = {
   "farmers-market": { center: [24, 125], entrance: [24, 146.5] },
   "vegetable-garden": { center: [-33.5, 63.75], entrance: [-33.5, 72] },
   "rooftop-pool": { center: [115, 65], entrance: [103.2, 65] },
-  "river-walk": { center: [-76, 120], entrance: [-76, 146.5] },
+  "the-boardwalk": { center: [-76, 120], entrance: [-76, 146.5] },
   greenbelt: { center: [0, -135], entrance: [0, -146.5] },
   "recording-studio": { center: [122, -81], entrance: [122, -93.4] },
   "music-hall": { center: [-125, -82], entrance: [-125, -93.4] },
@@ -144,4 +144,11 @@ test("Phase 8 spaces have deep links, map targets, and outdoor flags", () => {
   }
   assert.equal(spaces.find((s) => s.slug === "farmers-market").outdoor, true);
   assert.equal(spaces.find((s) => s.slug === "vegetable-garden").outdoor, true);
+});
+
+
+test("Round 4 Phase 7: legacy ?place=river-walk redirects to the-boardwalk", () => {
+  const parsed = parsePlace("?place=river-walk", spaces);
+  assert.equal(parsed.realm, "city");
+  assert.equal(parsed.place, "the-boardwalk");
 });

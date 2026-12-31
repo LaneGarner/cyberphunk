@@ -95,51 +95,59 @@ const CitySketch = memo(function CitySketch({ detail, zoomed = false, figureRef,
         <clipPath id={clipId}>
           <circle r={MAP_RADIUS} />
         </clipPath>
+        <radialGradient id={`${clipId}-fade`} cx="50%" cy="50%" r="50%">
+          <stop offset="93%" stopColor="#ffffff" stopOpacity="1" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.45" />
+        </radialGradient>
+        <mask id={`${clipId}-mask`}>
+          <circle r={MAP_RADIUS} fill={`url(#${clipId}-fade)`} />
+        </mask>
       </defs>
-      <g clipPath={`url(#${clipId})`}>
-        <circle r={MAP_RADIUS} fill={palette.night} />
-        <g fill={palette.cream} opacity={detail ? 0.05 : 0.06}>
+      {/* Monochrome Tesla-style minimap with soft faded edges (!detail) and minimalist full map (detail) */}
+      <g clipPath={`url(#${clipId})`} mask={!detail ? `url(#${clipId}-mask)` : undefined}>
+        <circle r={MAP_RADIUS} fill={detail ? "#111216" : "#0a0b0d"} />
+        <g fill="#ffffff" opacity={detail ? 0.045 : 0.07}>
           {MAP_BLOCKS.map((b) => (
             <rect key={b.id} {...rectOf(b)} />
           ))}
         </g>
         {detail && (
-          <g fill={palette.dustyRose} opacity={0.12}>
+          <g fill="#ffffff" opacity={0.03}>
             {MAP_RESERVED.map((b) => (
               <rect key={b.id} {...rectOf(b)} />
             ))}
           </g>
         )}
-        <g fill={palette.originTeal} opacity={detail ? 0.45 : 0.5}>
+        <g fill={detail ? "#252b29" : "#ffffff"} opacity={detail ? 0.7 : 1} fillOpacity={detail ? undefined : 0.16} stroke={detail ? "none" : "#ffffff"} strokeOpacity={0.42} strokeWidth={detail ? 0 : 1.1 * INK}>
           {MAP_PARKS.map((b) => (
             <rect key={b.id} {...rectOf(b)} />
           ))}
         </g>
-        {detail && <rect {...rectOf(MAP_COURT)} fill={palette.terracotta} opacity={0.4} />}
-        <g fill={palette.cream} opacity={detail ? 0.16 : 0.2}>
+        {detail && <rect {...rectOf(MAP_COURT)} fill="#ffffff" opacity={0.1} />}
+        <g fill="#ffffff" opacity={detail ? 0.1 : 0.12}>
           {MAP_FOUNTAINS.filter((f) => f.plaza).map((f) => (
             <circle key={f.id} cx={f.x} cy={f.z} r={f.plaza} />
           ))}
         </g>
-        <g fill={palette.seafoam} opacity={detail ? 0.5 : 0.45}>
+        <g fill={detail ? "#1e2730" : "#ffffff"} fillOpacity={detail ? 0.8 : 0.62} stroke={detail ? "none" : "#ffffff"} strokeOpacity={0.9} strokeWidth={detail ? 0 : 1.4 * INK}>
           {MAP_WATER.map((b, i) => (
             <rect key={i} {...rectOf(b)} />
           ))}
         </g>
-        <g fill={palette.duskPlum} opacity={detail ? 0.55 : 0.4}>
+        <g fill="#ffffff" opacity={detail ? 0.12 : 0.2}>
           {towers.map((b, i) => (
             <rect key={i} {...rectOf(b)} />
           ))}
         </g>
-        <g fill={palette.cream} opacity={detail ? 0.14 : 0.2}>
+        <g fill="#ffffff" opacity={detail ? 0.16 : 0.36}>
           {MAP_STREETS.map((b, i) => (
             <rect key={i} {...rectOf(b)} />
           ))}
         </g>
-        <circle r={ROAD_RING} stroke={palette.cream} strokeOpacity={detail ? 0.14 : 0.2} strokeWidth={ROAD_RING_WIDTH} fill="none" />
-        <g fill={palette.seafoam} stroke={palette.cream} strokeOpacity={0.6} strokeWidth={(detail ? 0.6 : 1) * INK}>
+        <circle r={ROAD_RING} stroke="#ffffff" strokeOpacity={detail ? 0.2 : 0.34} strokeWidth={ROAD_RING_WIDTH} fill="none" />
+        <g fill="#ffffff" opacity={detail ? 0.35 : 0.28}>
           {MAP_FOUNTAINS.map((f) => (
-            <circle key={f.id} cx={f.x} cy={f.z} r={Math.max(f.radius, (detail ? 2.2 : 3.4) * INK)} />
+            <circle key={f.id} cx={f.x} cy={f.z} r={Math.max(f.radius, (detail ? 1.8 : 2.6) * INK)} />
           ))}
         </g>
         {detail &&
@@ -147,37 +155,50 @@ const CitySketch = memo(function CitySketch({ detail, zoomed = false, figureRef,
             <rect
               key={`${fp.id}-${i}`}
               {...rectOf(fp.box)}
-              fill={fp.color}
-              fillOpacity={zoomed ? 0.34 : 0.22}
-              stroke={fp.color}
-              strokeOpacity={zoomed ? 0.98 : 0.78}
-              strokeWidth={(zoomed ? 1.35 : 0.95) * INK}
+              fill="#ffffff"
+              fillOpacity={zoomed ? 0.18 : 0.11}
+              stroke="#ffffff"
+              strokeOpacity={zoomed ? 0.65 : 0.38}
+              strokeWidth={(zoomed ? 1.1 : 0.8) * INK}
               rx={1.2}
             />
           ))}
-        <circle r={RECORD_RADIUS} fill="#2a1c22" stroke={palette.cream} strokeOpacity={0.7} strokeWidth={(detail ? 1 : 2) * INK} />
-        <circle r={2.5 * INK} fill={palette.coral} />
+        <circle r={RECORD_RADIUS} fill="#18191e" stroke="#ffffff" strokeOpacity={detail ? 0.55 : 0.8} strokeWidth={(detail ? 1 : 1.8) * INK} />
+        <circle r={2.2 * INK} fill="#ffffff" opacity={0.85} />
         {stageTargets.map((t) => (
           <g key={t.id}>
-            <rect {...rectOf(t.box)} fill={t.color} opacity={0.88} rx={1.5} />
+            <rect {...rectOf(t.box)} fill="#ffffff" opacity={detail ? 0.28 : 0.62} rx={1.5} />
             {detail && <StageGlyph id={t.id} box={t.box} />}
           </g>
         ))}
         {!detail &&
-          spaceTargets.map((t) => (
-            <rect key={t.id} {...rectOf(t.box)} fill={t.color} stroke={palette.cream} strokeWidth={1.6 * INK} strokeOpacity={0.75} rx={2} />
+          spaceFootprints.map((fp, i) => (
+            <rect
+              key={fp.id + "-" + i}
+              {...rectOf(fp.box)}
+              fill="#ffffff"
+              fillOpacity={0.5}
+              stroke="#ffffff"
+              strokeOpacity={0.85}
+              strokeWidth={1.3 * INK}
+              rx={1.6}
+            />
           ))}
+        <g className="map-train-loop">
+          <rect x={-LOOP_HALF_X} y={-LOOP_HALF_Z} width={LOOP_HALF_X * 2} height={LOOP_HALF_Z * 2} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.3" strokeDasharray="5 4" />
+          {TRAIN_STATIONS.map((st) => (
+            <circle key={st.id} cx={st.x} cy={st.z} r="2.6" fill="#ffffff" opacity={0.65} />
+          ))}
+        </g>
       </g>
-      <circle r={MAP_RADIUS} fill="none" stroke={palette.cream} strokeOpacity={detail ? 0.3 : 0.5} strokeWidth={(detail ? 1 : 3) * INK} />
-      <g className="map-train-loop">
-        <rect x={-LOOP_HALF_X} y={-LOOP_HALF_Z} width={LOOP_HALF_X * 2} height={LOOP_HALF_Z * 2} fill="none" stroke="rgba(243,201,139,0.65)" strokeWidth="1.6" strokeDasharray="5 4" />
-        {TRAIN_STATIONS.map((st) => (
-          <circle key={st.id} cx={st.x} cy={st.z} r="3.4" fill="#f3c98b" stroke="#141722" strokeWidth="1.2" />
-        ))}
-      </g>
+      {detail ? (
+        <circle r={MAP_RADIUS} fill="none" stroke="#ffffff" strokeOpacity={0.22} strokeWidth={1 * INK} />
+      ) : (
+        <circle r={MAP_RADIUS - 0.8 * INK} fill="none" stroke="#ffffff" strokeOpacity={0.34} strokeWidth={1.6 * INK} />
+      )}
       <g ref={figureRef}>
         <g transform={`scale(${figureScale})`}>
-          <path d="M0 7 L-4.6 -3.2 L0 -1.2 L4.6 -3.2 Z" fill={palette.cream} stroke={palette.night} strokeWidth={1.2} strokeLinejoin="round" />
+          <path d="M0 7 L-4.6 -3.2 L0 -1.2 L4.6 -3.2 Z" fill="#ffffff" stroke="#0c0d10" strokeWidth={1.3} strokeLinejoin="round" />
         </g>
       </g>
     </svg>
@@ -228,7 +249,7 @@ function PlaceButton({ target, current, layout, onPick }) {
         onFocus={schedulePrefetch}
         onBlur={cancelPrefetch}
       >
-        {(target.kind === "space" || target.kind === "landmark") && <span className="map-place-dot" style={{ background: target.color }} aria-hidden="true" />}
+        {(target.kind === "space" || target.kind === "landmark") && <span className="map-place-dot" style={{ background: current ? "#ffffff" : "#cfd3dc" }} aria-hidden="true" />}
         <span className="map-place-label" aria-hidden="true">
           {target.label ?? target.name}
         </span>
@@ -393,7 +414,7 @@ export function CityMap({ rigRef, reducedMotion, onJump }) {
               <CitySketch detail zoomed={mapZoom >= 1.5} figureRef={bigFigure} clipId={`map-big-clip-${uid}`} />
               <ul className="map-places" aria-label="Places">
                 {(() => {
-                  const layouts = resolveMapLabels(mapTargets, { zoom: mapZoom, currentId });
+                  const layouts = resolveMapLabels(mapTargets, { zoom: mapZoom, currentId, mapPx: typeof window !== "undefined" ? Math.min(620, Math.max(280, window.innerWidth - 64)) : 560 });
                   return mapTargets.map((t) => (
                     <PlaceButton key={t.id} target={t} current={currentId === t.id} layout={layouts[t.id]} onPick={pick} />
                   ));

@@ -129,3 +129,28 @@ test("Phase 15b: resolveMapLabels prevents visible overlaps and reveals more lab
   const vis2 = Object.values(z2).filter((l) => !l.hidden).length;
   assert.ok(vis2 >= vis1, "zooming in should reveal at least as many labels");
 });
+
+
+test("Round 4 Phase 13: full map has zero label-label and zero label-dot overlaps at phone, tablet and desktop widths", () => {
+  const hits = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+  for (const [label, mapPx] of [["phone-390x844", 326], ["tablet-768x1024", 520], ["desktop-1440x900", 620]]) {
+    const layout = resolveMapLabels(mapTargets, { zoom: 1, mapPx });
+    const visible = Object.entries(layout).filter(([, v]) => !v.hidden && v.box);
+    assert.ok(visible.length >= 6, `${label}: expected visible labels`);
+    // Check label-vs-label overlaps
+    for (let i = 0; i < visible.length; i++) {
+      for (let j = i + 1; j < visible.length; j++) {
+        assert.equal(hits(visible[i][1].box, visible[j][1].box), false, `${label}: label overlap between ${visible[i][0]} and ${visible[j][0]}`);
+      }
+    }
+    // Check label-vs-dot overlaps
+    const dotR = Math.max(1.15, (6.5 / mapPx) * 100);
+    for (const [id, v] of visible) {
+      for (const t of mapTargets) {
+        const [lx, ly] = mapPercent(t.at[0], t.at[1]);
+        const dotBox = { x0: lx - dotR, x1: lx + dotR, y0: ly - dotR, y1: ly + dotR };
+        assert.equal(hits(v.box, dotBox), false, `${label}: label ${id} overlaps dot ${t.id}`);
+      }
+    }
+  }
+});

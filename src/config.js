@@ -44,7 +44,7 @@ export const cameraConfig = {
 };
 
 export const playerConfig = {
-  start: [0, 11.5],
+  start: [0, 17.0],
   scale: 1.45,
   radius: 0.62,
   stepHeight: 0.9,
@@ -497,8 +497,8 @@ const designedSpaces = [
     placeholder: "rooftop",
   },
   {
-    slug: "river-walk",
-    name: "River Walk",
+    slug: "the-boardwalk",
+    name: "the boardwalk",
     status: "built",
     outdoor: true,
     site: { anchor: [0, 0], at: [0, 0], turn: 0 },
@@ -514,7 +514,7 @@ const designedSpaces = [
     outerRadius: 30,
     volume: 0.68,
     accent: palette.seafoam,
-    slotDir: "public/stems/river-walk/",
+    slotDir: "public/stems/the-boardwalk/",
     file: null,
     key: "A minor",
     bars: 2,

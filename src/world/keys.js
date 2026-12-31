@@ -16,11 +16,15 @@ export const MOVE_KEYS = {
 // E is the context key: a registered context action (shoot, play / leave play) takes the
 // press; with none available it falls back to holding zoom in.
 export const CONTEXT_KEY = "KeyE";
+export const PLAY_KEY = "KeyP";
 export const JUMP_KEY = "Space";
+export const FAST_DROP_KEY = "KeyC";
 
 export const HELD_KEYS = {
   ...MOVE_KEYS,
   run: ["ShiftLeft", "ShiftRight"],
+  jumpHold: [JUMP_KEY],
+  fastDrop: [FAST_DROP_KEY],
   zoomIn: ["Equal", "NumpadAdd", CONTEXT_KEY],
   zoomOut: ["Minus", "NumpadSubtract", "KeyQ"],
 };
@@ -30,6 +34,7 @@ export const KEY_ACTIONS = Object.fromEntries(Object.entries(HELD_KEYS).flatMap(
 // One-press commands, matched by physical code or by produced character. F is reserved
 // for mounting and dismounting a ride.
 export const COMMAND_KEYS = {
+  play: { codes: [PLAY_KEY] },
   toggleView: { codes: ["KeyV"] },
   ride: { codes: ["KeyF"] },
   map: { codes: ["KeyM"] },
@@ -43,9 +48,11 @@ export const ESCAPE_PRIORITY = { map: 30, menu: 30, play: 10 };
 
 // E context actions, highest priority first. Zoom in is the fallback when none applies.
 export const CONTEXT_PRIORITY = { shoot: 30, play: 20 };
-export const PLAY_NOTE_KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK"];
-export const PLAY_CHORD_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8"];
-export const PLAY_EXIT_KEYS = [CONTEXT_KEY, "Escape"];
+export const PLAY_NOTE_KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyJ", "KeyK", "KeyL", "Semicolon"];
+export const PLAY_CHORD_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyU", "KeyI", "KeyO", "KeyP"];
+export const PLAY_OCTAVE_DOWN_KEY = "KeyZ";
+export const PLAY_OCTAVE_UP_KEY = "KeyX";
+export const PLAY_EXIT_KEYS = ["Escape"];
 
 const MOVE_CODES = new Set(Object.values(MOVE_KEYS).flat());
 
@@ -351,6 +358,7 @@ const KEY_NAMES = {
   Escape: ["Esc", "Escape"],
   Backquote: ["`", "Backtick"],
   Space: ["Space", "Spacebar"],
+  Semicolon: [";", "Semicolon"],
 };
 
 /** Visible label and spoken name for a key code or character, with Mac or PC names. */
@@ -391,12 +399,14 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     { label: "Walk", ways: [{ keys: letters, join: " " }, { keys: arrows, join: " " }] },
     { label: "Run (hold while walking)", ways: run.map((k) => ({ keys: [k], join: "+" })) },
     { label: "Ultra speed (hold while walking)", ways: [{ keys: [cmd, run[0]], join: "+" }] },
-    { label: "Jump (press again in mid-air to boost higher)", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },
+    { label: "Jump and fly (tap faster to climb; after 7 taps, hold to cruise-fly)", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },
+    { label: "Drop faster while airborne (hold)", ways: [{ keys: [L(FAST_DROP_KEY)], join: "+" }] },
     { label: "Zoom in (third person)", ways: [...chordsOf(HELD_KEYS.zoomIn), { keys: [cmd, L(HELD_KEYS.zoomIn[0])], join: "+" }] },
     { label: "Zoom out (third person)", ways: [...chordsOf(HELD_KEYS.zoomOut), { keys: [cmd, L(HELD_KEYS.zoomOut[0])], join: "+" }] },
-    { label: "Action: shoot, play or leave play mode (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
+    { label: "Action: shoot or interact (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
   ];
   const commandRows = {
+    play: "Play instrument (at a stage or room instrument)",
     toggleView: "First-person view on or off",
     ride: "Get on or off a ride",
     map: "Open or close the city map",
@@ -420,9 +430,10 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
   ];
 
   const playMode = [
-    { label: "Enter or leave play mode near a stage", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
-    { label: "Play notes or drum kit", ways: [{ keys: [word("A–K")], join: "+" }] },
-    { label: "Play chords or drum accents", ways: [{ keys: [word("1–8")], join: "+" }] },
+    { label: "Enter play mode at an instrument", ways: [{ keys: [L(PLAY_KEY)], join: "+" }] },
+    { label: "Play notes or drum kit", ways: [{ keys: PLAY_NOTE_KEYS.map(L), join: " " }] },
+    { label: "Play chords or drum accents", ways: [{ keys: PLAY_CHORD_KEYS.map(L), join: " " }] },
+    { label: "Octave down / up", ways: [{ keys: [L(PLAY_OCTAVE_DOWN_KEY), L(PLAY_OCTAVE_UP_KEY)], join: " " }] },
     { label: "Leave play mode", ways: [{ keys: [L("Escape")], join: "+" }] },
   ];
   const sections = [
@@ -436,7 +447,8 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
       rows: [
         { label: "Walk (push farther to run; in first person, toward where you look)", ways: [{ keys: [word("Stick, bottom left")], join: "+" }] },
         { label: "Orbit the camera (look around in first person)", ways: [{ keys: [word("One-finger drag")], join: "+" }] },
-        { label: "Jump (tap again in mid-air to boost)", ways: [{ keys: [word("Jump button, bottom right")], join: "+" }] },
+        { label: "Jump and fly (tap figure; after 7 taps, hold to cruise-fly)", ways: [{ keys: [word("Tap figure")], join: "+" }] },
+        { label: "Drop faster while airborne", ways: [{ keys: [word("Press and hold figure")], join: "+" }] },
         { label: "Zoom (third person)", ways: [{ keys: [word("Pinch")], join: "+" }, { keys: [word("Zoom buttons, bottom right")], join: "+" }] },
         { label: "Walk to a spot", ways: [{ keys: [word("Tap the ground")], join: "+" }] },
         { label: "Jog, then ultra speed (tap faster)", ways: [{ keys: [word("Tap the ground repeatedly")], join: "+" }] },

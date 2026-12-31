@@ -35,3 +35,35 @@ test("Phase 15e: boarding at stop, no alighting mid-trip, alight at stop, dismou
   const jmp = stepTrainBoarding({ riding: true, wantToggle: false, pos: { x: moving.x, z: moving.z }, train: moving, mapJump: true });
   assert.equal(jmp.riding, false);
 });
+
+import { createSmartTrainScheduler } from "./world/loopTrain.js";
+import { SPACE_SIGN_SPECS } from "./world/signsAndWindows.js";
+
+test("Round 4 Phase 7: smart train smoothly accelerates to arrive without teleporting and holds at platform", () => {
+  const sched = createSmartTrainScheduler();
+  sched.setTime(22);
+  const union = TRAIN_STATIONS[0];
+  let prevPos = trainStateAt(sched.getTime());
+  let arrived = false;
+  let held = false;
+  for (let i = 0; i < 220; i++) {
+    const r = sched.step(0.1, { pos: { x: union.platform[0], z: union.platform[1] }, riding: false });
+    const jumpDist = Math.hypot(r.state.x - prevPos.x, r.state.z - prevPos.z);
+    assert.ok(jumpDist < 12, `train moved too far in one 0.1s step (${jumpDist.toFixed(1)}m — no teleporting)`);
+    prevPos = r.state;
+    if (r.state.stoppedAt?.id === "union") arrived = true;
+    if (r.mode === "holding") held = true;
+  }
+  assert.equal(arrived, true, "train arrives promptly when Dude approaches station");
+  assert.equal(held, true, "train holds while Dude waits on platform");
+});
+
+test("Round 4 Phase 7: every space has its own unique lowercase business sign design", () => {
+  const designs = new Set();
+  for (const [slug, spec] of Object.entries(SPACE_SIGN_SPECS)) {
+    assert.ok(spec.design, `${slug} must have a design name`);
+    assert.equal(spec.label, spec.label.toLowerCase());
+    designs.add(spec.design);
+  }
+  assert.equal(designs.size, Object.keys(SPACE_SIGN_SPECS).length, "every space sign design is unique");
+});

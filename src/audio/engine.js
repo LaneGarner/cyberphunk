@@ -36,7 +36,7 @@ import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, sm
 import { SPACE_CEILINGS } from "../world/shells.js";
 import { placeAt } from "../places.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
-import { createSeamlessDroneBuffer } from "./droneBuffer.js";
+import { createLiveDrone, computeDroneParams } from "./liveDrone.js";
 import { intro, onIntroDone } from "../world/intro.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
@@ -151,34 +151,49 @@ const BAND = {
   n32: BAND_BEAT / 8,
 };
 
-function makeDrone(out, gate) {
-  // Seamless pre-rendered AudioBuffer loop: zero main-thread Tone scheduling and zero
-  // live convolver/poly-synth CPU load, so busy frames never cause drone crackles or gaps.
-  const rawCtx = Tone.getContext().rawContext;
-  const buffer = createSeamlessDroneBuffer(rawCtx);
-  const trim = rawCtx.createGain();
-  trim.gain.value = 0.72;
-  Tone.connect(trim, out);
-  let src = null;
-  const ensureRunning = () => {
-    if (src) return;
-    const node = rawCtx.createBufferSource();
-    node.buffer = buffer;
-    node.loop = true;
-    node.connect(trim);
-    node.onended = () => {
-      if (src === node) src = null;
-    };
+const droneEnv = { weather: "clear", hour: 18, starDrag: null, place: null };
+let recordShopTrackUrl = null;
+
+export function getRecordShopTrack() {
+  return recordShopTrackUrl;
+}
+
+export function setRecordShopTrack(url) {
+  recordShopTrackUrl = url || null;
+  if (url) {
+    loadFile(url, { priority: true });
+    // Subtle needle-drop crackle burst when a record hits the platter
     try {
-      node.start(0);
-      src = node;
-    } catch {
-      src = null;
-    }
-  };
-  ensureRunning();
-  gate.ensureRunning = ensureRunning;
-  gate.resume = () => ensureRunning();
+      const rack = ensurePlayRack();
+      if (rack?.drumPool) rack.drumPool.trigger("hat", liveTriggerTime(Tone.immediate()));
+    } catch {}
+  }
+  applyMix(true);
+}
+
+export function setDroneEnvironment(update = {}) {
+  if (update.weather !== undefined) droneEnv.weather = update.weather;
+  if (update.hour !== undefined) droneEnv.hour = update.hour;
+  if (update.starDrag !== undefined) droneEnv.starDrag = update.starDrag;
+  if (update.place !== undefined) droneEnv.place = update.place;
+  if (engine?.drone?.synth?.gate?.updateParams) {
+    engine.drone.synth.gate.updateParams(computeDroneParams(droneEnv));
+  }
+}
+
+export function getDroneEnvironment() {
+  return { ...droneEnv };
+}
+
+function makeDrone(out, gate) {
+  // Lean live interactive 4-oscillator Web Audio drone driven by weather, time, stars & place vibe.
+  const rawCtx = Tone.getContext().rawContext;
+  const live = createLiveDrone(rawCtx, null);
+  Tone.connect(live.output, out);
+  live.updateParams(computeDroneParams(droneEnv));
+  gate.ensureRunning = live.ensureRunning;
+  gate.updateParams = live.updateParams;
+  gate.resume = () => live.ensureRunning();
 }
 
 function makeDrums(out, gate) {
@@ -1023,11 +1038,22 @@ function applyMix(force = false) {
   add(engine.realmDrone, mix.realmDroneLevel);
   add(engine.shimmer, mix.shimmerLevel);
   for (const st of engine.stageSlots) add(slotRoute(st), mix.stageLevels[st.key] ?? 0);
-  for (const s of builtSpaces) add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
+  for (const s of builtSpaces) {
+    if (s.slug === "record-shop" && mix.activeSpace === "record-shop" && recordShopTrackUrl) {
+      const fl = engine.fileLayers.get(recordShopTrackUrl);
+      if (fl) add(fl, s.volume);
+      else add(spaceRoute(s.slug), s.volume);
+    } else {
+      add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
+    }
+  }
   const spaceLayers = new Set([...engine.grooves, ...engine.fileLayers.values(), engine.drone.synth]);
   for (const layer of allLayers()) {
     const tau = performance.now() < realmCrossfadeUntil ? 0.12 : spaceLayers.has(layer) ? SPACE_FADE_TIME_CONSTANT : masterBus.paramTimeConstant;
     moveLevel(layer, targets.get(layer) ?? 0, force, tau);
+  }
+  if (engine.drone?.synth?.gate?.updateParams) {
+    engine.drone.synth.gate.updateParams(computeDroneParams({ ...droneEnv, place: mix.droneVibe || droneEnv.place }));
   }
   applyWater(force);
   if (force || Math.abs(mix.filterHz - engine.filterHz) > 10) {
@@ -1139,8 +1165,16 @@ export function audioSnapshot() {
 }
 
 
-import { liveTriggerTime } from "./playMode.js";
+import { liveTriggerTime, createDrumVoicePool } from "./playMode.js";
 let playRack = null;
+function makeDrumVoices(count, factory) {
+  return Array.from({ length: count }, () => ({ synth: factory(), lastTime: -Infinity }));
+}
+function nextVoiceTime(voice, t) {
+  const safe = Math.max(t, voice.lastTime + 0.0005);
+  voice.lastTime = safe;
+  return safe;
+}
 function ensurePlayRack() {
   if (!engine) return null;
   if (playRack) return playRack;
@@ -1153,17 +1187,44 @@ function ensurePlayRack() {
   const bass = new Tone.PolySynth(Tone.MonoSynth, { maxPolyphony: 6, oscillator: { type: "triangle" }, filter: { Q: 1.5, type: "lowpass", rolloff: -24 }, envelope: { attack: 0.003, decay: 0.16, sustain: 0.74, release: 0.16 }, filterEnvelope: { attack: 0.003, decay: 0.18, sustain: 0.35, baseFrequency: 110, octaves: 2.2 } });
   bass.volume.value = -7;
   bass.connect(engine.master);
-  const kick = new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.002, decay: 0.26, sustain: 0, release: 0.1 } });
-  kick.volume.value = -5; kick.connect(engine.master);
-  const tom = new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.003, decay: 0.2, sustain: 0, release: 0.1 } });
-  tom.volume.value = -8; tom.connect(engine.master);
-  const snare = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.002, decay: 0.15, sustain: 0, release: 0.06 } });
-  snare.volume.value = -9; snare.connect(engine.master);
-  const hat = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.001, decay: 0.045, sustain: 0, release: 0.02 } });
-  hat.volume.value = -13; hat.connect(engine.master);
-  const openHat = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.002, decay: 0.22, sustain: 0, release: 0.08 } });
-  openHat.volume.value = -12; openHat.connect(engine.master);
-  playRack = { guitar, keys, bass, kick, tom, snare, hat, openHat };
+
+  const DRUM_VOICES = 4;
+  const connectVol = (synth, db) => { synth.volume.value = db; synth.connect(engine.master); return synth; };
+  const drumVoices = {
+    kick: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.002, decay: 0.26, sustain: 0, release: 0.1 } }), -5)),
+    lowTom: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.003, decay: 0.22, sustain: 0, release: 0.1 } }), -8)),
+    midTom: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.003, decay: 0.19, sustain: 0, release: 0.09 } }), -8)),
+    rim: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.MembraneSynth({ pitchDecay: 0.015, octaves: 2, envelope: { attack: 0.001, decay: 0.055, sustain: 0, release: 0.03 } }), -9)),
+    snare: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.002, decay: 0.15, sustain: 0, release: 0.06 } }), -9)),
+    clap: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.004, decay: 0.13, sustain: 0, release: 0.05 } }), -9)),
+    hat: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.001, decay: 0.045, sustain: 0, release: 0.02 } }), -13)),
+    openHat: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.002, decay: 0.28, sustain: 0, release: 0.09 } }), -12)),
+    crash: makeDrumVoices(DRUM_VOICES, () => connectVol(new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.003, decay: 0.48, sustain: 0, release: 0.18 } }), -11)),
+  };
+  const drumPool = createDrumVoicePool({
+    voicesPerPiece: DRUM_VOICES,
+    onVoiceTrigger(piece, idx, t) {
+      const v = drumVoices[piece]?.[idx];
+      if (!v) return;
+      const safeT = nextVoiceTime(v, t);
+      if (piece === "kick") v.synth.triggerAttackRelease("C1", "8n", safeT);
+      else if (piece === "lowTom") v.synth.triggerAttackRelease("G2", "8n", safeT);
+      else if (piece === "midTom") v.synth.triggerAttackRelease("C3", "8n", safeT);
+      else if (piece === "rim") v.synth.triggerAttackRelease("E4", "32n", safeT);
+      else if (piece === "snare") v.synth.triggerAttackRelease("16n", safeT);
+      else if (piece === "clap") v.synth.triggerAttackRelease("16n", safeT);
+      else if (piece === "openHat") v.synth.triggerAttackRelease("4n", safeT);
+      else if (piece === "crash") v.synth.triggerAttackRelease("2n", safeT);
+      else v.synth.triggerAttackRelease("32n", safeT);
+    },
+    onVoiceStop(piece, idx, t) {
+      const v = drumVoices[piece]?.[idx];
+      if (!v) return;
+      const safeT = nextVoiceTime(v, t);
+      try { v.synth.triggerRelease(safeT); } catch {}
+    },
+  });
+  playRack = { guitar, keys, bass, drumVoices, drumPool };
   return playRack;
 }
 export function preloadPlayRack() {
@@ -1174,15 +1235,7 @@ export function triggerPlayDown(stageId, pad) {
   if (!rack || !pad) return;
   const t = liveTriggerTime(Tone.immediate());
   if (stageId === "drums" && pad.kit) {
-    for (const piece of pad.kit) {
-      if (piece === "kick") rack.kick.triggerAttackRelease("C1", "8n", t);
-      else if (piece === "lowTom") rack.tom.triggerAttackRelease("G2", "8n", t);
-      else if (piece === "midTom") rack.tom.triggerAttackRelease("C3", "8n", t);
-      else if (piece === "rim") rack.tom.triggerAttackRelease("E4", "32n", t);
-      else if (piece === "snare" || piece === "clap") rack.snare.triggerAttackRelease("16n", t);
-      else if (piece === "openHat" || piece === "crash") rack.openHat.triggerAttackRelease("8n", t);
-      else rack.hat.triggerAttackRelease("32n", t);
-    }
+    rack.drumPool.triggerMany(pad.kit, t);
     return;
   }
   if (!pad.notes?.length) return;

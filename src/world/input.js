@@ -22,7 +22,9 @@ export const input = {
   enabled: false,
   keys: keyTracker.actions, // actions held right now ("forward", "run", "ultra", ...)
   stick: { x: 0, y: 0, mag: 0 }, // touch joystick, each axis -1..1
-  target: null,          // ground point from click/tap: { x, z }
+  target: null,
+  touchJumpHeld: false,
+  touchFastDrop: false,          // ground point from click/tap: { x, z }
   tapCadence: createTapCadence(), // recent ground clicks/taps, for click-to-walk speed
 };
 
@@ -34,6 +36,8 @@ const commandHandlers = new Map();
 const contextActions = createPriorityChain();
 const escapeChain = createPriorityChain();
 let playKeyIntercept = null;
+const anyKeyListeners = new Set();
+export function onAnyKeyPress(fn) { anyKeyListeners.add(fn); return () => anyKeyListeners.delete(fn); }
 export function setPlayKeyIntercept(fn) { playKeyIntercept = fn; }
 
 /** Handle a COMMAND_KEYS command ("map", "ride", ...). Returns an unregister function. */
@@ -70,6 +74,8 @@ export function resetInput() {
   input.stick.y = 0;
   input.stick.mag = 0;
   input.target = null;
+  input.touchJumpHeld = false;
+  input.touchFastDrop = false;
   resetTapCadence(input.tapCadence);
 }
 
@@ -84,6 +90,8 @@ export function pollKeys(now) {
 }
 
 let touchJumps = 0;
+export function setTouchJumpHold(held) { input.touchJumpHeld = Boolean(held); }
+export function setTouchFastDrop(held) { input.touchFastDrop = Boolean(held); }
 export function queueTouchJump() {
   if (input.enabled) touchJumps++;
 }
@@ -146,6 +154,7 @@ export function handlePopoverKey(e) {
 export function useKeyboard() {
   useEffect(() => {
     const down = (e) => {
+      for (const fn of anyKeyListeners) fn(e);
       if (!input.enabled || isEditable(e.target)) return;
       if (playKeyIntercept && playKeyIntercept(e)) { e.preventDefault(); return; }
       const command = commandFor(e);

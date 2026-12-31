@@ -43,7 +43,7 @@ const SPACE_LABELS = {
   "farmers-market": { name: "Market", side: "below" },
   "vegetable-garden": { name: "Garden", side: "left" },
   "rooftop-pool": { name: "Roof Pool", side: "right" },
-  "river-walk": { name: "River Walk", side: "below" },
+  "the-boardwalk": { name: "the boardwalk", side: "below" },
   greenbelt: { name: "Greenbelt", side: "above" },
 };
 
@@ -181,38 +181,46 @@ export function mapPercent(x, z) {
  * labels when zoomed out, revealing more as zoom increases. Every target remains in the
  * DOM and keyboard/screen-reader jump list regardless of visual label visibility.
  */
-export function resolveMapLabels(targets, { zoom = 1, currentId = null } = {}) {
+export function resolveMapLabels(targets, { zoom = 1, currentId = null, mapPx = 560 } = {}) {
   const z = Math.max(0.75, zoom);
+  const px = Math.max(240, mapPx);
   const priority = (t) => (t.id === currentId ? 0 : t.kind === "record" ? 1 : t.kind === "stage" ? 2 : 3);
   const ordered = [...targets].sort((a, b) => priority(a) - priority(b));
   const placed = [];
   const result = {};
-  const pad = 0.5 / z;
+  const pad = (2.5 / px) * 100 / z;
+  const dotR = Math.max(1.15, (6.5 / px) * 100 / z);
+  const gap = Math.max(dotR + 0.55, (9.5 / px) * 100 / z);
+
+  // Every target dot is an obstacle so labels never overlap any dot on the map.
+  const dotBoxes = targets.map((t) => {
+    const [lx, ly] = mapPercent(t.at[0], t.at[1]);
+    return { id: t.id, x0: lx - dotR, x1: lx + dotR, y0: ly - dotR, y1: ly + dotR };
+  });
 
   const boxFor = (left, top, w, h, side) => {
-    const gap = 1.4 / z;
     if (side === "left") return { x0: left - gap - w, x1: left - gap, y0: top - h / 2, y1: top + h / 2 };
     if (side === "right") return { x0: left + gap, x1: left + gap + w, y0: top - h / 2, y1: top + h / 2 };
     if (side === "top") return { x0: left - w / 2, x1: left + w / 2, y0: top - gap - h, y1: top - gap };
     return { x0: left - w / 2, x1: left + w / 2, y0: top + gap, y1: top + gap + h };
   };
-  const hits = (a, b) => a.x0 - pad < b.x1 && a.x1 + pad > b.x0 && a.y0 - pad < b.y1 && a.y1 + pad > b.y0;
+  const hits = (a, b, extra = pad) => a.x0 - extra < b.x1 && a.x1 + extra > b.x0 && a.y0 - extra < b.y1 && a.y1 + extra > b.y0;
   const opp = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
   for (const t of ordered) {
     const [left, top] = mapPercent(t.at[0], t.at[1]);
     const text = t.label ?? t.name;
-    const w = Math.min(20, (text.length * 0.68 + 2.0) / z);
-    const h = 3.1 / z;
+    const w = Math.min(28, ((text.length * 6.5 + 14) / px) * 100 / z);
+    const h = (18 / px) * 100 / z;
     const sides = [t.side || "right", opp[t.side] || "left", "top", "bottom"];
     let chosen = null;
     for (const s of sides) {
       const box = boxFor(left, top, w, h, s);
       if (box.x0 < 1 || box.x1 > 99 || box.y0 < 1 || box.y1 > 99) continue;
-      if (!placed.some((p) => hits(box, p))) {
-        chosen = { side: s, box, hidden: false };
-        break;
-      }
+      if (placed.some((p) => hits(box, p, pad))) continue;
+      if (dotBoxes.some((d) => hits(box, d, 0.15))) continue;
+      chosen = { side: s, box, hidden: false };
+      break;
     }
     if (chosen) {
       placed.push(chosen.box);

@@ -105,7 +105,7 @@ export function auditSpaceAisles(spaces, collidersBySpace) {
   let narrowest = { space: null, gap: Infinity, pillWidths: Infinity };
   for (const s of spaces) {
     const cols = (collidersBySpace[s.slug] ?? [])
-      .filter((b) => !b.water && b.shape !== "cylinder" && b.height > 0.4)
+      .filter((b) => !b.water && b.shape !== "cylinder" && b.height > 0.4 && (b.minY ?? 0) < 2.2)
       .map((b) => siteBox(s.site, b));
     let minGap = Infinity;
     for (let i = 0; i < cols.length; i++) {

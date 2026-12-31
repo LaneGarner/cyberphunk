@@ -12,7 +12,7 @@ import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraCleara
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
 import { cappedPixelRatio, isCoarsePointer, shadowExtentForDistance } from "./frameBudget.js";
-import { stepTrainBoarding, trainStateAt } from "./loopTrain.js";
+import { stepTrainBoarding, trainStateAt, createSmartTrainScheduler } from "./loopTrain.js";
 import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
@@ -26,11 +26,15 @@ import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
 import { createSpaceInteractions } from "./spaceInteractions.js";
-import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes } from "../audio/engine.js";
-import { setPlayKeyIntercept, resetInput, registerEscape } from "./input.js";
-import { registerContextAction } from "./input.js";
+import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack } from "../audio/engine.js";
+import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
+import { buildStarGlobe } from "./starGlobe.js";
+import { detectHiddenRoom } from "./hiddenRooms.js";
+import { warmupSceneGPU } from "./preload.js";
+import { updateInteriorProximityLOD } from "./scaleFoundation.js";
+import { projectHintPosition } from "./actionHint.js";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
@@ -81,7 +85,7 @@ export const CITY_SHOTS = {
   "farmers-market": placedShot("farmers-market", { player: [24, 114], facing: 0, cam: { pos: [24, 14, 102], target: [24, 1.4, 126], fov: 52 } }),
   "vegetable-garden": placedShot("vegetable-garden", { player: [-33.5, 63.75], facing: -Math.PI / 2, cam: { pos: [-22, 11, 64], target: [-34, 1.0, 64], fov: 50 } }),
   "rooftop-pool": placedShot("rooftop-pool", { player: [115, 69.2], facing: Math.PI, cam: { pos: [115, 34, 78], target: [115, 27.2, 62], fov: 52 } }),
-  "river-walk": placedShot("river-walk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
+  "the-boardwalk": placedShot("the-boardwalk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
   greenbelt: placedShot("greenbelt", { player: [0, -128.5], facing: Math.PI, cam: { pos: [8, 12, -120], target: [-4, 1.2, -138], fov: 52 } }),
   "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
   turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
@@ -321,6 +325,7 @@ function approach(current, target, rate, dt) {
 }
 
 const _sunDir = new THREE.Vector3();
+const _hintVec = new THREE.Vector3();
 
 
 // Tiny props cast shadows that are not visible, but they still cost a shadow draw.
@@ -356,8 +361,10 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, onOpenCredits, hintAnchorRef, onReady, rigRef }) {
   const world = useMemo(() => getCityWorld(), []);
+  const starGlobe = useMemo(() => buildStarGlobe(), []);
+  useEffect(() => () => starGlobe.dispose(), [starGlobe]);
   const qualityScaler = useMemo(() => createQualityScaler(), []);
   const bloomEnabledRef = useRef(true)
   const activeRef = useRef(active);
@@ -365,6 +372,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const weatherRef = useRef(weatherVisuals(CLEAR_WEATHER));
   const trainRidingRef = useRef(false);
   const trainClockRef = useRef(0);
+  const trainScheduler = useMemo(() => createSmartTrainScheduler(), []);
   const trainAudioStationRef = useRef(null);
   const lightningRef = useRef(0);
   useEffect(() => {
@@ -493,8 +501,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     time: 0,
   });
 
-  const handlers = useRef({ onTogglePlayback, onEnterRealm, onPlaceChange });
-  handlers.current = { onTogglePlayback, onEnterRealm, onPlaceChange };
+  const handlers = useRef({ onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange });
+  handlers.current = { onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange };
 
   const onTap = useMemo(() => {
     const hits = [];
@@ -529,7 +537,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   // Ground lookups know the player's current level (street vs. elevated deck).
   // While teleporting (or before the rig exists) the upper level wins.
   const level = useRef(null);
-  const groundAt = useMemo(() => (x, z) => groundHeightAt(x, z, level.current ? level.current.groundY : Infinity), []);
+  const groundAt = useMemo(() => (x, z) => {
+    const fy = level.current ? level.current.groundY : Infinity;
+    const hrY = world.hiddenRooms?.groundHeightAt(x, z, fy);
+    if (hrY != null) return hrY;
+    return groundHeightAt(x, z, fy);
+  }, [world]);
 
   // A ?place= deep link spawns at the space's own spawn and starts the camera inside.
   const startView = useMemo(() => {
@@ -691,34 +704,92 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
   }, [bball, rig, playMode]);
   useEffect(() => {
-    const enterNearby = () => {
+    const findInstrumentTarget = () => {
       const p = rig.state.pos;
       const st = findNearbyStage(p.x, p.z, stages);
-      if (st) {
-        resetInput();
-        playMode.enter(st);
-        return true;
-      }
-      const pl = anim.current.place;
-      const spaceInst = spaceInteractions.instrumentFor(pl);
-      if (spaceInst) {
-        resetInput();
-        playMode.enter({ id: spaceInst.id, name: spaceInst.name });
-        return true;
-      }
-      const act = spaceInteractions.interact(pl);
+      if (st) return st;
+      const spaceInst = spaceInteractions.instrumentFor(anim.current.place);
+      if (spaceInst) return { id: spaceInst.id, name: spaceInst.name };
+      return null;
+    };
+    const enterInstrument = () => {
+      const target = findInstrumentTarget();
+      if (!target) return false;
+      resetInput();
+      playMode.enter(target);
+      return true;
+    };
+    const isInListeningRoom = () => {
+      if (anim.current.place !== "record-shop") return false;
+      const sp = spaces.find((s) => s.slug === "record-shop");
+      if (!sp) return false;
+      const p = rig.state.pos;
+      // Listening booth sits in the back-right quadrant of the record shop
+      return Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5);
+    };
+    const isNearTacoTruck = () => {
+      const p = rig.state.pos;
+      return Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4;
+    };
+    const runInteract = () => {
+      const pl = isNearTacoTruck() ? "taco-truck" : anim.current.place;
+      const inListeningRoom = isInListeningRoom();
+      const act = spaceInteractions.interact(pl, { inListeningRoom });
       if (act) {
-        const notes = act.kind === "vinyl" ? act.record.notes : act.notes;
-        const pad = { notes, kind: "chord" };
-        triggerPlayDown("keys", pad);
-        window.setTimeout(() => triggerPlayUp("keys", pad), act.kind === "vinyl" ? 650 : 260);
-        const nextP = spaceInteractions.promptFor(pl);
-        lastPlayPromptRef.current = nextP;
+        if (act.kind === "pizza-start") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.spaces?.pizzeria?.pizzeriaAnim?.start(rm);
+          if (rm) spaceInteractions.finishPizza();
+        }
+        if (act.kind === "pizza-skip") {
+          world.spaces?.pizzeria?.pizzeriaAnim?.skip();
+        }
+        if (act.kind === "coffee") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.spaces?.["coffee-shop"]?.coffeeAnim?.start(rm);
+          if (rm) spaceInteractions.finishCoffee();
+        }
+        if (act.kind === "coffee-skip") {
+          world.spaces?.["coffee-shop"]?.coffeeAnim?.skip();
+        }
+        if (act.kind === "taco-start") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.root.userData?.tacoAnim?.start(rm);
+          if (rm) spaceInteractions.finishTaco();
+        }
+        if (act.kind === "taco-skip") {
+          world.root.userData?.tacoAnim?.skip();
+        }
+        if (act.kind === "gym-start") {
+          const rm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+          world.spaces?.gym?.gymAnim?.start(rm);
+          if (rm) spaceInteractions.finishGym();
+        }
+        if (act.kind === "gym-skip") {
+          world.spaces?.gym?.gymAnim?.skip();
+        }
+        if (act.kind === "credits-open") {
+          onOpenCredits?.();
+        }
+        if (act.kind === "turntable-play") {
+          setRecordShopTrack(act.record.file);
+        } else if (act.kind === "turntable-stop") {
+          setRecordShopTrack(null);
+        } else if (act.notes?.length) {
+          const pad = { notes: act.notes, kind: "chord" };
+          triggerPlayDown("keys", pad);
+          window.setTimeout(() => triggerPlayUp("keys", pad), act.kind === "vinyl" ? 380 : 260);
+        }
+        onHoldingRecord?.(spaceInteractions.carriedRecord ? spaceInteractions.carriedRecord.title : null);
+        const nextText = spaceInteractions.promptFor(pl, { inListeningRoom });
+        const nextP = nextText ? { text: nextText, key: spaceInteractions.instrumentFor(pl) ? "p" : "e" } : null;
+        lastPlayPromptRef.current = nextP ? `${nextP.text}:${nextP.key}` : null;
         onPlayPrompt?.(nextP);
         return true;
       }
       return false;
     };
+    const enterNearby = () => enterInstrument() || runInteract();
     const exitPlay = () => {
       playMode.exit();
       resetInput();
@@ -727,6 +798,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     window.__cyberphunkExitPlay = exitPlay;
     window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPadDown(group, idx);
     window.__cyberphunkTriggerPadUp = (group, idx) => playMode.triggerPadUp(group, idx);
+    window.__cyberphunkShiftOctave = (delta) => playMode.shiftOctave(delta);
     const onPlayKeyUp = (e) => {
       if (playMode.isActive() || playMode.heldCount() > 0) playMode.handleKeyUp(e.code);
     };
@@ -741,14 +813,18 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       if (res.exited) resetInput();
       return res.handled;
     });
-    const unregPlay = registerContextAction({
+    const unregPlayCmd = registerCommand("play", () => {
+      if (playMode.isActive()) return true;
+      return enterInstrument();
+    });
+    const unregInteract = registerContextAction({
       id: "play",
       priority: CONTEXT_PRIORITY.play,
-      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)) || Boolean(spaceInteractions.promptFor(anim.current.place)),
-      run: () => {
-        if (playMode.isActive()) exitPlay();
-        else enterNearby();
+      available: () => {
+        const pl = isNearTacoTruck() ? "taco-truck" : anim.current.place;
+        return !playMode.isActive() && !spaceInteractions.instrumentFor(pl) && Boolean(spaceInteractions.promptFor(pl, { inListeningRoom: isInListeningRoom() }));
       },
+      run: () => runInteract(),
     });
     const unregEsc = registerEscape({
       id: "play",
@@ -758,10 +834,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     });
     return () => {
       setPlayKeyIntercept(null);
-      unregPlay();
+      unregPlayCmd();
+      unregInteract();
       unregEsc();
       delete window.__cyberphunkEnterPlay;
       delete window.__cyberphunkExitPlay;
+      delete window.__cyberphunkShiftOctave;
       window.removeEventListener("keyup", onPlayKeyUp);
       window.removeEventListener("blur", onPlayBlur);
       document.removeEventListener("visibilitychange", onPlayVis);
@@ -776,6 +854,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     (place, memory) => {
       const a = anim.current;
       if (memory) rig.api.setMemoryKey(place || "city", memory);
+      if (a.place && a.place !== place) {
+        const left = spaceInteractions.onLeavePlace?.(a.place);
+        if (left?.kind === "turntable-stop") setRecordShopTrack(null);
+      }
       a.place = place;
       worldState.place = place;
       listener.place = place;
@@ -862,7 +944,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
 
   useFrame((frameState, rawDelta) => {
     if (!activeRef.current) return;
-    const { camera, gl } = frameState;
+    const { camera, gl, scene } = frameState;
     const dt = Math.min(rawDelta, 0.05);
     // Phase 14: Automatic live-FPS mobile/desktop quality scaling
     // Don't treat a deliberate idle/launch throttle as a slow device.
@@ -891,8 +973,50 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     // so the sky dome never sits in front of the city island; fog fades out at high altitude.
     world.skyRig.position.copy(camera.position);
     const camDistNow = rig.state.dist || 0;
+    if (!a.gpuWarmed) {
+      a.gpuWarmed = true;
+      warmupSceneGPU(gl, scene, camera);
+    }
+    const rp = rig.state.pos;
+    if (a.time - (a.lastLodAt || 0) > 0.22) {
+      a.lastLodAt = a.time;
+      updateInteriorProximityLOD(world.spaces, spaces, [rp.x, rp.z], camDistNow);
+    }
     const skyScale = Math.max(1, camDistNow / 240);
     world.skyRig.scale.setScalar(skyScale);
+    starGlobe.update(camDistNow, a.time, gl.getPixelRatio(), reducedMotion);
+    world.hiddenRooms?.update(a.time, reducedMotion);
+    const hr = detectHiddenRoom(rp.x, rp.y, rp.z);
+    if (hr && a.lastHiddenRoom !== hr.id) {
+      a.lastHiddenRoom = hr.id;
+      playChord?.(hr.tone, 1.4);
+    } else if (!hr && a.lastHiddenRoom) {
+      a.lastHiddenRoom = null;
+    }
+    const pa = world.spaces?.pizzeria?.pizzeriaAnim;
+    if (pa) {
+      const wasActive = pa.active;
+      pa.update(dt);
+      if (wasActive && !pa.active) spaceInteractions.finishPizza();
+    }
+    const ca = world.spaces?.["coffee-shop"]?.coffeeAnim;
+    if (ca) {
+      const wasActive = ca.active;
+      ca.update(dt);
+      if (wasActive && !ca.active) spaceInteractions.finishCoffee();
+    }
+    const ga = world.spaces?.gym?.gymAnim;
+    if (ga) {
+      const wasActive = ga.active;
+      ga.update(dt);
+      if (wasActive && !ga.active) spaceInteractions.finishGym();
+    }
+    const ta = world.root.userData?.tacoAnim;
+    if (ta) {
+      const wasActive = ta.active;
+      ta.update(dt);
+      if (wasActive && !ta.active) spaceInteractions.finishTaco();
+    }
     const wv = weatherRef.current;
     if (fogRef.current) {
       const fogKeep = 1 - Math.max(0, Math.min(1, (camDistNow - 140) / 240));
@@ -989,6 +1113,11 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     world.tonearmLift.rotation.x = a.lift;
     world.switchLever.rotation.x = approach(world.switchLever.rotation.x, paused ? -0.55 : 0.55, 10, dt);
     world.switchLight.emissiveIntensity = approach(world.switchLight.emissiveIntensity, paused ? 0.2 : 1.2, 6, dt);
+
+    // Stepping onto the record engages the turntable (tonearm swings in, spins, drone starts) once.
+    if (!frozen && paused && Math.hypot(p.x, p.z) <= VINYL_RADIUS) {
+      handlers.current.onEngageRecord?.();
+    }
 
     // Walk-on power switch: ~0.5 s dwell, re-armed only after stepping well off the pad.
     const dSwitch = Math.hypot(p.x - turntable.switchPosition[0], p.z - turntable.switchPosition[1]);
@@ -1144,8 +1273,9 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     if (!reducedMotion) {
       world.sway.uTime.value = a.time;
       world.fountainWater.uTime.value = a.time;
-    trainClockRef.current = a.time;
-    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(a.time) : null;
+    const sched = trainScheduler.step(dt, { pos: p, riding: trainRidingRef.current });
+    trainClockRef.current = sched.trainTime;
+    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(sched.trainTime) : null;
     if (trainRidingRef.current && trainNow) {
       const station = trainNow.stoppedAt;
       if (station && trainAudioStationRef.current !== station.id) {
@@ -1206,13 +1336,51 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       onBallState?.(bball.held ? { held: true, charge: bball.charge, charging: bball.charging } : null);
     }
     playMode.step(dt);
-    const nearStage = playMode.isActive() ? null : findNearbyStage(p.x, p.z, stages);
-    const playPrompt = playMode.isActive()
+    const rsGroup = world.groups?.["record-shop"];
+    if (rsGroup) {
+      const plat = rsGroup.getObjectByName("record-shop-platter");
+      const arm = rsGroup.getObjectByName("record-shop-tonearm");
+      const spinning = Boolean(spaceInteractions.playingRecord);
+      if (plat && spinning && !reducedMotion) plat.rotation.y -= dt * 2.2;
+      if (arm) arm.rotation.y += ((spinning ? -0.45 : 0.12) - arm.rotation.y) * Math.min(1, dt * 6);
+    }
+    const nearStage = findNearbyStage(p.x, p.z, stages);
+    const nearSpaceInst = spaceInteractions.instrumentFor(a.place);
+    if (playMode.isActive()) {
+      const target = nearStage ?? (nearSpaceInst ? { id: nearSpaceInst.id, name: nearSpaceInst.name } : null);
+      const cur = playMode.activeStage();
+      if (target && cur && (target.id !== cur.id || target.name !== cur.name)) {
+        playMode.enter(target);
+      }
+    }
+    const promptObj = playMode.isActive()
       ? null
       : nearStage
-        ? `Play ${nearStage.name}`
-        : spaceInteractions.promptFor(a.place);
-    if (playPrompt !== lastPlayPromptRef.current) { lastPlayPromptRef.current = playPrompt; onPlayPrompt?.(playPrompt); }
+        ? { text: `play ${nearStage.name.toLowerCase()}`, key: "p" }
+        : nearSpaceInst
+          ? { text: nearSpaceInst.prompt.toLowerCase(), key: "p" }
+          : (() => {
+              const inLR = a.place === "record-shop" && (() => {
+                const sp = spaces.find((s) => s.slug === "record-shop");
+                return sp ? (Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5)) : false;
+              })();
+              const effPl = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4 ? "taco-truck" : a.place;
+              const t = spaceInteractions.promptFor(effPl, { inListeningRoom: inLR });
+              return t ? { text: t.toLowerCase(), key: "e" } : null;
+            })();
+    const promptKey = promptObj ? `${promptObj.text}:${promptObj.key}` : null;
+    if (promptKey !== lastPlayPromptRef.current) { lastPlayPromptRef.current = promptKey; onPlayPrompt?.(promptObj); }
+    if (hintAnchorRef?.current) {
+      _hintVec.set(p.x, p.y + 1.55, p.z).project(camera);
+      const pos2d = projectHintPosition({
+        ndcX: _hintVec.x,
+        ndcY: _hintVec.y,
+        ndcZ: _hintVec.z,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      hintAnchorRef.current.style.transform = `translate3d(${pos2d.x}px, ${pos2d.y}px, 0)`;
+    }
     const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
     world.setStageGlow(playMode.applyGlowBoost(baseGlow));
 
@@ -1235,6 +1403,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
     }
 
+    setDroneEnvironment({ weather: a.weather || "clear", hour: a.hour ?? 18, place: a.place });
     listener.mode = "city";
     listener.x = p.x;
     listener.y = p.y;
@@ -1269,6 +1438,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       <primitive object={precip.pts} visible={active} />
       <primitive object={rideMeshes.group} visible={active} />
       <primitive object={bballVis.group} visible={active} />
+      <primitive object={starGlobe.group} />
       <group visible={active}><PlayerFigure ref={rig.figure} scale={1.45} /></group>
       <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <ringGeometry args={[0.45, 0.65, 32]} />
