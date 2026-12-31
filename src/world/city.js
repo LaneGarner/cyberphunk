@@ -17,6 +17,7 @@ import {
 import { buildSpaces, spaceColliders, spaceGround } from "./spaces.js";
 import { buildChargerPosts, CHARGER_POST_COLLIDERS } from "./vehicles.js";
 import { buildSignsAndWindows } from "./signsAndWindows.js";
+import { buildLoopTrain, LOOP_TRAIN_COLLIDERS } from "./loopTrain.js";
 import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILINGS } from "./shells.js";
 import {
   ROAD_HALF,
@@ -746,6 +747,8 @@ export function buildCityWorld() {
   const placed = placeSpaces(spaces);
   root.add(placed.group);
   root.add(buildSignsAndWindows(glow));
+  const loopTrain = buildLoopTrain(glow);
+  root.add(loopTrain.group);
   root.add(buildChargerPosts());
   return {
     root,
@@ -758,6 +761,7 @@ export function buildCityWorld() {
       sky.apply(state);
       for (const fn of glow) fn(state.glow, state);
     },
+    updateLoopTrain: loopTrain.update,
     /** Park tree sway uniforms (uTime, uSway) and fountain water uniforms (uTime, uCalm). */
     sway,
     fountainWater: fountains.uniforms,

@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { palette } from "./config.js";
+import { LOOP_HALF_X, LOOP_HALF_Z, TRAIN_STATIONS } from "./world/loopTrain.js";
 import { buildingAABBs, spaceExtents } from "./world/city.js";
 import { SCENERY_COLLIDERS } from "./world/cityLayout.js";
 import { handleModalKey, input, registerCommand, registerEscape, resetInput, worldState } from "./world/input.js";
@@ -167,6 +168,12 @@ const CitySketch = memo(function CitySketch({ detail, zoomed = false, figureRef,
           ))}
       </g>
       <circle r={MAP_RADIUS} fill="none" stroke={palette.cream} strokeOpacity={detail ? 0.3 : 0.5} strokeWidth={(detail ? 1 : 3) * INK} />
+      <g className="map-train-loop">
+        <rect x={-LOOP_HALF_X} y={-LOOP_HALF_Z} width={LOOP_HALF_X * 2} height={LOOP_HALF_Z * 2} fill="none" stroke="rgba(243,201,139,0.65)" strokeWidth="1.6" strokeDasharray="5 4" />
+        {TRAIN_STATIONS.map((st) => (
+          <circle key={st.id} cx={st.x} cy={st.z} r="3.4" fill="#f3c98b" stroke="#141722" strokeWidth="1.2" />
+        ))}
+      </g>
       <g ref={figureRef}>
         <g transform={`scale(${figureScale})`}>
           <path d="M0 7 L-4.6 -3.2 L0 -1.2 L4.6 -3.2 Z" fill={palette.cream} stroke={palette.night} strokeWidth={1.2} strokeLinejoin="round" />

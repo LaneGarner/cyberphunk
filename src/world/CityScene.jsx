@@ -10,6 +10,7 @@ import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBoun
 import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
+import { stepTrainBoarding, trainStateAt } from "./loopTrain.js";
 import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
@@ -102,6 +103,8 @@ export const CITY_SHOTS = {
   scooter: { player: [134, -98], facing: Math.PI / 2, cam: { pos: [127, 5, -92], target: [137.4, 1.0, -98], fov: 46 } },
   ebike: { player: [-96, 96], facing: -Math.PI / 2, cam: { pos: [-89, 5, 90], target: [-99.4, 1.0, 96], fov: 46 } },
   elevator: { player: [115, 82], facing: Math.PI, cam: { pos: [122, 6, 86], target: [115, 2.2, 76], fov: 50 } },
+  "train-street": { player: [84, 24], facing: Math.PI / 2, cam: { pos: [80, 6, 26], target: [100, 8.5, 6], fov: 52 } },
+  "train-aboard": { player: [100, 2], facing: 0, cam: { pos: [100, 9.8, -8], target: [100, 8.5, 18], fov: 58 } },
   "figure-front": figureCam(0),
   "figure-side": figureCam(Math.PI / 2),
   "figure-threequarter": figureCam(Math.PI / 4),
@@ -290,6 +293,8 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const qualityScaler = useMemo(() => createQualityScaler(), []);
   const bloomEnabledRef = useRef(true);
   const weatherRef = useRef(weatherVisuals(CLEAR_WEATHER));
+  const trainRidingRef = useRef(false);
+  const trainClockRef = useRef(0);
   const lightningRef = useRef(0);
   useEffect(() => {
     let alive = true;
@@ -537,6 +542,14 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const toggleRide = useCallback(() => {
     if (playMode.isActive()) return;
     const p = rig.state.pos;
+    // Check elevated loop train boarding/alighting first (at stations when stopped)
+    const tr = trainStateAt(trainClockRef.current);
+    const tRes = stepTrainBoarding({ riding: trainRidingRef.current, wantToggle: true, pos: p, train: tr });
+    if (tRes.changed || trainRidingRef.current) {
+      trainRidingRef.current = tRes.riding;
+      if (tRes.alightPos) rig.teleport(tRes.alightPos[0], tRes.alightPos[1], groundHeightAt(tRes.alightPos[0], tRes.alightPos[1], 0));
+      return;
+    }
     const res = cityRides.toggle(p.x, p.z, rig.state.facing);
     if (!res) return;
     if (res.action === "mount") {
@@ -1009,6 +1022,13 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     if (!reducedMotion) {
       world.sway.uTime.value = a.time;
       world.fountainWater.uTime.value = a.time;
+    trainClockRef.current = a.time;
+    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(a.time) : null;
+    if (trainRidingRef.current && trainNow) {
+      p.x = trainNow.x;
+      p.y = 7.85;
+      p.z = trainNow.z;
+    }
     }
 
     // The camera's heading pans the fountain water ambience (audio engine).
