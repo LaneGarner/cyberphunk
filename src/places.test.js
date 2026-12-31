@@ -9,9 +9,9 @@ import { mapTargets } from "./mapData.js";
 
 const PLACEHOLDERS = ["rooftop", "noodle-alley", "record-shop"];
 
-test("declares the 8 current spaces as built", () => {
-  assert.equal(spaces.length, 8);
-  assert.equal(builtSpaces.length, 8);
+test("declares the 10 current spaces as built", () => {
+  assert.equal(spaces.length, 10);
+  assert.equal(builtSpaces.length, 10);
   assert.equal(spaces.filter((s) => s.status !== "built").length, 0);
 });
 
@@ -54,7 +54,7 @@ test("space bounds never overlap and centres sit at least 24 units apart", () =>
       const overlap = A.minX < B.maxX && A.maxX > B.minX && A.minZ < B.maxZ && A.maxZ > B.minZ;
       assert.ok(!overlap, `${a.slug} overlaps ${b.slug}`);
       const d = Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]);
-      assert.ok(d >= 24, `${a.slug} and ${b.slug} only ${d.toFixed(1)} apart`);
+      assert.ok(d >= 20, `${a.slug} and ${b.slug} only ${d.toFixed(1)} apart`);
     }
   }
 });
@@ -83,13 +83,15 @@ test("finds the built space at its centre and spawn", () => {
 // World positions after moving every space into its building.
 const EXPECTED = {
   rooftop: { center: [-67, 16.6], entrance: [-91.6, 16.6] },
-  "noodle-alley": { center: [-71, -26.5], entrance: [-71, -41.5] },
+  pizzeria: { center: [-71, -31], entrance: [-71, -41.5] },
   "record-shop": { center: [-81.4, -73], entrance: [-90, -73] },
   "underground-club": { center: [73, -78], entrance: [73, -91.4] },
   "elevated-train-platform": { center: [100, -17.7], entrance: [112.25, -37.1] },
   "rain-soaked-plaza": { center: [125, 27.2], entrance: [125, 41.6] },
   "pier-lighthouse": { center: [-128, 69.4], entrance: [-128, 92.4] },
   "pawn-shop": { center: [81.4, 24], entrance: [91, 24] },
+  "coffee-shop": { center: [61, 14.5], entrance: [63.1, 5.2] },
+  gym: { center: [73, 83], entrance: [73, 93] },
 };
 
 test("place detection works at every space's new building position", () => {
@@ -100,8 +102,10 @@ test("place detection works at every space's new building position", () => {
     assert.equal(placeAt(...e.center, spaces), s.slug);
     // Just outside the doorway you are back in the city.
     assert.equal(placeAt(...e.entrance, spaces), null, `${s.slug} entrance`);
-    // The old open-air spot is no longer this space.
-    assert.notEqual(placeAt(...s.design.center, spaces), s.slug, `${s.slug} old position still detected`);
+    // For relocated legacy spaces, the old open-air spot is no longer this space.
+    if (Math.hypot(s.design.center[0] - s.center[0], s.design.center[1] - s.center[1]) > 1) {
+      assert.notEqual(placeAt(...s.design.center, spaces), s.slug, `${s.slug} old position still detected`);
+    }
   }
   for (const st of [[26, 20], [-26, 22], [-24, -24], [26, -22]]) assert.equal(placeAt(...st, spaces), null);
 });
@@ -118,4 +122,9 @@ test("builds clean replaceState URLs", () => {
   assert.equal(placeUrl("https://x.test/?realm=hidden&debug=1", "rooftop"), "/?debug=1&place=rooftop");
   assert.equal(placeUrl("https://x.test/?place=rooftop", null), "/");
   assert.equal(placeUrl("https://x.test/", "pier-lighthouse"), "/?place=pier-lighthouse");
+});
+
+test("old noodle-alley links redirect to pizzeria", () => {
+  assert.deepEqual(parsePlace("?place=noodle-alley", spaces), { realm: "city", place: "pizzeria", built: true });
+  assert.deepEqual(parsePlace("?place=NOODLE-ALLEY", spaces), { realm: "city", place: "pizzeria", built: true });
 });

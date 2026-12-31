@@ -3,19 +3,49 @@ import { palette, originMonument } from "../config.js";
 import { woodTexture, brickTexture, cobbleTexture, sleeveAtlasTexture, glowTexture } from "./textures.js";
 import { getInstrumentMaterials, buildStratStyleGuitar, buildPBassStyleBass, buildComboAmp } from "./instruments.js";
 import { buildPhase2Spaces, phase2Colliders, phase2Ground } from "./spaces-phase2.js";
+import { buildNewSpaces, newColliders } from "./spaces-new.js";
 
 export { CLUB, STATION, PLAZA, PIER, PAWN, trainZAt } from "./spaces-phase2.js";
+export { COFFEE, GYM } from "./spaces-new.js";
 
 // The three Phase-1 walkable spaces, built in their design coordinates (Phase-2 spaces
-// live in spaces-phase2.js and are combined here). city.js moves each one into its
-// building with the `site` from config.js.
+// live in spaces-phase2.js, Phase-7+ ones in spaces-new.js, and are combined here).
+// city.js moves each one into its building with the `site` from config.js.
 
 export const ROOFTOP = {
   deck: { minX: 20, maxX: 36, minZ: 15, maxZ: 29, y: 4 },
   ramp: { minX: 6, maxX: 20, minZ: 20, maxZ: 24 },
 };
 
-export const ALLEY = { minX: -31, maxX: -25, minZ: 5, maxZ: 32 };
+// Pizzeria in the old noodle-alley building: the dining room fills the front, a closed
+// back-of-house (kitchen, storage) sits behind the oven wall. Shell walls, doorway and
+// the back-of-house block come from shells.js.
+export const PIZZERIA = {
+  shell: { minX: -41, maxX: -15, minZ: 4.6, maxZ: 32.4 },
+  room: { minX: -40.6, maxX: -15.4, minZ: 5, maxZ: 22 },
+  wall: 0.4,
+  height: 6,
+  doorMinX: -30,
+  doorMaxX: -26,
+  doorHeight: 3.6,
+};
+
+const PR = PIZZERIA.room;
+// Furniture footprints: each booth row, table + chairs group and counter is one solid box.
+const PIZZERIA_FURNITURE = {
+  boothsWest: { minX: PR.minX, maxX: -38.0, minZ: PR.minZ, maxZ: 15.8, height: 1.3 },
+  boothsEast: { minX: -18.0, maxX: PR.maxX, minZ: PR.minZ, maxZ: 15.8, height: 1.3 },
+  tableW1: { minX: -35.6, maxX: -33.4, minZ: 7.2, maxZ: 9.4, height: 1.0 },
+  tableW2: { minX: -35.6, maxX: -33.4, minZ: 11.6, maxZ: 13.8, height: 1.0 },
+  tableE1: { minX: -22.6, maxX: -20.4, minZ: 7.2, maxZ: 9.4, height: 1.0 },
+  tableE2: { minX: -22.6, maxX: -20.4, minZ: 11.6, maxZ: 13.8, height: 1.0 },
+  counter: { minX: -33, maxX: -23, minZ: 15.8, maxZ: 17, height: 1.2 },
+  oven: { minX: -31, maxX: -25, minZ: 19.2, maxZ: PR.maxZ, height: 3.2 },
+  prepTable: { minX: -37, maxX: -33.5, minZ: 20.6, maxZ: PR.maxZ, height: 1.0 },
+  woodStack: { minX: -22.6, maxX: -21.2, minZ: 20.8, maxZ: PR.maxZ, height: 1.4 },
+  palm: { minX: PR.minX, maxX: -39.8, minZ: 21.2, maxZ: PR.maxZ, height: 1.6 },
+  fridge: { minX: -16.2, maxX: PR.maxX, minZ: 19, maxZ: PR.maxZ, height: 2.1 },
+};
 
 export const SHOP = { minX: 18.5, maxX: 33.5, minZ: -33, maxZ: -17, wall: 0.4, height: 5, doorMinX: 23, doorMaxX: 29 };
 
@@ -29,16 +59,8 @@ const T = SHOP.wall;
 // Solid boxes per space, in design coordinates.
 export const spaceColliders = {
   rooftop: [aabb(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ, ROOFTOP.deck.y)],
-  // Noodle alley flanking blocks (noodle shop recess left open), counter, crates
-  "noodle-alley": [
-    aabb(-41, ALLEY.minX, ALLEY.minZ, ALLEY.maxZ, 8),
-    aabb(ALLEY.maxX, -15, ALLEY.minZ, 13, 7.5),
-    aabb(ALLEY.maxX, -15, 21, ALLEY.maxZ, 7.5),
-    aabb(-21, -15, 13, 21, 7.5),
-    aabb(-25, -24, 13.4, 20.6, 1.1),
-    aabb(-31, -29.6, 27, 29.6, 1.6),
-    aabb(-26.4, -25, 8.6, 10.2, 1.2),
-  ],
+  // Pizzeria booths, tables, counter, brick oven, prep table, firewood, palm, drinks fridge
+  pizzeria: Object.values(PIZZERIA_FURNITURE),
   // Record shop shell (wide entrance gap), bins, booth glass, counter
   "record-shop": [
     aabb(SHOP.minX, SHOP.doorMinX, SHOP.maxZ - T, SHOP.maxZ, SHOP.height),
@@ -54,6 +76,7 @@ export const spaceColliders = {
     aabb(30.2, 33, -21.2, -19.9, 1.1),
   ],
   ...phase2Colliders,
+  ...newColliders,
 };
 
 // Walkable heights per space in design coordinates, or null for the plain floor.
@@ -336,112 +359,134 @@ function buildRooftop(M) {
   return { group: grp, monument, cube };
 }
 
-// ---------- 2. Noodle Bar Alley ----------
-function storefront(parent, x, z, facing, glow, frameMat, awningColor) {
-  const g = new THREE.Group();
-  g.position.set(x, 0, z);
-  g.rotation.y = facing;
-  addMesh(g, new THREE.PlaneGeometry(3.4, 2.4), glowMat(glow, 0.7), [0, 1.6, 0.02], [0, 0, 0], false);
-  addMesh(g, new THREE.PlaneGeometry(3.4, 2.4), glassMat("#f4dcc0", 0.15), [0, 1.6, 0.08], [0, 0, 0], false);
-  for (const sx of [-1.75, 0, 1.75]) addMesh(g, new THREE.BoxGeometry(0.12, 2.6, 0.12), frameMat, [sx, 1.6, 0.1]);
-  addMesh(g, new THREE.BoxGeometry(3.6, 0.14, 0.14), frameMat, [0, 2.86, 0.1]);
-  addMesh(g, new THREE.BoxGeometry(3.6, 0.5, 0.18), frameMat, [0, 0.25, 0.1]);
-  const awning = addMesh(g, new THREE.PlaneGeometry(3.8, 1.1), new THREE.MeshStandardMaterial({ color: awningColor, roughness: 0.85, side: THREE.DoubleSide }), [0, 3.2, 0.5], [-1.0, 0, 0]);
-  awning.castShadow = false;
-  parent.add(g);
-}
-
-function buildNoodleAlley() {
+// ---------- 2. Cozy Pizzeria (replaces Noodle Bar Alley) ----------
+function buildPizzeria() {
   const grp = new THREE.Group();
-  grp.name = "space-noodle-alley";
-  const A = ALLEY;
+  grp.name = "space-pizzeria";
+  const R = PIZZERIA.room;
+  const cx = (R.minX + R.maxX) / 2;
+  const cz = (R.minZ + R.maxZ) / 2;
 
-  const floor = new THREE.MeshStandardMaterial({ map: cobbleTexture(), roughness: 0.22, metalness: 0.35, color: "#c8b4aa" });
-  addMesh(grp, new THREE.PlaneGeometry(A.maxX - A.minX, A.maxZ - A.minZ), floor, [(A.minX + A.maxX) / 2, 0.025, (A.minZ + A.maxZ) / 2], [-Math.PI / 2, 0, 0], false);
-
-  const brickA = new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#7c4030", repeat: [6, 3] }), roughness: 0.85 });
-  const brickB = new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#6a3c36", seed: 8, repeat: [5, 3] }), roughness: 0.85 });
-  const wood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#7a4a2c", dark: "#3a2012", seed: 81 }), roughness: 0.65 });
-  boxBetween(grp, capped(brickA), -41, A.minX, 0, 8, A.minZ, A.maxZ);
-  boxBetween(grp, capped(brickB), A.maxX, -15, 0, 7.5, A.minZ, 13);
-  boxBetween(grp, capped(brickB), A.maxX, -15, 0, 7.5, 21, A.maxZ);
-  boxBetween(grp, capped(brickB), -21, -15, 0, 7.5, 13, 21);
-  boxBetween(grp, capped(brickB), A.maxX, -21, 3.4, 7.5, 13, 21);
-
-  // Storefronts facing into the alley
-  storefront(grp, A.minX + 0.01, 9, Math.PI / 2, palette.apricot, wood, palette.terracotta);
-  storefront(grp, A.minX + 0.01, 17, Math.PI / 2, "#e8b98a", wood, palette.duskPlum);
-  storefront(grp, A.minX + 0.01, 25, Math.PI / 2, palette.sunsetAmber, wood, palette.seafoam);
-  storefront(grp, A.maxX - 0.01, 8.8, -Math.PI / 2, "#e9c39a", wood, palette.dustyRose);
-  storefront(grp, A.maxX - 0.01, 26.5, -Math.PI / 2, palette.apricot, wood, palette.terracotta);
-
-  // Open-front noodle counter with warm kitchen glow
-  addMesh(grp, new THREE.PlaneGeometry(8, 3.4), glowMat("#f0a868", 0.75), [-21.02, 1.7, 17], [0, -Math.PI / 2, 0], false);
-  boxBetween(grp, wood, -25, -24, 0, 1.0, 13.4, 20.6);
-  boxBetween(grp, new THREE.MeshStandardMaterial({ color: "#c9925e", roughness: 0.35 }), -25.15, -23.85, 1.0, 1.1, 13.3, 20.7, false);
-  const steel = new THREE.MeshStandardMaterial({ color: "#b9b2aa", metalness: 0.85, roughness: 0.3 });
-  boxBetween(grp, steel, -22.2, -21.1, 0, 1.0, 13.6, 20.4);
-  for (const pz of [15, 17, 19]) addMesh(grp, new THREE.CylinderGeometry(0.42, 0.38, 0.6, 18), steel, [-21.7, 1.3, pz]);
-  for (let i = 0; i < 3; i++) boxBetween(grp, wood, -21.4, -21.05, 2.0 + i * 0.5, 2.06 + i * 0.5, 13.8, 20.2, false);
-  const bowlMat = new THREE.MeshStandardMaterial({ color: palette.cream, roughness: 0.4 });
-  for (let i = 0; i < 9; i++) addMesh(grp, new THREE.CylinderGeometry(0.14, 0.09, 0.12, 12), bowlMat, [-21.25, 2.14 + (i % 3) * 0.5, 14.4 + Math.floor(i / 3) * 2.3], [0, 0, 0], false);
-
-  const kitchen = new THREE.PointLight("#ffae68", 26, 12, 1.8);
-  kitchen.position.set(-22.5, 2.8, 17);
-  grp.add(kitchen);
-
-  // Bar stools along the counter
-  for (const pz of [14.2, 15.8, 17.4, 19, 20.2]) {
-    addMesh(grp, new THREE.CylinderGeometry(0.28, 0.28, 0.08, 16), wood, [-25.8, 0.78, pz]);
-    addMesh(grp, new THREE.CylinderGeometry(0.04, 0.05, 0.74, 8), steel, [-25.8, 0.38, pz]);
-    addMesh(grp, new THREE.TorusGeometry(0.18, 0.015, 6, 16), steel, [-25.8, 0.3, pz], [Math.PI / 2, 0, 0], false);
-  }
-
-  // Hanging cloth noren curtains over the opening
-  const noren = new THREE.MeshStandardMaterial({ color: palette.duskPlum, roughness: 0.95, side: THREE.DoubleSide });
-  const norenBand = new THREE.MeshStandardMaterial({ color: palette.cream, roughness: 0.9, side: THREE.DoubleSide });
-  boxBetween(grp, wood, -25.2, -24.95, 3.25, 3.4, 13.2, 20.8, false);
-  for (let i = 0; i < 4; i++) {
-    const pz = 14.15 + i * 1.9;
-    addMesh(grp, new THREE.PlaneGeometry(1.8, 1.0), noren, [-25.1, 2.75, pz], [0, Math.PI / 2, 0], false);
-    addMesh(grp, new THREE.PlaneGeometry(1.8, 0.12), norenBand, [-25.12, 2.4, pz], [0, Math.PI / 2, 0], false);
-  }
-
-  // Stacked wooden crates
-  const crate = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#9a6a42", dark: "#4d3020", seed: 91 }), roughness: 0.8 });
-  const crateGeo = new THREE.BoxGeometry(0.75, 0.55, 0.75);
-  for (const [cx, cy, cz, rot] of [
-    [-30.6, 0.28, 27.5, 0.1], [-30.5, 0.28, 28.4, -0.05], [-30.6, 0.83, 27.9, 0.2], [-30.4, 0.28, 29.2, 0.0],
-    [-25.6, 0.28, 9, 0.15], [-25.7, 0.28, 9.8, -0.1], [-25.6, 0.83, 9.4, 0.3],
-  ]) addMesh(grp, crateGeo, crate, [cx, cy, cz], [0, rot, 0]);
-
-  // Crisscrossing overhead paper lanterns
-  const strands = [];
-  for (let z = A.minZ + 1.5; z < A.maxZ - 2; z += 3) {
-    strands.push([new THREE.Vector3(A.minX + 0.05, 5.4, z), new THREE.Vector3(A.maxX - 0.05, 5.4, z + 3)]);
-    strands.push([new THREE.Vector3(A.maxX - 0.05, 5.2, z), new THREE.Vector3(A.minX + 0.05, 5.2, z + 3)]);
-  }
-  const lanternGeo = new THREE.CapsuleGeometry(0.2, 0.22, 4, 10);
-  addStrands(grp, strands, {
-    geo: lanternGeo,
-    colors: ["#f0b376", "#d97855", "#f4e3c8", "#e8944a"],
-    perStrand: 4,
-    sag: 0.6,
+  // Warm terracotta-wood floor
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: woodTexture({ light: "#6c432b", dark: "#2c1810", lines: 65, seed: 84, repeat: [5, 4] }),
+    roughness: 0.62,
   });
+  addMesh(grp, new THREE.PlaneGeometry(R.maxX - R.minX, R.maxZ - R.minZ), floorMat, [cx, 0.025, cz], [-Math.PI / 2, 0, 0], false);
 
-  // Soft rising steam wisps over the pots
-  const steam = new THREE.Group();
-  steam.name = "noodle-steam";
-  const steamMat = new THREE.SpriteMaterial({ map: glowTexture("#fff4e8"), transparent: true, opacity: 0.18, depthWrite: false });
-  for (let i = 0; i < 9; i++) {
-    const s = new THREE.Sprite(steamMat.clone());
-    s.userData = { base: [-21.7 + (i % 2) * 0.15, 15 + (i % 3) * 2], phase: i / 9 };
-    s.scale.setScalar(0.8);
-    steam.add(s);
+  const brick = new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#7c3f2e", mortar: "#33211b", repeat: [4, 2], seed: 88 }), roughness: 0.86 });
+  const darkWood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#6a3d24", dark: "#2b160c", seed: 82 }), roughness: 0.6 });
+  const warmWood = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#a06a42", dark: "#51311c", seed: 85 }), roughness: 0.52 });
+  const leather = new THREE.MeshStandardMaterial({ color: "#6e2924", roughness: 0.68 });
+  const stone = new THREE.MeshStandardMaterial({ color: "#c9b8a4", roughness: 0.42 });
+  const steel = new THREE.MeshStandardMaterial({ color: "#b6afa7", metalness: 0.84, roughness: 0.3 });
+  const cloth = new THREE.MeshStandardMaterial({ color: "#dfd0be", roughness: 0.88 });
+  const crust = new THREE.MeshStandardMaterial({ color: "#d49752", roughness: 0.72 });
+  const sauce = new THREE.MeshStandardMaterial({ color: "#a83824", roughness: 0.55 });
+  const cheese = new THREE.MeshStandardMaterial({ color: "#ebd08b", roughness: 0.6 });
+  const glass = glassMat("#f4dec4", 0.22);
+
+  // Back wall wainscot behind the oven & prep area
+  boxBetween(grp, darkWood, R.minX, R.maxX, 0, 1.3, R.maxZ - 0.12, R.maxZ, false);
+
+  // Glowing brick pizza oven (x: -31..-25, z: 19.2..22, h: 3.2)
+  const ov = PIZZERIA_FURNITURE.oven;
+  const ox = (ov.minX + ov.maxX) / 2;
+  const oz = (ov.minZ + ov.maxZ) / 2;
+  boxBetween(grp, brick, ov.minX, ov.maxX, 0, 1.25, ov.minZ, ov.maxZ);
+  addMesh(grp, new THREE.CylinderGeometry(2.6, 2.8, 1.7, 18), brick, [ox, 2.05, oz + 0.15]);
+  addMesh(grp, new THREE.CylinderGeometry(0.55, 0.7, 2.4, 12), brick, [ox, 4.1, oz + 0.3]);
+  addMesh(grp, new THREE.BoxGeometry(1.9, 1.0, 0.3), new THREE.MeshStandardMaterial({ color: "#1c1210", roughness: 0.95 }), [ox, 1.65, ov.minZ + 0.1], [0, 0, 0], false);
+  const ovenGlow = addMesh(grp, new THREE.PlaneGeometry(1.65, 0.8), glowMat("#ff8b3d", 1.15), [ox, 1.62, ov.minZ - 0.06], [0, Math.PI, 0], false);
+  const ovenLight = new THREE.PointLight("#ff8f42", 34, 16, 1.7);
+  ovenLight.position.set(ox, 2.1, ov.minZ - 1.2);
+  grp.add(ovenLight);
+  ovenGlow.userData = { light: ovenLight, baseIntensity: 34 };
+
+  // Front service counter with pie display case & pizza peels
+  const ct = PIZZERIA_FURNITURE.counter;
+  boxBetween(grp, darkWood, ct.minX, ct.maxX, 0, 1.05, ct.minZ, ct.maxZ);
+  boxBetween(grp, stone, ct.minX - 0.12, ct.maxX + 0.12, 1.05, 1.16, ct.minZ - 0.12, ct.maxZ + 0.12, false);
+  boxBetween(grp, steel, -27.2, -23.4, 1.16, 1.22, ct.minZ + 0.08, ct.maxZ - 0.08, false);
+  boxBetween(grp, glass, -27.2, -23.4, 1.22, 1.85, ct.minZ + 0.08, ct.maxZ - 0.08, false);
+  boxBetween(grp, steel, -27.2, -23.4, 1.85, 1.9, ct.minZ + 0.08, ct.maxZ - 0.08, false);
+  for (const px of [-26.4, -25.3, -24.2]) {
+    addMesh(grp, new THREE.CylinderGeometry(0.42, 0.44, 0.05, 16), crust, [px, 1.26, (ct.minZ + ct.maxZ) / 2], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.36, 0.36, 0.02, 16), sauce, [px, 1.29, (ct.minZ + ct.maxZ) / 2], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.33, 0.33, 0.015, 16), cheese, [px, 1.305, (ct.minZ + ct.maxZ) / 2], [0, 0, 0], false);
   }
-  grp.add(steam);
+  for (const [px, pz, rot] of [[-24.4, 19.6, 0.18], [-24.0, 20.1, -0.14], [-31.6, 19.7, -0.2]]) {
+    const peel = new THREE.Group();
+    peel.position.set(px, 0, pz);
+    peel.rotation.set(-0.18, rot, 0);
+    addMesh(peel, new THREE.CylinderGeometry(0.025, 0.028, 1.75, 8), warmWood, [0, 0.9, 0], [0, 0, 0], false);
+    addMesh(peel, new THREE.BoxGeometry(0.46, 0.52, 0.03), warmWood, [0, 1.82, 0], [0, 0, 0], false);
+    grp.add(peel);
+  }
 
-  return { group: grp, steam };
+  // Prep table, firewood stack, potted palm, drinks fridge
+  const pt = PIZZERIA_FURNITURE.prepTable;
+  boxBetween(grp, steel, pt.minX, pt.maxX, 0, 0.96, pt.minZ, pt.maxZ);
+  for (const dx of [-36.2, -35.0, -34.1]) addMesh(grp, new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12), cloth, [dx, 1.0, (pt.minZ + pt.maxZ) / 2], [0, 0, 0], false);
+  const ws = PIZZERIA_FURNITURE.woodStack;
+  boxBetween(grp, darkWood, ws.minX, ws.maxX, 0, 1.35, ws.minZ, ws.maxZ);
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      addMesh(grp, new THREE.CylinderGeometry(0.11, 0.12, 0.75, 8), warmWood, [ws.minX + 0.28 + col * 0.4, 0.2 + row * 0.28, ws.minZ + 0.3], [Math.PI / 2, 0, 0], false);
+    }
+  }
+  const fr = PIZZERIA_FURNITURE.fridge;
+  boxBetween(grp, steel, fr.minX, fr.maxX, 0, fr.height, fr.minZ, fr.maxZ);
+  addMesh(grp, new THREE.PlaneGeometry(fr.maxZ - fr.minZ - 0.3, 1.6), glowMat("#f0d8b8", 0.55), [fr.minX - 0.02, 1.2, (fr.minZ + fr.maxZ) / 2], [0, -Math.PI / 2, 0], false);
+  pottedPalm(grp, -40.2, 0, 21.6, 0.95);
+
+  // Cozy booths along west and east walls (3 per side)
+  const buildBoothRow = (boxB, dir) => {
+    const bw = boxB.maxX - boxB.minX;
+    for (let i = 0; i < 3; i++) {
+      const bz0 = boxB.minZ + 0.4 + i * 3.45;
+      const bz1 = bz0 + 3.1;
+      const bmid = (bz0 + bz1) / 2;
+      boxBetween(grp, darkWood, boxB.minX, boxB.maxX, 0, 1.28, bz0, bz0 + 0.14);
+      boxBetween(grp, darkWood, boxB.minX, boxB.maxX, 0, 1.28, bz1 - 0.14, bz1);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.05, 0.52, bz0 + 0.16, bz0 + 0.85);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.52, 1.16, bz0 + 0.16, bz0 + 0.36);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.05, 0.52, bz1 - 0.85, bz1 - 0.16);
+      boxBetween(grp, leather, boxB.minX + 0.1, boxB.maxX - 0.1, 0.52, 1.16, bz1 - 0.36, bz1 - 0.16);
+      const tx = boxB.minX + bw * 0.5;
+      boxBetween(grp, warmWood, boxB.minX + 0.35, boxB.maxX - 0.25, 0.74, 0.8, bmid - 0.48, bmid + 0.48, false);
+      addMesh(grp, new THREE.CylinderGeometry(0.06, 0.12, 0.74, 8), darkWood, [tx, 0.37, bmid], [0, 0, 0], false);
+      const lx = dir > 0 ? boxB.minX + 0.45 : boxB.maxX - 0.45;
+      addMesh(grp, new THREE.CylinderGeometry(0.12, 0.16, 0.2, 10), glowMat("#ffbd7a", 0.85), [lx, 0.94, bmid], [0, 0, 0], false);
+    }
+  };
+  buildBoothRow(PIZZERIA_FURNITURE.boothsWest, 1);
+  buildBoothRow(PIZZERIA_FURNITURE.boothsEast, -1);
+
+  // Four central tables with chairs
+  for (const tb of [PIZZERIA_FURNITURE.tableW1, PIZZERIA_FURNITURE.tableW2, PIZZERIA_FURNITURE.tableE1, PIZZERIA_FURNITURE.tableE2]) {
+    const tx = (tb.minX + tb.maxX) / 2;
+    const tz = (tb.minZ + tb.maxZ) / 2;
+    addMesh(grp, new THREE.CylinderGeometry(0.68, 0.68, 0.06, 18), warmWood, [tx, 0.76, tz]);
+    addMesh(grp, new THREE.CylinderGeometry(0.55, 0.55, 0.015, 16), cloth, [tx, 0.8, tz], [0, 0, 0], false);
+    addMesh(grp, new THREE.CylinderGeometry(0.06, 0.16, 0.74, 10), darkWood, [tx, 0.37, tz]);
+    addMesh(grp, new THREE.CylinderGeometry(0.08, 0.1, 0.15, 8), glowMat("#ffbe78", 0.9), [tx, 0.88, tz], [0, 0, 0], false);
+    for (const [ox2, oz2] of [[-0.85, 0], [0.85, 0], [0, -0.85], [0, 0.85]]) {
+      addMesh(grp, new THREE.BoxGeometry(0.42, 0.06, 0.42), darkWood, [tx + ox2, 0.46, tz + oz2], [0, 0, 0], false);
+      addMesh(grp, new THREE.CylinderGeometry(0.03, 0.04, 0.46, 6), darkWood, [tx + ox2, 0.23, tz + oz2], [0, 0, 0], false);
+    }
+  }
+
+  // Dim warm overhead pendant lights
+  for (const [lx, lz] of [[-34.5, 10.5], [-21.5, 10.5], [-28, 13.5]]) {
+    const l = new THREE.PointLight("#ffb36b", 18, 13, 1.8);
+    l.position.set(lx, 4.4, lz);
+    grp.add(l);
+    addMesh(grp, new THREE.ConeGeometry(0.32, 0.28, 12, 1, true), darkWood, [lx, 4.65, lz], [0, 0, 0], false);
+    addMesh(grp, new THREE.SphereGeometry(0.11, 10, 8), glowMat("#ffcb88", 1.0), [lx, 4.5, lz], [0, 0, 0], false);
+  }
+
+  return { group: grp, ovenGlow };
 }
 
 // ---------- 3. Record Shop with Listening Booth ----------
@@ -617,15 +662,16 @@ function buildRecordShop(M) {
 export function buildSpaces() {
   const M = getInstrumentMaterials();
   const rooftop = buildRooftop(M);
-  const alley = buildNoodleAlley();
+  const pizzeria = buildPizzeria();
   const shop = buildRecordShop(M);
   const phase2 = buildPhase2Spaces();
+  const added = buildNewSpaces(M);
   return {
     ...phase2,
-    groups: { rooftop: rooftop.group, "noodle-alley": alley.group, "record-shop": shop.group, ...phase2.groups },
-    roofs: { "record-shop": [shop.roof], ...phase2.roofs },
+    groups: { rooftop: rooftop.group, pizzeria: pizzeria.group, "record-shop": shop.group, ...phase2.groups, ...added.groups },
+    roofs: { "record-shop": [shop.roof], ...phase2.roofs, ...added.roofs },
     originMonument: rooftop.monument,
     originCube: rooftop.cube,
-    steam: alley.steam,
+    ovenGlow: pizzeria.ovenGlow,
   };
 }

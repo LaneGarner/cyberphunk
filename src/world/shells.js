@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { concreteTexture } from "./textures.js";
-import { ALLEY, SHOP, CLUB, STATION, PIER, PAWN } from "./spaces.js";
+import { PIZZERIA, SHOP, CLUB, STATION, PIER, PAWN } from "./spaces.js";
+import { NEW_SPACES } from "./spaces-new.js";
 import { BAY_W, FLOOR_H, Buckets, getBuildingKit } from "./buildings.js";
 
 // Closed buildings around every space, in each space's design coordinates. Spaces that
@@ -20,20 +21,24 @@ const ROOFTOP_SHELL = { box: box(5, 37.6, 13.4, 30.6), height: 9.5, wall: 0.4, d
 const STATION_SHELL = { box: box(38, 66.4, -19, 19), height: 10.5, wall: 0.4, door: { side: "minX", from: -15, to: -9.5, height: 4.2 }, style: "concrete", floor: true, ownEnds: true };
 const PLAZA_SHELL = { box: box(-14.8, 14.8, -62.8, -37.2), height: 17, wall: 0.4, door: { side: "maxZ", from: -3, to: 3, height: 4.2 }, style: "brick" };
 const PIER_SHELL = { box: box(PIER.hall.minX, PIER.hall.maxX, PIER.hall.minZ, PIER.hall.maxZ), height: 21, wall: PIER.hall.wall, door: { side: "minZ", from: -26.5, to: -21.5, height: 4.2 }, style: "stone" };
+const PIZZERIA_SHELL = { box: PIZZERIA.shell, height: PIZZERIA.height, wall: PIZZERIA.wall, door: { side: "minZ", from: PIZZERIA.doorMinX, to: PIZZERIA.doorMaxX, height: PIZZERIA.doorHeight }, style: "brick" };
 
 // Train tunnels: closed annexes either end of the hall that the train runs into.
 const TUNNEL = { minX: 59.8, maxX: 66.4, reach: STATION.trackMaxZ + 0.4, height: 9.5, open: { minX: 60.2, maxX: 66, minY: 3.4, maxY: 8.8 } };
 
 export const SHELL_SPECS = {
   rooftop: ROOFTOP_SHELL,
+  pizzeria: PIZZERIA_SHELL,
   "elevated-train-platform": STATION_SHELL,
   "rain-soaked-plaza": PLAZA_SHELL,
   "pier-lighthouse": PIER_SHELL,
+  ...Object.fromEntries(Object.entries(NEW_SPACES).filter(([, s]) => s.shell).map(([slug, s]) => [slug, s.shell])),
 };
 
 export const SPACE_INTERIORS = {
   rooftop: inset(ROOFTOP_SHELL.box, ROOFTOP_SHELL.wall),
-  "noodle-alley": box(ALLEY.minX, -21, ALLEY.minZ, ALLEY.maxZ),
+  pizzeria: PIZZERIA.room,
+  ...Object.fromEntries(Object.entries(NEW_SPACES).map(([slug, s]) => [slug, s.interior])),
   "record-shop": box(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.maxZ),
   "underground-club": box(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.maxZ),
   "elevated-train-platform": inset(STATION_SHELL.box, STATION_SHELL.wall),
@@ -45,7 +50,8 @@ export const SPACE_INTERIORS = {
 // Roof height of each space's building (y, from street level).
 export const SPACE_CEILINGS = {
   rooftop: ROOFTOP_SHELL.height,
-  "noodle-alley": 8,
+  pizzeria: PIZZERIA.height,
+  ...Object.fromEntries(Object.entries(NEW_SPACES).filter(([, s]) => s.ceiling != null).map(([slug, s]) => [slug, s.ceiling])),
   "record-shop": SHOP.height,
   "underground-club": CLUB.height,
   "elevated-train-platform": STATION_SHELL.height,
@@ -56,7 +62,8 @@ export const SPACE_CEILINGS = {
 
 export const SPACE_EXTENTS = {
   rooftop: [ROOFTOP_SHELL.box],
-  "noodle-alley": [box(-41, -15, 4.6, 32.4)],
+  pizzeria: [PIZZERIA.shell],
+  ...Object.fromEntries(Object.entries(NEW_SPACES).map(([slug, s]) => [slug, s.extents])),
   "record-shop": [box(SHOP.minX, SHOP.maxX, SHOP.minZ, SHOP.maxZ + 1.6)],
   "underground-club": [box(CLUB.minX, CLUB.maxX, CLUB.minZ, CLUB.entryMaxZ)],
   "elevated-train-platform": [
@@ -101,19 +108,10 @@ function shellSlabs(spec) {
   return out;
 }
 
-function alleySlabs() {
-  // End walls across both mouths of the alley; the doorway is in the south (design -z) wall.
-  const H = 8;
-  const z0 = 4.6;
-  const z1 = 32.4;
-  return [
-    slab(-41, -30, z0, ALLEY.minZ, 0, H),
-    slab(-26, -15, z0, ALLEY.minZ, 0, H),
-    slab(-30, -26, z0, ALLEY.minZ, 3.6, H, false),
-    slab(-41, -15, ALLEY.maxZ, z1, 0, H),
-    // Parapet closing the gap between the lower east block and the alley roof
-    slab(-25.2, -25, ALLEY.minZ, ALLEY.maxZ, 7.5, 8.3, false),
-  ];
+function pizzeriaBackSlabs() {
+  const s = PIZZERIA.shell;
+  const r = PIZZERIA.room;
+  return [slab(s.minX, s.maxX, r.maxZ, s.maxZ, 0, PIZZERIA.height)];
 }
 
 function stationExtraSlabs() {
@@ -144,11 +142,10 @@ function stationExtraSlabs() {
 }
 
 function slabsFor(slug) {
-  if (slug === "noodle-alley") return alleySlabs();
   const spec = SHELL_SPECS[slug];
   if (!spec) return [];
   const slabs = shellSlabs(spec);
-  // The station hall builds its own end walls, with the track opening into each tunnel.
+  if (slug === "pizzeria") return [...slabs, ...pizzeriaBackSlabs()];
   return slug === "elevated-train-platform" ? [...slabs, ...stationExtraSlabs()] : slabs;
 }
 
@@ -163,8 +160,8 @@ export const shellColliders = Object.fromEntries(
 );
 
 // ---------- meshes ----------
-const ROOF_Y = { "noodle-alley": SPACE_CEILINGS["noodle-alley"] };
-const ROOF_BOX = { "noodle-alley": box(ALLEY.minX - 0.2, ALLEY.maxX + 0.2, 4.6, 32.4) };
+const ROOF_Y = {};
+const ROOF_BOX = {};
 
 // Exterior skins matching the city's blocks: KC red brick, art deco stone for the station
 // hall, Austin limestone for the pier hall. Outward faces get the windowed facade, inward
@@ -207,7 +204,31 @@ function addBox(parent, mat, s, cast = true) {
 }
 
 /** Builds the outer shell for a space (or null). The returned roof hides while inside. */
+function buildTowerUpper(slug, t) {
+  const K = getBuildingKit();
+  const B = new Buckets(K);
+  const b = t.box;
+  const midY = t.base + (t.top - t.base) * 0.68;
+  const glass = { mat: K.facade.glass, map: { kind: "fit", bay: BAY_W, floor: FLOOR_H, base: t.base } };
+  const bodyFaces = { minX: glass, maxX: glass, minZ: glass, maxZ: glass };
+  B.box({ minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ, minY: t.base, maxY: midY }, bodyFaces, "#f2e8dc");
+  B.solid({ minX: b.minX - 0.22, maxX: b.maxX + 0.22, minZ: b.minZ - 0.22, maxZ: b.maxZ + 0.22, minY: t.base - 0.15, maxY: t.base + 0.35 }, K.trim, "#e6d8c0", { kind: "world", su: 3, sv: 3 }, true);
+  const sb = inset(b, 1.4);
+  B.box({ minX: sb.minX, maxX: sb.maxX, minZ: sb.minZ, maxZ: sb.maxZ, minY: midY, maxY: t.top }, bodyFaces, "#efe4d6");
+  B.solid({ minX: sb.minX - 0.18, maxX: sb.maxX + 0.18, minZ: sb.minZ - 0.18, maxZ: sb.maxZ + 0.18, minY: t.top, maxY: t.top + 0.5 }, K.trim, "#e6d8c0", { kind: "world", su: 3, sv: 3 }, true);
+  const group = new THREE.Group();
+  group.name = slug + "-tower-shell";
+  const roof = B.group(slug + "-tower-upper");
+  const capMat = new THREE.MeshStandardMaterial({ color: "#2a2226", roughness: 0.75, metalness: 0.2 });
+  addBox(roof, capMat, { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ, minY: t.base - 0.08, maxY: t.base + 0.12 }, false);
+  addBox(roof, capMat, { minX: sb.minX, maxX: sb.maxX, minZ: sb.minZ, maxZ: sb.maxZ, minY: t.top - 0.1, maxY: t.top + 0.15 }, false);
+  group.add(roof);
+  return { group, roof };
+}
+
 export function buildShell(slug) {
+  const towerSpec = NEW_SPACES[slug]?.tower;
+  if (towerSpec) return buildTowerUpper(slug, towerSpec);
   const slabs = slabsFor(slug);
   if (!slabs.length) return null;
   const spec = SHELL_SPECS[slug];

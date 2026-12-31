@@ -54,7 +54,9 @@ export const CITY_SHOTS = {
   wide: { player: [0, 11.5], facing: Math.PI, dist: 82, yaw: 0.1, pitch: 0.4 },
   city: { player: [0, 11.5], cam: { pos: [0, 16, 48], target: [0, 20, -48], fov: 48 } },
   rooftop: placedShot("rooftop", { player: [27, 22], facing: 2.4, cam: { pos: [10, 17, 42], target: [28, 4.5, 22], fov: 44 } }),
-  noodle: placedShot("noodle-alley", { player: [-28, 12], facing: Math.PI, cam: { pos: [-28, 3, 5.6], target: [-28, 2.6, 20], fov: 56 } }),
+  pizzeria: placedShot("pizzeria", { player: [-28, 10], facing: Math.PI, cam: { pos: [-28, 12, 3], target: [-28, 1.2, 16], fov: 52 } }),
+  "coffee-shop": placedShot("coffee-shop", { player: [63, 10.5], facing: Math.PI, cam: { pos: [61, 10.5, 6], target: [61, 1.2, 16], fov: 50 } }),
+  gym: placedShot("gym", { player: [73, 86], facing: Math.PI, cam: { pos: [73, 12, 95], target: [73, 1.2, 82], fov: 52 } }),
   "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
   turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
   guitar: { player: [33, 30], facing: Math.PI, cam: { pos: [24, 9, 36], target: [25.4, 3, 20.8], fov: 42 } },
@@ -74,7 +76,7 @@ export const CITY_SHOTS = {
 };
 
 // Shots that show a space from above hide its roof.
-const SHOT_SPACE = { noodle: "noodle-alley" };
+const SHOT_SPACE = {};
 
 // Environment map kit: a small gradient sky + four light panels rendered through one
 // PMREM generator. Re-rendering reuses the scene and materials and disposes the old target.
@@ -488,12 +490,10 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       a.originDwell = 0;
     }
 
-    // Noodle steam wisps
-    for (const s of world.steam.children) {
-      const t = (a.time * 0.22 + s.userData.phase) % 1;
-      s.position.set(s.userData.base[0] + Math.sin(t * 6 + s.userData.phase * 9) * 0.15, 1.7 + t * 2.2, s.userData.base[1]);
-      s.material.opacity = Math.sin(t * Math.PI) * 0.22;
-      s.scale.setScalar(0.5 + t * 1.1);
+    // Brick oven warm ember pulse (steady under reduced motion)
+    if (world.ovenGlow?.userData?.light) {
+      const pulse = reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(a.time * 5.2) * Math.cos(a.time * 3.1);
+      world.ovenGlow.userData.light.intensity = world.ovenGlow.userData.baseIntensity * pulse;
     }
 
     // The stable place: changes at most once per doorway crossing.

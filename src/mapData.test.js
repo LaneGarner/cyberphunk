@@ -40,8 +40,8 @@ test("the map shows every fountain, the court, and keeps scenery off the buildin
   for (const b of SCENERY_COLLIDERS) assert.ok(!towers.includes(b));
 });
 
-test("the map lists the record, the four stages and the 8 built spaces once", () => {
-  assert.equal(spaces.length, 8);
+test("the map lists the record, the four stages and the 10 built spaces once", () => {
+  assert.equal(spaces.length, 10);
   assert.equal(stages.length, 4);
   assert.equal(mapTargets.length, 1 + stages.length + spaces.length);
   assert.equal(mapTargets.filter((t) => t.kind === "stage").length, 4);

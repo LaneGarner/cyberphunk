@@ -2,6 +2,7 @@
 // a position is inside, and the URL to write back with history.replaceState.
 
 export const REALM_SLUGS = ["hidden", "origin"];
+export const PLACE_REDIRECTS = { "noodle-alley": "pizzeria" };
 
 /** Spaces that were removed: old links open the city start, old saved views are ignored. */
 export const RETIRED_PLACES = ["laundromat-2am"];
@@ -12,7 +13,8 @@ export function parsePlace(search, spaces) {
   if (!raw && q.get("realm") === "hidden") return { realm: "hidden", place: "hidden" };
   if (REALM_SLUGS.includes(raw)) return { realm: raw, place: raw };
   if (RETIRED_PLACES.includes(raw)) return { realm: "city", place: null };
-  const space = spaces.find((s) => s.slug === raw);
+  const target = PLACE_REDIRECTS[raw] ?? raw;
+  const space = spaces.find((s) => s.slug === target);
   if (!space) return { realm: "city", place: null };
   return { realm: "city", place: space.slug, built: space.status === "built" };
 }

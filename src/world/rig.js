@@ -34,7 +34,7 @@ import {
   zoomStep,
 } from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
-import { RETIRED_PLACES } from "../places.js";
+import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
 
 const clamp = THREE.MathUtils.clamp;
 
@@ -52,8 +52,9 @@ function hydrateCameraMemory() {
     if (parsed && typeof parsed === "object") {
       for (const [k, v] of Object.entries(parsed)) {
         if (RETIRED_MEMORY_KEYS.has(k)) continue;
+        const key = PLACE_REDIRECTS[k] ?? k;
         if (v && Number.isFinite(v.dist) && Number.isFinite(v.yaw) && Number.isFinite(v.pitch)) {
-          cameraMemory.set(k, { dist: v.dist, yaw: v.yaw, pitch: v.pitch });
+          if (!PLACE_REDIRECTS[k] || !cameraMemory.has(key)) cameraMemory.set(key, { dist: v.dist, yaw: v.yaw, pitch: v.pitch });
         }
       }
     }

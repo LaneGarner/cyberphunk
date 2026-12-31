@@ -28,13 +28,15 @@ export const MAP_COURT = { ...COURT.surface };
 // Plain names for the detailed map, with the side each label sits on so neighbours don't collide.
 const SPACE_LABELS = {
   rooftop: { name: "Rooftop", side: "below" },
-  "noodle-alley": { name: "Noodle Bar", side: "above" },
+  pizzeria: { name: "Pizzeria", side: "above" },
   "record-shop": { name: "Record Shop", side: "right" },
   "underground-club": { name: "Club", side: "above" },
   "elevated-train-platform": { name: "Train", side: "above" },
   "rain-soaked-plaza": { name: "Rain Plaza", side: "below" },
   "pier-lighthouse": { name: "Pier", side: "below" },
   "pawn-shop": { name: "Pawn Shop", side: "left" },
+  "coffee-shop": { name: "Coffee Shop", side: "right" },
+  gym: { name: "Gym", side: "below" },
 };
 
 const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };

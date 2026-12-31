@@ -665,7 +665,7 @@ export function buildCityWorld() {
     turntableTargets: plaza.interactive,
     originMonument: spaces.originMonument,
     originCube: spaces.originCube,
-    steam: spaces.steam,
+    ovenGlow: spaces.ovenGlow,
     roofs: placed.roofs,
     stationCanopy: spaces.stationCanopy,
     clubLights: spaces.clubLights,

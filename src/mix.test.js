@@ -38,7 +38,7 @@ for (const s of builtSpaces) {
 test("each space loop steps on its own sixteenth-note clock", () => {
   assert.equal(loopStepSeconds(120), 0.125);
   assert.ok(Math.abs(loopStepSeconds(98) - 60 / 98 / 4) < 1e-12);
-  assert.deepEqual(builtSpaces.map((s) => s.bpm), [98, 108, 120, 120, 120, 98, 98, 108]);
+  assert.deepEqual(builtSpaces.map((s) => s.bpm), [98, 108, 120, 120, 120, 98, 98, 108, 98, 120]);
 });
 
 test("equal-power crossfade keeps constant energy for every t", () => {
