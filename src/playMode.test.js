@@ -7,6 +7,7 @@ import {
   isNoteInScale,
   getInstrumentPads,
   quantizeTime,
+  liveTriggerTime,
   findNearbyStage,
   limitPeakDb,
   createPlayModeController,
@@ -94,5 +95,15 @@ test("Phase 15: findNearbyStage detects stages and shortcutSections includes Pla
   assert.equal(findNearbyStage(0, 0, stages), null);
   const sections = shortcutSections({ isMac: true, touch: false });
   assert.ok(sections.some((s) => s.title === "Play mode"), "Play mode section must appear in shortcutSections");
+});
+
+test("Phase 15 latency fix: live play uses immediate zero-quantize trigger (no Tone.now lookAhead)", async () => {
+  const fs = await import("node:fs");
+  assert.equal(liveTriggerTime(12.345), 12.345, "liveTriggerTime adds zero delay");
+  const engineSrc = fs.readFileSync(new URL("./audio/engine.js", import.meta.url), "utf8");
+  const fnBody = engineSrc.slice(engineSrc.indexOf("export function triggerPlayHit"));
+  assert.ok(fnBody.includes("Tone.immediate()"), "triggerPlayHit must schedule with Tone.immediate()");
+  assert.ok(!fnBody.includes("quantizeTime("), "triggerPlayHit must not quantize live hits");
+  assert.ok(!fnBody.includes("Tone.now()"), "triggerPlayHit must not add Tone.now() lookAhead");
 });
 

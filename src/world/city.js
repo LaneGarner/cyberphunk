@@ -99,7 +99,7 @@ export const STAGE_GEAR = {
     { kind: "amp-head-cab", x: -3.6, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
   ],
   drums: [
-    { kind: "drum-kit", x: -2.4, z: 3.6, rot: 0.2, w: 8.2, d: 3.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
+    { kind: "drum-kit", x: -0.6, z: 2.25, rot: 0.2, w: 7.8, d: 2.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
   ],
   keys: [
     { kind: "electric-piano", x: -2.0, z: -3.2, rot: 0.42, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },

@@ -33,6 +33,11 @@ export function quantizeTime(nowSec, bpm = 104, maxWaitSec = 0.045) {
   return wait > 0 && wait <= maxWaitSec ? nextGrid : nowSec;
 }
 
+// Live play triggers immediately with zero lookAhead or quantization wait.
+export function liveTriggerTime(immediateSec) {
+  return immediateSec;
+}
+
 const PADS_BY_STAGE = {
   guitar: {
     notes: [
