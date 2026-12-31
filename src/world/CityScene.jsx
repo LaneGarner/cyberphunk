@@ -6,7 +6,8 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
+import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors, VINYL_RADIUS, VINYL_TOP } from "./city.js";
+import { carryOnPlatform, carryTarget, platformDt } from "./movingPlatform.js";
 import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { createQualityScaler } from "./qualityScaler.js";
@@ -33,6 +34,7 @@ import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
+import { prefersFollowCamera, prefersFirstPerson } from "./view.js";
 import { intro } from "./intro.js";
 import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageBand, playerConfig } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
@@ -307,6 +309,7 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, ena
   return null;
 }
 
+const VINYL_PLATFORM = { x: 0, y: VINYL_TOP, z: 0, radius: VINYL_RADIUS };
 const DECK_VIEW = { minX: STATION.deck.minX - 0.3, maxX: STATION.deck.maxX + 0.3, minZ: STATION.deck.minZ - 0.3, maxZ: STATION.deck.maxZ + 0.3 };
 
 function approach(current, target, rate, dt) {
@@ -822,6 +825,31 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     level.current = rig.state;
   }, [shot, rig.api, rig.state]);
 
+  // Advance the record before the figure's own movement, so both stay in sync.
+  useFrame((_, rawDelta) => {
+    if (!activeRef.current) return;
+    const a = anim.current;
+    const dt = platformDt(rawDelta);
+    // Giant vinyl: steady slow spin while playing, smooth deceleration to a full stop when paused.
+    const spinTarget = paused ? 0 : reducedMotion ? turntable.reducedMotionSpin : turntable.playingSpin;
+    a.spin = approach(a.spin, spinTarget, paused ? 0.8 : 0.6, dt);
+    if (a.spin < 0.0005 && paused) a.spin = 0;
+    const delta = -a.spin * dt;
+    world.disc.rotation.y += delta;
+    if (!trainRidingRef.current) {
+      const carried = carryOnPlatform(rig.state, VINYL_PLATFORM, delta, {
+        rotateCamera: prefersFollowCamera() || prefersFirstPerson(),
+      });
+      if (carried) {
+        carryTarget(input.target, VINYL_PLATFORM, delta);
+        if (cityRides.activeSpec) {
+          const f = rig.state.facing;
+          rig.state._prevRideFacing = (rig.state._prevRideFacing ?? f - delta) + delta;
+        }
+      }
+    }
+  }, -0.5);
+
   useFrame((frameState, rawDelta) => {
     if (!activeRef.current) return;
     const { camera, gl } = frameState;
@@ -938,12 +966,6 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const p = rig.state.pos;
     // Shots and the pre-launch view never trigger walk-on interactions.
     const frozen = Boolean(rig.state.shot) || !input.enabled;
-
-    // Giant vinyl: steady slow spin while playing, smooth deceleration to a full stop when paused.
-    const spinTarget = paused ? 0 : reducedMotion ? turntable.reducedMotionSpin : turntable.playingSpin;
-    a.spin = approach(a.spin, spinTarget, paused ? 0.8 : 0.6, dt);
-    if (a.spin < 0.0005 && paused) a.spin = 0;
-    world.disc.rotation.y -= a.spin * dt;
 
     // Tonearm: lift then swing out on pause; swing in then lower on play.
     const liftedEnough = a.lift < TONEARM.restingLift * 0.6;
