@@ -235,7 +235,7 @@ export function buildShell(slug) {
   const group = new THREE.Group();
   group.name = `${slug}-shell`;
   const style = spec?.style ?? "brick";
-  const skin = SKIN[style];
+  const skin = SKIN[style] ?? "brick";
   const K = getBuildingKit();
   const B = new Buckets(K);
   const roofMat = new THREE.MeshStandardMaterial({ color: "#2e2426", roughness: 0.82, metalness: 0.1 });

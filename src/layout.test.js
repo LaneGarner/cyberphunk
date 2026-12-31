@@ -123,7 +123,7 @@ test("every block is bounded by streets on all four sides, and blocks never touc
 test("no building footprint or collider touches the central stage and record square", () => {
   for (const b of [...towerBoxes, ...spaceEntries.map(([, e]) => e)]) assert.ok(!overlaps(b, CENTRAL_SQUARE), `building at ${at(b)} in the square`);
   for (const b of buildingAABBs) {
-    if (b === TONEARM_BOX || stageGearColliders.includes(b)) continue;
+    if (b === TONEARM_BOX || stageGearColliders.includes(b) || b.kind === "lamp") continue;
     assert.ok(!overlaps(b, CENTRAL_SQUARE), `collider at ${at(b)} (h ${b.height.toFixed(1)}) in the square`);
   }
   // The square holds the four stages and the record; every avenue runs into it.
@@ -154,7 +154,7 @@ test("buildings stand on the blocks, off the streets, mixing skyscrapers with lo
     const selfTall = s.slug === "coffee-shop" ? 1 : 0;
     assert.ok(near.length + selfTall >= 2, `${s.slug} has ${near.length} skyscrapers nearby`);
   }
-  for (const [x, z] of lampSpots()) assert.ok(!solidAt(x, z, 0), `lamp at ${x.toFixed(1)},${z.toFixed(1)} inside something solid`);
+  for (const [x, z] of lampSpots()) assert.ok(!buildingAABBs.some((b) => b.kind !== "lamp" && b.height > 0 && (b.minY == null || b.minY <= 0) && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ), `lamp at ${x.toFixed(1)},${z.toFixed(1)} inside something solid`);
   for (const [x, z] of PARK_TREES) assert.ok(PARKS.some((p) => x > p.minX && x < p.maxX && z > p.minZ && z < p.maxZ));
 });
 
@@ -604,7 +604,7 @@ test("waterways: Greenbelt along the top edge, River Walk west toward +z, a narr
       for (const o of planOverhangs(t.plan)) assert.ok(!overlaps(o, w), `overhang of ${at(t.box)} over a waterway`);
     }
     for (const [slug, b] of spaceEntries) assert.ok(!overlaps(b, w), `${slug} on a waterway`);
-    for (const b of buildingAABBs) { if (!b.water) assert.ok(!overlaps(b, w), `collider at ${at(b)} in a waterway corridor`); }
+    for (const b of buildingAABBs) { if (!b.water && !b.waterway && b.kind !== "lamp") assert.ok(!overlaps(b, w), `collider at ${at(b)} in a waterway corridor`); }
   }
   // Where the corridors pass streets they go under bridges, never across the ring road.
   assert.ok(reservedSite("creek").bridges.length >= 4 && reservedSite("greenbelt").bridges.length >= 4);

@@ -439,7 +439,10 @@ function buildPizzeria() {
   const fr = PIZZERIA_FURNITURE.fridge;
   boxBetween(grp, steel, fr.minX, fr.maxX, 0, fr.height, fr.minZ, fr.maxZ);
   addMesh(grp, new THREE.PlaneGeometry(fr.maxZ - fr.minZ - 0.3, 1.6), glowMat("#f0d8b8", 0.55), [fr.minX - 0.02, 1.2, (fr.minZ + fr.maxZ) / 2], [0, -Math.PI / 2, 0], false);
-  pottedPalm(grp, -40.2, 0, 21.6, 0.95);
+  const palm = pottedPalm(brick, darkWood, new THREE.MeshStandardMaterial({ color: '#3c6e42', roughness: 0.8 }));
+  palm.position.set(-40.2, 0, 21.6);
+  palm.scale.setScalar(0.95);
+  grp.add(palm);
 
   // Cozy booths along west and east walls (3 per side)
   const buildBoothRow = (boxB, dir) => {

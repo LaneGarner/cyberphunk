@@ -7,6 +7,21 @@ export function resolveCircle(p, radius, boxes, stepHeight) {
     const b = boxes[i];
     if (b.height <= p.y + stepHeight) continue;
     if (b.minY != null && p.y + stepHeight < b.minY) continue;
+    if (b.shape === "cylinder") {
+      const dx = p.x - b.x;
+      const dz = p.z - b.z;
+      const minDist = radius + b.radius;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minDist * minDist) continue;
+      if (d2 > 1e-8) {
+        const d = Math.sqrt(d2);
+        p.x = b.x + (dx / d) * minDist;
+        p.z = b.z + (dz / d) * minDist;
+      } else {
+        p.x = b.x + minDist;
+      }
+      continue;
+    }
     const cx = Math.max(b.minX, Math.min(p.x, b.maxX));
     const cz = Math.max(b.minZ, Math.min(p.z, b.maxZ));
     const dx = p.x - cx;

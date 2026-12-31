@@ -9,6 +9,7 @@ const RW = reservedSite("river-walk").parts;
 
 export const GREENBELT_BRIDGE = { minX: -3.5, maxX: 3.5, minZ: -140.2, maxZ: -130.8, deckY: 0.45 };
 
+const cyl = (x, z, radius, height) => ({ shape: "cylinder", waterway: true, x, z, radius, height, minX: x - radius, maxX: x + radius, minZ: z - radius, maxZ: z + radius });
 const aabb = (minX, maxX, minZ, maxZ, height, water = false) =>
   water ? { minX, maxX, minZ, maxZ, height, water: true } : { minX, maxX, minZ, maxZ, height };
 
@@ -39,14 +40,23 @@ const creekBridgeCuts = (reservedSite("creek").bridges ?? []).map((id) => {
   return [r.minZ, r.maxZ];
 });
 
+const rwPoleCols = [];
+for (let x = RW.walk.minX + 10; x <= RW.walk.maxX - 8; x += 18) rwPoleCols.push(cyl(x, RW.walk.minZ + 0.58, 0.16, 4.0));
+const gbTreeCols = [];
+for (let x = GB.woods.minX + 14; x <= GB.woods.maxX - 14; x += 20) { if (Math.abs(x) >= 9) gbTreeCols.push(cyl(x, GB.woods.minZ + 2.4, 0.42, 4.5)); }
+const gbLedgeCols = [];
+for (let x = GB.woods.minX + 12; x <= GB.woods.maxX - 12; x += 22) { if (Math.abs(x) >= 10) gbLedgeCols.push({ ...aabb(x - 4.5, x + 4.5, GB.woods.maxZ - 1.6, GB.woods.maxZ + 0.2, 0.7), waterway: true }); }
 export const RIVER_WALK_COLLIDERS = [
+  ...rwPoleCols,
   aabb(RW.water.minX, RW.water.maxX, RW.water.minZ, RW.water.maxZ, 1.4, true),
   ...splitIntervals(CREEK.minZ, CREEK.maxZ, creekBridgeCuts).map(([z0, z1]) => aabb(CREEK.minX, CREEK.maxX, z0, z1, 1.4, true)),
 ];
 
-export const GREENBELT_COLLIDERS = splitIntervals(GB.water.minX, GB.water.maxX, gbBridgeCuts).map(([x0, x1]) =>
-  aabb(x0, x1, GB.water.minZ, GB.water.maxZ, 1.4, true)
-);
+export const GREENBELT_COLLIDERS = [
+  ...gbTreeCols,
+  ...gbLedgeCols,
+  ...splitIntervals(GB.water.minX, GB.water.maxX, gbBridgeCuts).map(([x0, x1]) => aabb(x0, x1, GB.water.minZ, GB.water.maxZ, 1.4, true)),
+];
 
 /** Footbridge deck height over the Greenbelt creek. */
 export function greenbeltGround(x, z) {
@@ -115,11 +125,13 @@ export function buildRiverWalk() {
   const reedGeo = new THREE.CylinderGeometry(0.05, 0.08, 1.35, 5);
   for (let x = RW.bank.minX + 8; x <= RW.bank.maxX - 8; x += 11) {
     const r = new THREE.Mesh(reedGeo, reedMat);
+    r.userData.nonSolid = true;
     r.position.set(x, 0.65, RW.bank.minZ + 0.45);
     grp.add(r);
   }
   for (let z = CREEK.minZ + 12; z <= CREEK.maxZ - 12; z += 18) {
     const r = new THREE.Mesh(reedGeo, reedMat);
+    r.userData.nonSolid = true;
     r.position.set(CREEK.maxX + 0.35, 0.65, z);
     grp.add(r);
   }
@@ -181,9 +193,9 @@ export function buildGreenbelt() {
 
   // Walkable wooden footbridge spanning the Greenbelt creek at x = -3.5..3.5
   const br = GREENBELT_BRIDGE;
-  addBox(bridgeWood, br.minX, br.maxX, br.deckY - 0.14, br.deckY, br.minZ, br.maxZ);
-  addBox(bridgeWood, br.minX, br.minX + 0.16, br.deckY, br.deckY + 0.95, br.minZ, br.maxZ);
-  addBox(bridgeWood, br.maxX - 0.16, br.maxX, br.deckY, br.deckY + 0.95, br.minZ, br.maxZ);
+  addBox(bridgeWood, br.minX, br.maxX, br.deckY - 0.14, br.deckY, br.minZ, br.maxZ).userData.nonSolid = true;
+  addBox(bridgeWood, br.minX, br.minX + 0.16, br.deckY, br.deckY + 0.95, br.minZ, br.maxZ).userData.nonSolid = true;
+  addBox(bridgeWood, br.maxX - 0.16, br.maxX, br.deckY, br.deckY + 0.95, br.minZ, br.maxZ).userData.nonSolid = true;
 
   // Upstream paddleboard dock
   addBox(bridgeWood, -24, -18, 0.04, 0.18, GB.water.maxZ - 1.6, GB.water.maxZ + 0.6);

@@ -206,7 +206,10 @@ export const streetPropColliders = furnitureColliders(streetProps);
 const baseAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
 
 /** Every solid footprint in the city for player slide collision (includes stage gear and stands). */
-export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS];
+const poleAndTrunkCylinders = [
+  ...lampSpots().map(([x, z]) => ({ shape: "cylinder", kind: "lamp", x, z, radius: 0.18, height: 5.5, minX: x - 0.18, maxX: x + 0.18, minZ: z - 0.18, maxZ: z + 0.18 })),
+];
+export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS, ...poleAndTrunkCylinders];
 
 /** Camera clamping keeps small stage gear colliders separate so props do not snap the camera. */
 export const cameraAABBs = baseAABBs;

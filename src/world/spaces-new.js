@@ -656,6 +656,9 @@ function buildGym(M) {
 
 
 // ============================================================================
+function addBox(B, mat, x0, x1, y0, y1, z0, z1) {
+  B.add(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]);
+}
 // PHASE 8: LIBRARY, JUICE BAR, FARMER'S MARKET, VEGETABLE GARDEN
 // ============================================================================
 
@@ -1077,7 +1080,7 @@ export const NEW_SPACES = {
       height: JUICE.height,
       wall: JUICE.wall,
       door: { side: "maxX", from: JUICE.doorMinZ, to: JUICE.doorMaxZ, height: JUICE.doorHeight },
-      style: "glass",
+      style: "concrete",
     },
     build: buildJuiceBar,
   },
