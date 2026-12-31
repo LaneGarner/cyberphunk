@@ -222,7 +222,8 @@ function PlaceButton({ target, current, layout, onPick }) {
       prefetchDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
     }, 150);
   };
-  const side = layout?.side ?? target.side;
+  const rawSide = layout?.side ?? target.side;
+  const side = rawSide === "top" ? "above" : rawSide === "bottom" ? "below" : rawSide;
   const hidden = Boolean(layout?.hidden);
   const style = { left: `${left}%`, top: `${top}%` };
   if (target.kind === "stage") {
