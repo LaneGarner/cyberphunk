@@ -1,4 +1,7 @@
 import { PADDLE_ROUTE, reservedSite } from "./cityLayout.js";
+import { triggerJump } from "./motion.js";
+import { RIDE_FIT } from "./vehicles.js";
+import { currentAt, driftWithCurrent } from "./waterway.js";
 
 // Shared ride system used by Phase 10 (paddleboard) and Phase 11 (scooter, e-bike).
 // Pure state + geometry helpers so tests can verify mount, travel, water bounds, and dismount.
@@ -18,7 +21,8 @@ export const RIDE_SPECS = {
     label: "scooter",
     waterOnly: false,
     speeds: [10, 16, 22],
-    hopEnabled: false,
+    hopEnabled: true,
+    hopVy: 5.6,
     mountDist: 3.4,
     deckY: 0.28,
     accel: 9.0,
@@ -29,13 +33,52 @@ export const RIDE_SPECS = {
     label: "e-bike",
     waterOnly: false,
     speeds: [14, 26, 42],
-    hopEnabled: false,
+    hopEnabled: true,
+    hopVy: 6.0,
     mountDist: 3.4,
     deckY: 0.42,
     accel: 8.5,
     leanMax: 0.3,
   },
 };
+
+/**
+ * Bunny hop on the e-bike or scooter (Space / touch jump): one short grounded hop that keeps
+ * the forward momentum. No mid-air boosts and no hold-to-fly while riding.
+ */
+export function rideHop(jump, spec, vx = 0, vz = 0) {
+  if (!spec?.hopEnabled || jump.air) return false;
+  triggerJump(jump, vx, vz, { vy: spec.hopVy });
+  jump.rideHop = true;
+  jump.airSpeedMult = 1;
+  return true;
+}
+
+/**
+ * Where Dude and the ride mesh sit while riding `kind` with Dude's ground at groundY:
+ * figureY is Dude's base (on the saddle or deck), meshY the ride's origin, and seatZ how far
+ * the seat sits behind (negative) or ahead of the ride's centre along its heading.
+ */
+export function riderPose(kind, groundY = 0) {
+  const fit = RIDE_FIT[kind];
+  if (!fit) return { figureY: groundY, meshY: groundY, seatZ: 0 };
+  const meshY = fit.meshY ?? groundY;
+  return { figureY: meshY + fit.seatY, meshY, seatZ: fit.seatZ };
+}
+
+/** Ride mesh origin [x, z] so the seat lies under Dude at (x, z) facing `yaw`. */
+export function rideMeshOrigin(kind, x, z, yaw) {
+  const seatZ = RIDE_FIT[kind]?.seatZ ?? 0;
+  return [x - Math.sin(yaw) * seatZ, z - Math.cos(yaw) * seatZ];
+}
+
+/** Paddleboard drift: the river / creek current carries the board, kept inside the water. */
+export function paddleDrift(x, z, dt) {
+  const c = currentAt(x, z);
+  if (!c.vx && !c.vz) return [x, z];
+  const [dx, dz] = driftWithCurrent(x, z, dt);
+  return clampToPaddleWater(dx, dz, 0.7);
+}
 
 export const WATER_DOCKS = [
   // Boardwalk dock on the south river

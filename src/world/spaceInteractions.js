@@ -114,12 +114,23 @@ export function createSpaceInteractions() {
       }
       return null;
     },
+    /**
+     * Leaving a space or area cancels whatever was going on there (records picked or playing,
+     * pour-over, pizza, tacos, a set of weights). Instruments are not touched: play mode
+     * carries on wherever Dude goes. Returns { kind, cancelled: [...] } or null.
+     */
     onLeavePlace(prevPlace) {
-      if (prevPlace === "record-shop" && playingRecord) {
-        playingRecord = null;
-        return { kind: "turntable-stop" };
+      const cancelled = [];
+      if (prevPlace === "record-shop") {
+        if (playingRecord) { playingRecord = null; cancelled.push("turntable"); }
+        if (carriedRecord) { carriedRecord = null; vinylIndex = -1; cancelled.push("record"); }
       }
-      return null;
+      if (prevPlace === "coffee-shop" && coffeePouring) { coffeePouring = false; cancelled.push("coffee"); }
+      if (prevPlace === "pizzeria" && pizzaBaking) { pizzaBaking = false; cancelled.push("pizza"); }
+      if (prevPlace === "taco-truck" && tacoPrepping) { tacoPrepping = false; cancelled.push("taco"); }
+      if (prevPlace === "gym" && gymLifting) { gymLifting = false; cancelled.push("gym"); }
+      if (!cancelled.length) return null;
+      return { kind: cancelled.includes("turntable") ? "turntable-stop" : "activity-cancel", cancelled };
     },
     get vinylIndex() { return vinylIndex; },
     finishPizza() { if (pizzaBaking) { pizzaBaking = false; pizzaCount += 1; } return pizzaCount; },
@@ -134,4 +145,16 @@ export function createSpaceInteractions() {
     get playingRecord() { return playingRecord; },
     get coffeesPoured() { return coffeesPoured; },
   };
+}
+
+/**
+ * Everything tied to an area stops when Dude leaves it: the space's own activity and the
+ * basketball (dropped back on its court). A held or selected instrument (play mode) is left
+ * alone so it stays playable anywhere. Returns the list of cancelled activities.
+ */
+export function leaveAreaActivities({ place, interactions, basketball = null, x = 0, z = 0 }) {
+  const left = interactions?.onLeavePlace(place);
+  const cancelled = [...(left?.cancelled ?? [])];
+  if (basketball?.leaveCourtIfAway?.(x, z)) cancelled.push("basketball");
+  return cancelled;
 }

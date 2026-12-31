@@ -39,8 +39,9 @@ export const COMMAND_KEYS = {
   back: { keys: ["Escape"] },
 };
 
-// Esc closes the topmost layer: the map or menu first, then play mode.
-export const ESCAPE_PRIORITY = { map: 30, menu: 30, play: 10 };
+// Esc, strictly in this order: leave play mode, then close an open menu, dialog or map,
+// then step out of a space back onto the street at its entrance.
+export const ESCAPE_PRIORITY = { play: 40, map: 30, menu: 30, dialog: 30, space: 10 };
 
 // E context actions, highest priority first. Zoom in is the fallback when none applies.
 export const CONTEXT_PRIORITY = { shoot: 40, ride: 30, play: 20 };
@@ -410,6 +411,7 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     { label: "Ultra speed (hold while walking)", ways: [{ keys: [cmd, run[0]], join: "+" }] },
     { label: "Jump and fly (tap faster to climb; after 7 taps, hold to cruise-fly)", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },
     { label: "Drop faster while airborne (hold)", ways: [{ keys: [L(FAST_DROP_KEY)], join: "+" }] },
+    { label: "Hop while riding the e-bike or scooter", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },
     { label: "Zoom in (third person)", ways: [...chordsOf(HELD_KEYS.zoomIn), { keys: [cmd, L(HELD_KEYS.zoomIn[0])], join: "+" }] },
     { label: "Zoom out (third person)", ways: [...chordsOf(HELD_KEYS.zoomOut), { keys: [cmd, L(HELD_KEYS.zoomOut[0])], join: "+" }] },
     { label: "Action: ride, play an instrument, interact or shoot (otherwise zoom in)", ways: [{ keys: [L(CONTEXT_KEY)], join: "+" }] },
@@ -419,7 +421,7 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
     map: "Open or close the city map",
     menu: "Open or close the menu",
     shortcuts: "Show keyboard shortcuts",
-    back: "Close the map or menu, then leave play mode",
+    back: "Leave play mode, then close a menu, dialog or map, then return to the street from a space",
   };
   for (const name of Object.keys(COMMAND_KEYS)) {
     if (commands.includes(name)) keyboard.push({ label: commandRows[name] ?? name, ways: commandWays(name) });

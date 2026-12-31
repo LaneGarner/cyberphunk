@@ -108,11 +108,24 @@ function overBox(b, x, z, radius) {
   return x >= b.minX - radius * 0.45 && x <= b.maxX + radius * 0.45 && z >= b.minZ - radius * 0.45 && z <= b.maxZ + radius * 0.45;
 }
 
+/** Jump taps after which flying up inside a space passes out through its ceiling and roof. */
+export const ROOF_PASS_TAPS = 7;
+
+/** True once enough taps are in to fly up through space ceilings (below that they stay solid). */
+export const canPassRoofs = (jump) => Boolean(jump?.air && !jump.rideHop && (jump.boosts ?? 0) >= ROOF_PASS_TAPS);
+
+/** True when feet at y are up through the ceiling of `place` (out on or above its roof). */
+export function aboveCeiling(place, y, ceilings) {
+  const c = place ? ceilings?.[place] : null;
+  return c != null && Number.isFinite(y) && y >= c - 0.05;
+}
+
 /**
  * Swept vertical contact between previous feet y and next feet y.
- * Falling onto a top lands on it. Rising into a ceiling underside stops the head.
+ * Falling onto a top lands on it. Rising into a ceiling underside stops the head, except
+ * walkable roof slabs when `passRoofs` (7+ taps of flight): those let the figure fly out.
  */
-export function sweepVertical(x, z, prevY, nextY, boxes, radius = 0.45, figureHeight = FIGURE_HEIGHT) {
+export function sweepVertical(x, z, prevY, nextY, boxes, radius = 0.45, figureHeight = FIGURE_HEIGHT, { passRoofs = false } = {}) {
   let y = nextY;
   let landed = false;
   let hitCeiling = false;
@@ -127,7 +140,7 @@ export function sweepVertical(x, z, prevY, nextY, boxes, radius = 0.45, figureHe
           landed = true;
         }
       }
-    } else if (b.minY != null) {
+    } else if (b.minY != null && !(passRoofs && b.roof)) {
       const head0 = prevY + figureHeight;
       const head1 = nextY + figureHeight;
       if (head0 <= b.minY + 0.02 && head1 >= b.minY && prevY < b.minY) {

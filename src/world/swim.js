@@ -1,5 +1,6 @@
 import { CREEK, RIVER_WEST, RIVER_SOUTH, PIER_LOT, FOUNTAINS, FOUNTAIN_WALL, reservedSite, runsBetweenStreets } from "./cityLayout.js";
 import { POOL_WATER, POOL_ROOF_Y } from "./rooftopPool.js";
+import { driftWithCurrent } from "./waterway.js";
 
 // Phase 4: Unified water volume registry and swimming/wading physics.
 // Every body of water in the city is enterable: the edge river (south and west), the
@@ -63,4 +64,15 @@ export function swimPose(vol, time, { running = false, reducedMotion = false } =
   const y = vol.surfaceY - (isSwim ? SWIM_SUBMERGE : WADE_SUBMERGE) + bob;
   const speedScale = isSwim ? (running ? SWIM_RUN_FACTOR : SWIM_SPEED_FACTOR) : WADE_SPEED_FACTOR;
   return { y, speedScale, mode: vol.mode, volume: vol };
+}
+
+const CURRENT_KINDS = new Set(["river", "creek", "greenbelt"]);
+
+/**
+ * Swimming in the river, creek or swimming hole gently carries Dude downstream (easy to swim
+ * against); still water (pool, fountains, open harbor) does not move him.
+ */
+export function swimDrift(vol, x, z, dt) {
+  if (!vol || vol.mode !== "swim" || !CURRENT_KINDS.has(vol.kind)) return [x, z];
+  return driftWithCurrent(x, z, dt);
 }

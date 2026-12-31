@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { input, pollKeys, consumeJump, disarmHop, queueTouchJump, setTouchJumpHold, setTouchFastDrop } from "./input.js";
+import { input, pollKeys, consumeJump, disarmHop, queueTouchJump, setTouchJumpHold, setTouchFastDrop, steerX } from "./input.js";
 import { hitsFigureTap } from "./tapJump.js";
 import { boxAt, springArmTarget, stepSpringArm, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
 import {
@@ -24,6 +24,11 @@ import {
   stepTapSpeed,
   clickWalkFraction,
   stickSpeedForMagnitude,
+  createFlight,
+  stepFlight,
+  stepFlightCamera,
+  FLIGHT,
+  TURN_TUNING,
 } from "./motion.js";
 import { intro, introProgress, flightCamera, FLIGHT_START } from "./intro.js";
 import {
@@ -48,9 +53,12 @@ import {
 } from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
 import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
-import { clampToPaddleWater } from "./rides.js";
-import { supportHeightAt, sweepVertical } from "./collision.js";
-import { waterAt, swimPose } from "./swim.js";
+import { clampToPaddleWater, rideHop, riderPose, paddleDrift } from "./rides.js";
+import { supportHeightAt, sweepVertical, canPassRoofs } from "./collision.js";
+import { waterAt, swimPose, swimDrift } from "./swim.js";
+
+// Riding the e-bike or scooter, the camera sits a little further back to frame Dude and the ride.
+const RIDE_CAMERA_PULL = 1.12;
 
 const clamp = THREE.MathUtils.clamp;
 
@@ -168,6 +176,11 @@ export function usePlayerRig({
       speed: 0,
       vx: 0,
       vz: 0,
+      platformVX: 0,
+      platformVZ: 0,
+      flight: null,
+      camPull: 1,
+      riderLift: 0,
       hop: createHop(),
       jump: createJump(),
       turn: createTurnState(),
@@ -453,17 +466,19 @@ export function usePlayerRig({
       let speedFrac = 0;
       if (k.has("forward")) inZ -= 1;
       if (k.has("back")) inZ += 1;
-      const keyTurn = (k.has("right") ? 1 : 0) - (k.has("left") ? 1 : 0);
-      // In follow-camera mode, Left/Right smoothly steer yaw & heading instead of snapping 90°.
+      const keyTurn = steerX((k.has("right") ? 1 : 0) - (k.has("left") ? 1 : 0));
+      const rideSpec = rides?.activeSpec ?? null;
+      const flying = !rideSpec && jump.air && !state.inWater;
+      // In follow-camera mode, Left/Right smoothly steer yaw & heading instead of snapping 90°
+      // (at the gentler air turn rate while flying).
       const steerTurn = !firstPerson && prefersFollowCamera() && keyTurn !== 0;
-      const dYaw = stepTurn(state.turn, !firstPerson && prefersFollowCamera() ? keyTurn : 0, dt, { reducedMotion });
+      const dYaw = stepTurn(state.turn, !firstPerson && prefersFollowCamera() ? keyTurn : 0, dt, { reducedMotion }) * (flying ? FLIGHT.turnRate / TURN_TUNING.maxRate : 1);
       if (dYaw !== 0) {
         state.tYaw -= dYaw;
         state.yaw -= dYaw * (reducedMotion ? 1 : 0.65);
       }
       if (!steerTurn) {
-        if (k.has("left")) inX -= 1;
-        if (k.has("right")) inX += 1;
+        inX = keyTurn;
       } else if (inZ === 0) {
         // Turning in place with Left/Right still gently turns the figure to face the new heading.
         state.facing += wrapAngle(facingForYaw(state.tYaw) - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 8));
@@ -474,18 +489,30 @@ export function usePlayerRig({
       const stickMag = input.stick.mag || Math.hypot(input.stick.x, input.stick.y);
       let stickActive = false;
       if (speedFrac === 0 && stickMag > 0.08) {
-        inX = input.stick.x;
+        inX = steerX(input.stick.x);
         inZ = input.stick.y;
         stickActive = true;
         speedFrac = stickSpeedForMagnitude(stickMag, walkFrac, { runSpeed, ultraSpeed: playerConfig.ultraSpeed ?? 36 }) / runSpeed;
       }
 
-      const rideSpec = rides?.activeSpec ?? null;
       const jumpCount = consumeJump();
-      if (jumpCount > 0 && !rideSpec) {
+      let launchVX = state.vx;
+      let launchVZ = state.vz;
+      if (jumpCount > 0 && rideSpec) {
+        // E-bike / scooter: one short bunny hop from the ground, no boosts, no hold-to-fly.
+        if (!rideSpec.waterOnly) rideHop(jump, rideSpec, state.vx, state.vz);
+      } else if (jumpCount > 0) {
         if (state.inWater) p.y = Math.max(p.y, state.inWater.surfaceY + 0.15);
-        for (let ji = 0; ji < jumpCount; ji++) triggerJump(jump, state.vx, state.vz, { vy: JUMP_VY });
+        if (!jump.air) {
+          // Leaving a moving platform (the spinning record) keeps its surface velocity.
+          launchVX += state.platformVX || 0;
+          launchVZ += state.platformVZ || 0;
+        }
+        for (let ji = 0; ji < jumpCount; ji++) triggerJump(jump, launchVX, launchVZ, { vy: JUMP_VY });
       }
+      const flyingNow = !rideSpec && jump.air && !state.inWater;
+      if (flyingNow && !state.flight) state.flight = createFlight(launchVX, launchVZ);
+      else if (!flyingNow) state.flight = null;
 
       let dx = 0;
       let dz = 0;
@@ -515,7 +542,22 @@ export function usePlayerRig({
       let sx = 0;
       let sz = 0;
       let step = 0;
-      if (len > 0) {
+      if (state.flight) {
+        // Flight handling: steady cruise (boost on run), gliding momentum, banked turns.
+        const steering = len > 0;
+        const throttle = !steering ? 0 : stickActive ? Math.min(1, stickMag / 0.9) : 1;
+        const fv = stepFlight(state.flight, {
+          dirX: steering ? dx / len : 0,
+          dirZ: steering ? dz / len : 0,
+          throttle,
+          boost: k.has("run"),
+          dt,
+          reducedMotion,
+        });
+        sx = fv.vx * dt;
+        sz = fv.vz * dt;
+        if (fromTarget && len < 1) input.target = null;
+      } else if (len > 0) {
         const waterScale = state.inWater ? (state.inWater.mode === "swim" ? (k.has("run") ? 0.84 : 0.58) : 0.78) : 1;
         const airMult = !rideSpec && jump.air ? (jump.airSpeedMult || 1) : 1;
         const activeSpeed = rideSpec
@@ -567,7 +609,9 @@ export function usePlayerRig({
           jump.carryX = vx;
           jump.carryZ = vz;
         }
-        if (fromTarget && (step >= len || Math.hypot(vx, vz) < 0.2 * speedFrac * runSpeed)) input.target = null;
+        // Walls and roofs a flight runs into take its speed away (no pushing on at cruise).
+        if (state.flight) state.flight.speed = Math.min(state.flight.speed, Math.hypot(vx, vz) + 0.5);
+        if (!state.flight && fromTarget && (step >= len || Math.hypot(vx, vz) < 0.2 * speedFrac * runSpeed)) input.target = null;
       }
     }
     state.vx = vx;
@@ -584,6 +628,12 @@ export function usePlayerRig({
       p.y = g;
     } else if (rideSpecNow?.waterOnly) {
       state.jump = createJump();
+      if (input.enabled) {
+        // The river and creek current carries the board downstream; easy to paddle against.
+        const [wx, wz] = paddleDrift(p.x, p.z, dt);
+        p.x = wx;
+        p.z = wz;
+      }
       state.groundY = rideSpecNow.deckY;
       p.y += (state.groundY - p.y) * Math.min(1, dt * 14);
     } else {
@@ -592,6 +642,12 @@ export function usePlayerRig({
       const wVol = waterAt(p.x, p.y, p.z);
       state.inWater = wVol;
       if (wVol && !jump.air) {
+        if (input.enabled) {
+          // River and creek currents gently pull a swimmer downstream.
+          const [wx, wz] = swimDrift(wVol, p.x, p.z, dt);
+          p.x = wx;
+          p.z = wz;
+        }
         const sp = swimPose(wVol, performance.now() / 1000, { running: input.keys.has("run"), reducedMotion });
         state.groundY = sp.y;
         p.y += (sp.y - p.y) * Math.min(1, dt * 10);
@@ -602,7 +658,8 @@ export function usePlayerRig({
         const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY, holdJump, fastDrop });
         landed = res.landed;
         if (jump.air || res.landed) {
-          const swept = sweepVertical(p.x, p.z, prevY, res.y, colliders, colRadius);
+          // After 7 taps, flying up inside a space passes out through its ceiling and roof.
+          const swept = sweepVertical(p.x, p.z, prevY, res.y, colliders, colRadius, undefined, { passRoofs: canPassRoofs(jump) });
           if (swept.landed && res.y <= swept.y + 0.02) {
             res.y = swept.y;
             res.landed = true;
@@ -638,6 +695,7 @@ export function usePlayerRig({
       }
       hop.air = jump.air;
       hop.vy = jump.vy;
+      if (!jump.air) state.flight = null;
     }
 
     const moving = Math.hypot(vx, vz);
@@ -654,6 +712,8 @@ export function usePlayerRig({
       state._rideLean = (state._rideLean ?? 0) + (targetLean - (state._rideLean ?? 0)) * Math.min(1, dt * 8);
       rides.syncActive(p.x, p.z, state.facing, state._rideLean);
     }
+    // Dude sits on the saddle or stands on the deck, above the ride, not inside it.
+    state.riderLift = rides?.active ? riderPose(rides.activeKind, p.y).figureY - p.y : 0;
     // In first person the figure faces where the eye looks (mini-map arrow, and the view
     // to come back to in third person).
     const wantFacing = firstPerson ? facingForYaw(state.yaw) : moving > 0.2 ? Math.atan2(vx, vz) : null;
@@ -672,8 +732,9 @@ export function usePlayerRig({
     if (figure.current) {
       figure.current.visible = true;
       figure.current.position.copy(p);
-      figure.current.position.y += state.hop.y;
+      figure.current.position.y += state.hop.y + state.riderLift;
       figure.current.rotation.y = state.facing;
+      figure.current.rotation.z = state.flight ? state.flight.bank : 0;
       figure.current.userData.thrusterLevel = jump.air ? (jump.thrusterLevel || 0.25) : 0;
       figure.current.userData.reducedMotion = Boolean(reducedMotion);
       if (!squashBody.current) squashBody.current = figure.current.getObjectByName("squash") ?? null;
@@ -703,6 +764,8 @@ export function usePlayerRig({
     state.pitch += (state.tPitch - state.pitch) * damp;
     state.look += (state.tLook - state.look) * damp;
     state.viewBlend = stepViewBlend(state.viewBlend, firstPerson, dt, reducedMotion);
+    // The camera trails a little further back while flying (and while riding a land ride).
+    state.camPull = stepFlightCamera(state.camPull ?? 1, Boolean(state.flight), dt, reducedMotion);
 
     // Launch intro: the same orbit, flown in from high overhead and landing exactly on this view.
     const flight = intro.phase !== "done" ? flightCamera(introProgress(), state, intro.reduced) : null;
@@ -713,8 +776,9 @@ export function usePlayerRig({
     const portrait = size.width / size.height < 0.9;
     const farFade = 1 - clamp((state.dist - 160) / 140, 0, 1);
     const wide = wideLift ? clamp((state.dist - 20) / 105, 0, 1) * farFade : 0;
-    const headY = p.y + 1.2 * scale;
-    const want = Math.max(CAMERA_MIN_GAP, dist * (portrait ? 1.18 : 1));
+    const headY = p.y + 1.2 * scale + state.riderLift;
+    const ridePull = rides?.active && !rides.activeSpec?.waterOnly ? RIDE_CAMERA_PULL : 1;
+    const want = Math.max(CAMERA_MIN_GAP, dist * (portrait ? 1.18 : 1) * (flight ? 1 : state.camPull * ridePull));
     const cp = Math.cos(pitch);
     const dirX = Math.sin(yaw) * cp;
     const dirY = Math.sin(pitch);

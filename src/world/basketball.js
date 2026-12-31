@@ -1,6 +1,15 @@
 import * as THREE from "three";
 import { COURT } from "./cityLayout.js";
 
+/** Holding or shooting the ball stops once Dude is this far outside the court surface. */
+export const COURT_LEAVE_MARGIN = 3;
+
+/** True when (x, z) has left the half court (its painted pad plus a small margin). */
+export function awayFromCourt(x, z, margin = COURT_LEAVE_MARGIN) {
+  const s = COURT.surface;
+  return x < s.minX - margin || x > s.maxX + margin || z < s.minZ - margin || z > s.maxZ + margin;
+}
+
 // Basketball shooting side game on the east-park half court.
 // Walk into the ball to pick it up; hold E (or the touch shoot button) to charge and release to shoot.
 // No score UI — just rim/backboard/ground physics, net swish glow, and court respawn.
@@ -72,6 +81,13 @@ export function createBasketballGame() {
     get lastShotResult() { return lastShotResult; },
 
     respawn,
+
+    /** Leaving the court with the ball (held or charging) puts it back on the court. */
+    leaveCourtIfAway(x, z) {
+      if (mode !== "held" || !awayFromCourt(x, z)) return false;
+      respawn();
+      return true;
+    },
 
     startCharge() {
       if (mode !== "held") return false;

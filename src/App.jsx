@@ -13,7 +13,8 @@ import { IntroSky } from "./world/IntroSky.jsx";
 import { FrameBudget } from "./world/FrameBudget.jsx";
 import { cappedPixelRatio, isCoarsePointer } from "./world/frameBudget.js";
 import { beginFlight, resetIntro } from "./world/intro.js";
-import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
+import { input, registerEscape, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
+import { ESCAPE_PRIORITY } from "./world/keys.js";
 import { fadeRealmAudio, loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, dropNeedle, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
@@ -183,7 +184,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!creditsOpen) return;
-    return input.on("escape", () => setCreditsOpen(false));
+    return registerEscape({ id: "dialog", priority: ESCAPE_PRIORITY.dialog, available: () => true, run: () => setCreditsOpen(false) });
   }, [creditsOpen]);
   const hintAnchorRef = useRef(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));

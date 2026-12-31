@@ -200,6 +200,7 @@ export function createJump() {
     fastDropping: false,
     thrusterLevel: 0,
     landingGripTimer: 0,
+    rideHop: false,
   };
 }
 
@@ -256,7 +257,7 @@ export function stepJump(jump, y, floorY, dt, { gravity = JUMP_GRAVITY, holdJump
     }
   }
 
-  const holdFlying = Boolean(holdJump && jump.boosts >= HOLD_TO_FLY_TAPS && !fastDrop);
+  const holdFlying = Boolean(holdJump && jump.boosts >= HOLD_TO_FLY_TAPS && !fastDrop && !jump.rideHop);
   const fastDropping = Boolean(fastDrop);
   jump.holdFlying = holdFlying;
   jump.fastDropping = fastDropping;
@@ -287,10 +288,69 @@ export function stepJump(jump, y, floorY, dt, { gravity = JUMP_GRAVITY, holdJump
     jump.holdFlying = false;
     jump.fastDropping = false;
     jump.thrusterLevel = 0;
+    jump.rideHop = false;
     jump.landingGripTimer = 0.28;
     return { y: floorY, landed: true, impactSpeed };
   }
   return { y: nextY, landed: false, impactSpeed: 0 };
+}
+
+// ---------- Flight: gliding momentum, banked turns and a steady cruise ----------
+// While airborne the walk / run / ultra tiers and instant turns give way to flight handling:
+// speed eases toward a steady cruise (boost on the run key), the heading swings toward the
+// wanted direction at an air-tuned rate (wide banked turns), and with no input the figure
+// glides on, slowing only gently. The camera trails a little further back.
+export const FLIGHT = {
+  cruiseSpeed: 17,
+  boostSpeed: 30,
+  accel: 1.7, // 1/s toward the target speed
+  glideDrag: 0.32, // 1/s speed loss with no input
+  turnRate: 1.45, // rad/s at full bank (ground turning snaps instantly)
+  turnGain: 2.4, // heading error -> turn rate
+  turnAccel: 4.5, // 1/s toward the wanted turn rate
+  bankMax: 0.42, // rad of roll at full turn rate
+  cameraPull: 1.22, // camera distance multiplier while flying
+};
+
+const wrapPi = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+export function createFlight(vx = 0, vz = 0) {
+  const speed = Math.hypot(vx, vz);
+  return { heading: speed > 1e-3 ? Math.atan2(vx, vz) : 0, speed, turnVel: 0, bank: 0, vx, vz };
+}
+
+/**
+ * One flight step. `dirX, dirZ` is the wanted travel direction (any length, 0 = no input),
+ * `throttle` 0..1, `boost` the run key. Returns { vx, vz } and updates heading, speed and bank.
+ */
+export function stepFlight(f, { dirX = 0, dirZ = 0, throttle = 0, boost = false, dt, reducedMotion = false }) {
+  const steering = throttle > 0.05 && Math.hypot(dirX, dirZ) > 1e-4;
+  if (steering && f.speed < 0.5) f.heading = Math.atan2(dirX, dirZ);
+  let wantTurn = 0;
+  if (steering) {
+    const err = wrapPi(Math.atan2(dirX, dirZ) - f.heading);
+    wantTurn = Math.max(-FLIGHT.turnRate, Math.min(FLIGHT.turnRate, err * FLIGHT.turnGain));
+  }
+  f.turnVel = reducedMotion ? wantTurn : f.turnVel + (wantTurn - f.turnVel) * (1 - Math.exp(-FLIGHT.turnAccel * dt));
+  f.heading = wrapPi(f.heading + f.turnVel * dt);
+  if (steering) {
+    const target = (boost ? FLIGHT.boostSpeed : FLIGHT.cruiseSpeed) * Math.min(1, throttle);
+    f.speed += (target - f.speed) * (1 - Math.exp(-FLIGHT.accel * dt));
+  } else {
+    f.speed *= Math.exp(-FLIGHT.glideDrag * dt);
+    if (f.speed < 0.05) f.speed = 0;
+  }
+  const bankTarget = -(f.turnVel / FLIGHT.turnRate) * FLIGHT.bankMax;
+  f.bank = reducedMotion ? 0 : f.bank + (bankTarget - f.bank) * (1 - Math.exp(-6 * dt));
+  f.vx = Math.sin(f.heading) * f.speed;
+  f.vz = Math.cos(f.heading) * f.speed;
+  return { vx: f.vx, vz: f.vz };
+}
+
+/** Camera distance multiplier easing toward the flight pull while airborne. */
+export function stepFlightCamera(pull, flying, dt, reducedMotion = false) {
+  const target = flying ? FLIGHT.cameraPull : 1;
+  return reducedMotion ? target : pull + (target - pull) * (1 - Math.exp(-2.5 * dt));
 }
 
 // ---------- Hop: a small visual arc above the ground position ----------

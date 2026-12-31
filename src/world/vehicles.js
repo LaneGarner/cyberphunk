@@ -59,6 +59,30 @@ export function buildChargerPostMesh() {
   return grp;
 }
 
+// Rider fit. Dude is a pill (body sphere radius RIDER_RADIUS, origin at his base). Each ride
+// is built in its own local units and scaled by `scale`; `seatY` / `seatZ` are where Dude's
+// base sits on it in scaled units (seatZ along the ride's forward axis, +z = front).
+export const RIDER_RADIUS = 0.35 * 1.45;
+export const RIDER_HEIGHT = 1.0 * 1.45;
+
+export const SCOOTER_GEOMETRY = {
+  deckY: 0.22, deckH: 0.08, deckLen: 1.35, stripTop: 0.28,
+  wheelR: 0.18, wheelY: 0.18, wheelZ: 0.62,
+  stemBase: [0.22, 0.63], stemTop: [1.46, 0.45], barY: 1.44, barZ: 0.45,
+};
+
+export const EBIKE_GEOMETRY = {
+  wheelR: 0.36, tubeR: 0.09, wheelY: 0.45, wheelZ: 0.74,
+  topTubeY: 0.98, saddleY: 1.08, saddleH: 0.1, saddleZ: -0.36,
+  barY: 1.26, barZ: 0.6,
+};
+
+export const RIDE_FIT = {
+  scooter: { scale: 1.15, seatY: SCOOTER_GEOMETRY.stripTop * 1.15, seatZ: -0.22 },
+  ebike: { scale: 1.25, seatY: (EBIKE_GEOMETRY.saddleY + EBIKE_GEOMETRY.saddleH / 2) * 1.25, seatZ: EBIKE_GEOMETRY.saddleZ * 1.25 },
+  paddleboard: { scale: 1.1, seatY: 0.145 * 1.1, seatZ: 0, meshY: 0.04 },
+};
+
 /** Code-built electric kick scooter (no logos). */
 export function buildScooterMesh() {
   const grp = new THREE.Group();
@@ -68,28 +92,31 @@ export function buildScooterMesh() {
   const headGlow = new THREE.MeshStandardMaterial({ color: "#fff5dc", emissive: "#ffe4a8", emissiveIntensity: 1.8 });
   const tailGlow = new THREE.MeshStandardMaterial({ color: "#ff4438", emissive: "#ff2a20", emissiveIntensity: 1.5 });
 
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 1.35), frame);
-  deck.position.set(0, 0.22, 0);
+  const G = SCOOTER_GEOMETRY;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.42, G.deckH, G.deckLen), frame);
+  deck.position.set(0, G.deckY, 0);
   grp.add(deck);
   const strip = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.02, 1.15), accent);
   strip.position.set(0, 0.27, 0);
   grp.add(strip);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.11, 16);
-  for (const wz of [-0.62, 0.62]) {
+  const wheelGeo = new THREE.CylinderGeometry(G.wheelR, G.wheelR, 0.11, 16);
+  for (const wz of [-G.wheelZ, G.wheelZ]) {
     const w = new THREE.Mesh(wheelGeo, tire);
     w.rotation.z = Math.PI / 2;
-    w.position.set(0, 0.18, wz);
+    w.position.set(0, G.wheelY, wz);
     grp.add(w);
   }
 
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, 1.25, 10), frame);
-  stem.position.set(0, 0.84, 0.54);
-  stem.rotation.x = -0.14;
+  const [by, bz] = G.stemBase;
+  const [ty, tz] = G.stemTop;
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, Math.hypot(ty - by, tz - bz), 10), frame);
+  stem.position.set(0, (by + ty) / 2, (bz + tz) / 2);
+  stem.rotation.x = Math.atan2(tz - bz, ty - by);
   grp.add(stem);
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.68, 8), frame);
   bar.rotation.z = Math.PI / 2;
-  bar.position.set(0, 1.44, 0.45);
+  bar.position.set(0, G.barY, G.barZ);
   grp.add(bar);
 
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.08), headGlow);
@@ -99,6 +126,7 @@ export function buildScooterMesh() {
   tail.position.set(0, 0.24, -0.7);
   grp.add(tail);
 
+  grp.scale.setScalar(RIDE_FIT.scooter.scale);
   return grp;
 }
 
@@ -113,11 +141,12 @@ export function buildEbikeMesh() {
   const headGlow = new THREE.MeshStandardMaterial({ color: "#fff7e4", emissive: "#ffe8b8", emissiveIntensity: 2.0 });
   const tailGlow = new THREE.MeshStandardMaterial({ color: "#ff4438", emissive: "#ff2a20", emissiveIntensity: 1.6 });
 
-  const wheelGeo = new THREE.TorusGeometry(0.36, 0.09, 10, 20);
-  for (const wz of [-0.74, 0.74]) {
+  const G = EBIKE_GEOMETRY;
+  const wheelGeo = new THREE.TorusGeometry(G.wheelR, G.tubeR, 10, 20);
+  for (const wz of [-G.wheelZ, G.wheelZ]) {
     const w = new THREE.Mesh(wheelGeo, tire);
     w.rotation.y = Math.PI / 2;
-    w.position.set(0, 0.44, wz);
+    w.position.set(0, G.wheelY, wz);
     grp.add(w);
   }
 
@@ -126,7 +155,7 @@ export function buildEbikeMesh() {
   downtube.rotation.x = -0.45;
   grp.add(downtube);
   const topTube = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 1.02), frame);
-  topTube.position.set(0, 0.98, 0.08);
+  topTube.position.set(0, G.topTubeY, 0.08);
   grp.add(topTube);
   const rearStay = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.82), frame);
   rearStay.position.set(0, 0.66, -0.38);
@@ -137,12 +166,15 @@ export function buildEbikeMesh() {
   fork.rotation.x = -0.22;
   grp.add(fork);
 
-  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.42), saddleMat);
-  saddle.position.set(0, 1.08, -0.36);
+  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.24, G.saddleH, 0.42), saddleMat);
+  saddle.position.set(0, G.saddleY, G.saddleZ);
   grp.add(saddle);
+  const seatPost = new THREE.Mesh(new THREE.BoxGeometry(0.07, G.saddleY - G.topTubeY, 0.07), frame);
+  seatPost.position.set(0, (G.saddleY + G.topTubeY) / 2, G.saddleZ);
+  grp.add(seatPost);
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.78, 8), frame);
   bar.rotation.z = Math.PI / 2;
-  bar.position.set(0, 1.24, 0.56);
+  bar.position.set(0, G.barY, G.barZ);
   grp.add(bar);
 
   const head = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.1, 12), headGlow);
@@ -153,6 +185,7 @@ export function buildEbikeMesh() {
   tail.position.set(0, 0.98, -0.78);
   grp.add(tail);
 
+  grp.scale.setScalar(RIDE_FIT.ebike.scale);
   return grp;
 }
 

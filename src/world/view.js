@@ -5,6 +5,15 @@ import { ZOOM } from "./motion.js";
 
 const STORAGE_KEY = "cyberphunk:view";
 const FOLLOW_STORAGE_KEY = "cyberphunk:followCamera";
+export const GOOFY_STORAGE_KEY = "cyberphunk:goofy";
+
+function loadGoofy() {
+  try {
+    return globalThis.localStorage?.getItem(GOOFY_STORAGE_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
 
 function loadFollowCamera() {
   try {
@@ -22,7 +31,7 @@ function loadFirstPerson() {
   }
 }
 
-let snapshot = { firstPerson: loadFirstPerson(), followCamera: loadFollowCamera(), canZoomIn: true, canZoomOut: true };
+let snapshot = { firstPerson: loadFirstPerson(), followCamera: loadFollowCamera(), goofy: loadGoofy(), canZoomIn: true, canZoomOut: true };
 const listeners = new Set();
 
 function update(patch) {
@@ -66,6 +75,22 @@ export function setFollowCamera(on) {
 }
 
 export const toggleFollowCamera = () => setFollowCamera(!snapshot.followCamera);
+
+/** Goofy-footed steering: left and right movement swap (camera look and menus do not). */
+export const prefersGoofy = () => snapshot.goofy;
+
+export function setGoofy(on) {
+  const val = Boolean(on);
+  try {
+    globalThis.localStorage?.setItem(GOOFY_STORAGE_KEY, val ? "on" : "off");
+  } catch {
+    // storage may be unavailable; the choice still holds for this visit
+  }
+  update({ goofy: val });
+}
+
+/** Re-reads the saved goofy choice (a new visit). */
+export const reloadGoofy = () => update({ goofy: loadGoofy() });
 
 export function reportZoomLimits(canZoomIn, canZoomOut) {
   update({ canZoomIn, canZoomOut });

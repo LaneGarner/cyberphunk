@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { handlePopoverKey, registerCommand, registerEscape, registeredCommands } from "./world/input.js";
 import { COMMAND_KEYS, ESCAPE_PRIORITY, isMacPlatform, keyLabel, shortcutSections } from "./world/keys.js";
-import { getViewSnapshot, subscribeView, toggleFirstPerson, toggleFollowCamera } from "./world/view.js";
+import { getViewSnapshot, setGoofy, subscribeView, toggleFirstPerson, toggleFollowCamera } from "./world/view.js";
 import { getEnvSettings, setTimeSetting, setWeatherSetting, subscribeEnvSettings } from "./world/weather.js";
 
 const HOLD_DELAY_MS = 320;
@@ -277,6 +277,12 @@ export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
                     <span className={`controls-switch${view.firstPerson ? " is-on" : ""}`}>{view.firstPerson ? "On" : "Off"}</span>
                   </span>
                 </button>
+              </li>
+              <li>
+                <label className="controls-item">
+                  <span className="controls-item-label">goofy</span>
+                  <input type="checkbox" checked={view.goofy} onChange={(e) => setGoofy(e.target.checked)} />
+                </label>
               </li>
               <li>
                 <label className="controls-item controls-select-row">

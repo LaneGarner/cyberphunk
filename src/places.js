@@ -98,3 +98,25 @@ export function placeUrl(href, place) {
   // Other parameters (e.g. ?time=21:30) are kept; colons stay readable.
   return `${url.pathname}${url.search.replace(/%3A/gi, ":")}${url.hash}`;
 }
+
+/**
+ * Spaces whose place stops at their ceiling: flying out through the roof (or standing on
+ * it) is outside, so the usual place-exit logic (music, map, hints) runs.
+ */
+export function capPlacesAtCeilings(spaces, ceilings) {
+  return spaces.map((s) => {
+    const c = ceilings?.[s.slug];
+    if (c == null || !s.bounds) return s;
+    const maxY = Math.min(s.bounds.maxY ?? Infinity, c - 0.05);
+    return { ...s, bounds: { ...s.bounds, maxY } };
+  });
+}
+
+/** Street spot just outside a space's entrance, facing out (away from the space). */
+export function streetExitFor(space) {
+  if (!space?.entrance) return null;
+  const [x, z] = space.entrance;
+  const [cx, cz] = space.spawn ?? space.center ?? space.entrance;
+  const facing = x === cx && z === cz ? (space.facing ?? 0) + Math.PI : Math.atan2(x - cx, z - cz);
+  return { x, z, facing };
+}

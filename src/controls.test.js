@@ -398,34 +398,107 @@ test("keymap: E context action takes the press, otherwise E zooms in", () => {
   assert.equal(isContextPress(ev("KeyE", { repeat: true })), false);
 });
 
-test("keymap: Esc closes the map or menu before leaving play mode", () => {
+test("keymap: Esc strictly leaves play mode, then closes a menu, dialog or map, then returns to the street", () => {
   const chain = createPriorityChain();
   const closed = [];
-  let mapOpen = true;
-  let playing = true;
-  chain.register({
-    id: "play",
-    priority: ESCAPE_PRIORITY.play,
-    available: () => playing,
-    run: () => {
-      playing = false;
-      closed.push("play");
-    },
-  });
-  chain.register({
-    id: "map",
-    priority: ESCAPE_PRIORITY.map,
-    available: () => mapOpen,
-    run: () => {
-      mapOpen = false;
-      closed.push("map");
-    },
-  });
-  assert.ok(chain.run());
-  assert.ok(chain.run());
+  const open = { play: true, menu: true, map: true, dialog: true, space: true };
+  for (const id of ["space", "dialog", "map", "menu", "play"]) {
+    chain.register({
+      id,
+      priority: ESCAPE_PRIORITY[id],
+      available: () => open[id],
+      run: () => {
+        open[id] = false;
+        closed.push(id);
+      },
+    });
+  }
+  assert.equal(chain.active(), "play", "play mode goes first even with a menu open");
+  for (let i = 0; i < 5; i++) assert.ok(chain.run());
   assert.equal(chain.run(), false, "nothing left to close");
-  assert.deepEqual(closed, ["map", "play"]);
-  assert.ok(ESCAPE_PRIORITY.menu > ESCAPE_PRIORITY.play);
+  assert.equal(closed[0], "play");
+  assert.deepEqual(new Set(closed.slice(1, 4)), new Set(["menu", "map", "dialog"]));
+  assert.equal(closed[4], "space", "returning to the street comes last");
+  assert.ok(ESCAPE_PRIORITY.play > ESCAPE_PRIORITY.menu);
+  assert.ok(ESCAPE_PRIORITY.play > ESCAPE_PRIORITY.map);
+  assert.ok(ESCAPE_PRIORITY.play > ESCAPE_PRIORITY.dialog);
+  for (const k of ["menu", "map", "dialog"]) assert.ok(ESCAPE_PRIORITY[k] > ESCAPE_PRIORITY.space);
+
+  // Only the street return left: Esc inside a space steps outside.
+  const inside = createPriorityChain();
+  let place = "pizzeria";
+  inside.register({ id: "space", priority: ESCAPE_PRIORITY.space, available: () => Boolean(place), run: () => { place = null; } });
+  inside.register({ id: "menu", priority: ESCAPE_PRIORITY.menu, available: () => false, run: () => assert.fail("closed menu") });
+  assert.ok(inside.run());
+  assert.equal(place, null);
+  assert.equal(inside.run(), false, "on the street Esc has nothing to do");
+});
+
+test("Esc street return: every space's exit is its entrance, facing out, and the shortcut is listed", async () => {
+  const { spaces } = await import("./config.js");
+  const { streetExitFor } = await import("./places.js");
+  let checked = 0;
+  for (const sp of spaces.filter((s) => s.status === "built" && s.entrance)) {
+    const exit = streetExitFor(sp);
+    assert.deepEqual([exit.x, exit.z], sp.entrance, sp.slug);
+    const inner = sp.spawn ?? sp.center;
+    const outX = exit.x - inner[0];
+    const outZ = exit.z - inner[1];
+    if (Math.hypot(outX, outZ) > 1e-6) {
+      const dot = Math.sin(exit.facing) * outX + Math.cos(exit.facing) * outZ;
+      assert.ok(dot > 0, `${sp.slug} faces out of the space`);
+    }
+    checked++;
+  }
+  assert.ok(checked >= 10);
+  const kb = shortcutSections({ isMac: true }).find((s) => s.title === "Keyboard");
+  const esc = kb.rows.find((r) => r.ways.some((w) => w.keys.some((k) => k.text === "Esc")));
+  assert.ok(esc && /play mode/i.test(esc.label) && /menu/i.test(esc.label) && /street/i.test(esc.label), esc?.label);
+  const scene = readFileSync(new URL("./world/CityScene.jsx", import.meta.url), "utf8");
+  assert.match(scene, /id: "space",\s*priority: ESCAPE_PRIORITY\.space/);
+  const app = readFileSync(new URL("./App.jsx", import.meta.url), "utf8");
+  assert.match(app, /registerEscape\(\{ id: "dialog", priority: ESCAPE_PRIORITY\.dialog/);
+});
+
+test("goofy steering: off by default and saved; on, it swaps left/right for keys and stick only", async () => {
+  const store = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+  });
+  const view = await import("./world/view.js");
+  const { steerX } = await import("./world/input.js");
+  view.reloadGoofy();
+  assert.equal(view.prefersGoofy(), false, "off by default");
+  assert.equal(steerX(1), 1, "off: right stays right");
+  assert.equal(steerX(-0.6), -0.6, "off: stick left stays left");
+  assert.equal(steerX(0), 0);
+
+  view.setGoofy(true);
+  assert.equal(store.get(view.GOOFY_STORAGE_KEY), "on", "saved across visits");
+  view.reloadGoofy();
+  assert.equal(view.prefersGoofy(), true, "a new visit keeps it on");
+  assert.equal(steerX(1), -1, "on: right key steers left");
+  assert.equal(steerX(-1), 1, "on: left key steers right");
+  assert.equal(steerX(0.6), -0.6, "on: stick mirrors");
+  assert.equal(steerX(0), 0);
+  view.setGoofy(false);
+  view.reloadGoofy();
+  assert.equal(view.prefersGoofy(), false);
+  assert.equal(steerX(1), 1);
+
+  // The rig passes keyboard turns/strafes and the stick through steerX; drag look does not.
+  const rig = readFileSync(new URL("./world/rig.js", import.meta.url), "utf8");
+  assert.match(rig, /const keyTurn = steerX\(/);
+  assert.match(rig, /inX = steerX\(input\.stick\.x\)/);
+  assert.match(rig, /state\.tYaw -= \(e\.clientX - drag\.lx\) \* 0\.0055;/, "first-person look untouched");
+  assert.match(rig, /state\.tYaw -= \(e\.clientX - drag\.lx\) \* 0\.0065;/, "orbit drag untouched");
+  const look = rig.slice(rig.indexOf("const onMove"), rig.indexOf("const stopListening"));
+  assert.ok(!look.includes("steerX"), "camera look is never reversed");
+
+  // A plain native on/off toggle in the controls menu.
+  const menu = readFileSync(new URL("./ControlsMenu.jsx", import.meta.url), "utf8");
+  assert.match(menu, /<span className="controls-item-label">goofy<\/span>\s*<input type="checkbox" checked=\{view\.goofy\} onChange=\{\(e\) => setGoofy\(e\.target\.checked\)\} \/>/);
 });
 
 test("keymap: modal Tab focus trap wraps at the ends", () => {

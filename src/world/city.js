@@ -495,6 +495,32 @@ export const TONEARM = {
   restingLift: -0.12,
 };
 
+// Arm geometry (matches buildTurntable): the yaw pivot sits TONEARM_PIVOT_Y above the base and
+// the arm runs along its local +Z, tipped down by the lift angle, out to the headshell.
+export const TONEARM_PIVOT_Y = 1.9;
+export const TONEARM_ARM_RADIUS = 0.42;
+
+/**
+ * The swinging arm as a solid capsule in world space for the current yaw / lift:
+ * { ax, az, bx, bz, radius, topAt(t), bottomAt(t) } with t = 0 at the pivot and 1 at the head.
+ */
+export function tonearmCapsule(yaw, lift) {
+  const [bx, bz] = turntable.tonearmBase;
+  const L = turntable.tonearmLength;
+  const dx = Math.sin(yaw);
+  const dz = Math.cos(yaw);
+  const drop = Math.sin(lift) * L;
+  return {
+    ax: bx,
+    az: bz,
+    bx: bx + dx * L * Math.cos(lift),
+    bz: bz + dz * L * Math.cos(lift),
+    radius: TONEARM_ARM_RADIUS,
+    topAt: (t) => TONEARM_PIVOT_Y - drop * t + 0.25,
+    bottomAt: (t) => TONEARM_PIVOT_Y - drop * t - 0.45,
+  };
+}
+
 const NEEDLE_YAW_EPS = 0.02;
 const NEEDLE_LIFT_EPS = 0.004;
 
@@ -581,7 +607,7 @@ function buildVinylPlaza() {
   const pedestal = addMesh(base, new THREE.CylinderGeometry(1.15, 1.35, 1.4, 32), M.blackMetal, [0, 0.7, 0]);
   addMesh(base, new THREE.CylinderGeometry(0.72, 0.72, 0.5, 24), M.chrome, [0, 1.6, 0]);
   const yawPivot = new THREE.Group();
-  yawPivot.position.y = 1.9;
+  yawPivot.position.y = TONEARM_PIVOT_Y;
   yawPivot.rotation.y = TONEARM.playingYaw;
   const liftPivot = new THREE.Group();
   liftPivot.rotation.x = TONEARM.playingLift;

@@ -7,6 +7,9 @@ import { LOOP_PATH, LOOP_TRACK_Y, STREETS, streetRect, PIER_LOT } from "./cityLa
 
 export const TRACK_Y = LOOP_TRACK_Y;
 export const CAR_DECK_Y = TRACK_Y + 0.45;
+/** Riding the loop, Dude stands inside the car on its deck; the car glass clears so he shows. */
+export const TRAIN_RIDER_Y = TRACK_Y + 0.3;
+export const RIDING_CAR_OPACITY = 0.32;
 export const TRAIN_SPEED = 18; // calm m/s
 export const STATION_DWELL_S = 5.0;
 /** Width of the viaduct deck. */
@@ -271,8 +274,15 @@ export function buildLoopTrain(glow = []) {
   glow.push((g) => { carWin.material.emissiveIntensity = 0.4 + g * 1.1; });
   group.add(carBody, carWin);
 
-  const update = (timeSec) => {
+  carBody.material.transparent = true;
+  carWin.material.transparent = true;
+  const update = (timeSec, { riding = false } = {}) => {
     const head = trainStateAt(timeSec);
+    const op = riding ? RIDING_CAR_OPACITY : 1;
+    carBody.material.opacity = op;
+    carWin.material.opacity = riding ? 0.45 : 1;
+    carBody.material.depthWrite = !riding;
+    carWin.material.depthWrite = !riding;
     for (let i = 0; i < CAR_COUNT; i++) {
       const cp = pointOnLoop(head.s - i * CAR_GAP);
       dummy.position.set(cp.x, TRACK_Y + 1.4, cp.z);
