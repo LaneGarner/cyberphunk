@@ -55,6 +55,12 @@ export function onIntroDone(callback) {
   introDoneListener = callback;
 }
 
+export function skipIntro() {
+  if (intro.phase !== "flight") return false;
+  intro.elapsed = intro.duration;
+  return finishIntro();
+}
+
 export function finishIntro() {
   if (intro.phase !== "flight" || intro.elapsed < intro.duration) return false;
   intro.phase = "done";
@@ -81,14 +87,45 @@ const smoothstep = (a, b, x) => {
  */
 export function flightCamera(t, final, reduced = false) {
   if (reduced || t >= 1) return { dist: final.dist, pitch: final.pitch, yaw: final.yaw, look: 1, startYaw: final.yaw };
-  const travel = easeInOutCubic(clamp01(t / 0.85));
-  const settle = easeInOutCubic(clamp01((t - 0.4) / 0.6));
+  // Fresh Launch (street follow pitch < 0.35): dive to a close front view of Dude's face, then swing smoothly behind him.
+  // Deep-link ?place= spawns keep a direct overhead fly-in so the orbit never clips adjacent storefront walls.
+  const frontOrbit = final.frontOrbit ?? (Math.abs(final.yaw) < 0.001 && final.pitch < 0.25);
+  if (!frontOrbit) {
+    const travel = easeInOutCubic(clamp01(t / 0.85));
+    const settle = easeInOutCubic(clamp01((t - 0.4) / 0.6));
+    const startYaw = final.yaw + FLIGHT_START.yawSweep;
+    return {
+      dist: Math.exp(Math.log(FLIGHT_START.dist) * (1 - travel) + Math.log(final.dist) * travel),
+      pitch: FLIGHT_START.pitch + (final.pitch - FLIGHT_START.pitch) * settle,
+      yaw: final.yaw + FLIGHT_START.yawSweep * (1 - easeInOutCubic(clamp01(t))),
+      look: easeInOutCubic(clamp01(t / 0.5)),
+      startYaw,
+    };
+  }
+  const closeDist = Math.min(3.2, final.dist * 0.45);
+  const closePitch = Math.max(0.12, final.pitch);
+  const frontYaw = final.yaw + Math.PI;
   const startYaw = final.yaw + FLIGHT_START.yawSweep;
+  const split = 0.72;
+  if (t <= split) {
+    const u = clamp01(t / split);
+    const travel = easeInOutCubic(u);
+    const drop = easeInOutCubic(clamp01((u - 0.68) / 0.32));
+    const yawBlend = easeInOutCubic(clamp01((u - 0.45) / 0.55));
+    return {
+      dist: Math.exp(Math.log(FLIGHT_START.dist) * (1 - travel) + Math.log(closeDist) * travel),
+      pitch: FLIGHT_START.pitch + (closePitch - FLIGHT_START.pitch) * drop,
+      yaw: startYaw + (frontYaw - startYaw) * yawBlend,
+      look: easeInOutCubic(clamp01(u / 0.5)),
+      startYaw,
+    };
+  }
+  const v = easeInOutCubic(clamp01((t - split) / (1 - split)));
   return {
-    dist: Math.exp(Math.log(FLIGHT_START.dist) * (1 - travel) + Math.log(final.dist) * travel),
-    pitch: FLIGHT_START.pitch + (final.pitch - FLIGHT_START.pitch) * settle,
-    yaw: final.yaw + FLIGHT_START.yawSweep * (1 - easeInOutCubic(clamp01(t))),
-    look: easeInOutCubic(clamp01(t / 0.5)),
+    dist: closeDist + (final.dist - closeDist) * v,
+    pitch: closePitch + (final.pitch - closePitch) * v,
+    yaw: frontYaw - Math.PI * v,
+    look: 1,
     startYaw,
   };
 }

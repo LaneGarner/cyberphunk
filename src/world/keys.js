@@ -407,6 +407,7 @@ export function shortcutSections({ isMac = false, touch = false, commands = Obje
 
   const keyboard = [
     { label: "Walk", ways: [{ keys: letters, join: " " }, { keys: arrows, join: " " }] },
+    { label: "Swivel launch stars", ways: [{ keys: arrows, join: " " }] },
     { label: "Run (hold while walking)", ways: run.map((k) => ({ keys: [k], join: "+" })) },
     { label: "Ultra speed (hold while walking)", ways: [{ keys: [cmd, run[0]], join: "+" }] },
     { label: "Jump and fly (tap faster to climb; after 7 taps, hold to cruise-fly)", ways: [{ keys: [L(JUMP_KEY)], join: "+" }] },

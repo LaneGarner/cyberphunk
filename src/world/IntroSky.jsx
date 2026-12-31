@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { intro, advanceIntro, introProgress, flightOverlay, finishIntro, originalStarData } from "./intro.js";
+import { intro, advanceIntro, introProgress, flightOverlay, finishIntro, skipIntro, originalStarData } from "./intro.js";
+import { input } from "./input.js";
+export const LAUNCH_IDLE_STAR_MS = 5000;
 import { warmRenderer } from "./warmup.js";
 import { setDroneEnvironment } from "../audio/engine.js";
 import { onAnyKeyPress } from "./input.js";
@@ -97,10 +99,26 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
       if (!isStartBtn(e.target)) starsAwakeRef.current = true;
     };
     window.addEventListener("pointerdown", wake, { passive: true });
-    const unsubKey = onAnyKeyPress(wake);
+    const idleTimer = window.setTimeout(() => {
+      if (intro.phase === "pre") starsAwakeRef.current = true;
+    }, LAUNCH_IDLE_STAR_MS);
+    const onSkipPointer = () => {
+      if (intro.phase === "flight" && intro.elapsed > 0.12) skipIntro();
+    };
+    const onKey = (e) => {
+      if (intro.phase === "flight" && intro.elapsed > 0.12) {
+        skipIntro();
+        return;
+      }
+      wake(e);
+    };
+    window.addEventListener("pointerdown", onSkipPointer, { passive: true });
+    const unsubKey = onAnyKeyPress(onKey);
     window.addEventListener("wheel", onWheel, { passive: false });
     return () => {
+      window.clearTimeout(idleTimer);
       window.removeEventListener("pointerdown", wake);
+      window.removeEventListener("pointerdown", onSkipPointer);
       unsubKey();
       window.removeEventListener("wheel", onWheel);
     };
@@ -180,6 +198,21 @@ export function IntroSky({ renderWorld = false, reducedMotion = false, onShaders
     const rm = reducedMotion || intro.reduced;
     if (!rm) material.uniforms.time.value = state.clock.elapsedTime;
     // Stars stay dark by default until non-button interaction wakes them, then fade in slowly.
+    if (intro.phase === "pre") {
+      const kYaw = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      const kPitch = (input.back ? 1 : 0) - (input.forward ? 1 : 0);
+      if (kYaw !== 0 || kPitch !== 0) {
+        starsAwakeRef.current = true;
+        const d = dragRef.current;
+        const kSpeed = Math.min(delta, 0.05) * 1.15;
+        d.yaw += kYaw * kSpeed;
+        d.pitch = Math.max(-1.35, Math.min(1.35, d.pitch + kPitch * kSpeed));
+        if (!rm) {
+          d.vyaw = kYaw * 0.018;
+          d.vpitch = kPitch * 0.018;
+        }
+      }
+    }
     if (starsAwakeRef.current || intro.phase !== "pre") {
       const fadeDur = rm ? 0.35 : 2.4;
       fadeRef.current = Math.min(1, fadeRef.current + Math.min(delta, 0.05) / fadeDur);

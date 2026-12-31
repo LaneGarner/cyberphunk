@@ -161,6 +161,9 @@ export default function App() {
   const [paused, setPaused] = useState(() => freshIdleStart);
   const recordEngagedRef = useRef(!freshIdleStart);
   const [wordmarkStage, setWordmarkStage] = useState(() => (shot ? "docked" : "launch"));
+  const forceLiveIntro = useMemo(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("intro") === "live", []);
+  const [introVideoState, setIntroVideoState] = useState("idle"); // "idle" | "playing" | "fading" | "done"
+  const introVideoRef = useRef(null);
   const [ridePrompt, setRidePrompt] = useState(null);
   const [ballState, setBallState] = useState(null);
   const [playState, setPlayState] = useState(null);
@@ -306,18 +309,24 @@ export default function App() {
       await startAudio();
       if (!recordEngagedRef.current) setEnginePaused(true);
       setStarted(true);
+      const finishWordmark = () => {
+        setUnlocked(true);
+        setWordmarkStage("glide");
+        window.setTimeout(() => setWordmarkStage("docked"), 1350);
+      };
       if (reducedMotion) {
         setWordmarkStage("docked");
         beginFlight({ reduced: true, onDone: () => setUnlocked(true) });
+      } else if (!forceLiveIntro && !initial.place && initial.realm === "city" && typeof window !== "undefined" && !shot) {
+        // Item 8: play pre-rendered intro video (desktop or mobile) with 0.5s crossfade; fall back to live flight on error.
+        setWordmarkStage("grow");
+        setIntroVideoState("playing");
+        beginFlight({ reduced: true, onDone: () => {} });
       } else {
         setWordmarkStage("grow");
-        window.setTimeout(() => setWordmarkStage("glide"), 480);
         beginFlight({
           reduced: false,
-          onDone: () => {
-            setUnlocked(true);
-            setWordmarkStage("docked");
-          },
+          onDone: finishWordmark,
         });
       }
     } finally {
@@ -514,6 +523,47 @@ export default function App() {
       </Canvas>
 
       <div ref={transitionOverlay} className="realm-transition" aria-hidden="true" />
+
+      {(introVideoState === "playing" || introVideoState === "fading") && (
+        <div
+          className={`intro-video-wrap${introVideoState === "fading" ? " is-fading" : ""}`}
+          onClick={() => {
+            setIntroVideoState("fading");
+            setUnlocked(true);
+            setWordmarkStage("glide");
+            window.setTimeout(() => { setIntroVideoState("done"); setWordmarkStage("docked"); }, 500);
+          }}
+        >
+          <video
+            ref={introVideoRef}
+            className="intro-video"
+            src={isCoarsePointer() || (typeof window !== "undefined" && window.innerWidth < 768) ? "/intro-mobile.mp4" : "/intro-desktop.mp4"}
+            autoPlay
+            muted
+            playsInline
+            preload="auto"
+            onEnded={() => {
+              setIntroVideoState("fading");
+              setUnlocked(true);
+              setWordmarkStage("glide");
+              window.setTimeout(() => { setIntroVideoState("done"); setWordmarkStage("docked"); }, 500);
+            }}
+            onError={() => {
+              // Fallback seamlessly to live 3D flight if video is absent or cannot play
+              setIntroVideoState("done");
+              resetIntro("pre");
+              beginFlight({
+                reduced: false,
+                onDone: () => {
+                  setUnlocked(true);
+                  setWordmarkStage("glide");
+                  window.setTimeout(() => setWordmarkStage("docked"), 1350);
+                },
+              });
+            }}
+          />
+        </div>
+      )}
 
       {!started && (
         <div className="overlay overlay--intro">
