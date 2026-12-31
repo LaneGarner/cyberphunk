@@ -28,6 +28,9 @@
 // other realms and while paused; its noise sources only run while the layer is audible.
 
 import * as Tone from "tone";
+import { installStrictToneTiming } from "./strictTiming.js";
+
+installStrictToneTiming(Tone);
 import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones, stages, stageBand } from "../config.js";
 import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload, SPACE_FADE_TIME_CONSTANT } from "../mix.js";
 import { SPACE_CEILINGS } from "../world/shells.js";
