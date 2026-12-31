@@ -991,6 +991,7 @@ export function buildCityWorld() {
     originMonument: spaces.originMonument,
     originCube: spaces.originCube,
     ovenGlow: spaces.ovenGlow,
+    spaces: spaces.anims,
     roofs: placed.roofs,
     stationCanopy: spaces.stationCanopy,
     clubLights: spaces.clubLights,

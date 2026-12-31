@@ -497,49 +497,105 @@ export const courtColliders = [
 
 // ---------- Private backstage behind keys and bass ----------
 const BZ = BACKSTAGE.maxZ;
-/** Pass-through curtains across the open south side, toward the stage (not solid). */
-export const BACKSTAGE_CURTAIN = { minX: BACKSTAGE.minX + 0.3, maxX: BACKSTAGE.maxX - 0.3, z: BZ, height: 4.2 };
+/** Pass-through stage drapes across the open south side, toward the stage (not solid). */
+export const BACKSTAGE_CURTAIN = { minX: BACKSTAGE.minX + 0.3, maxX: BACKSTAGE.maxX - 0.3, z: BZ, height: 5.2 };
 /** Where map jumps land: just inside the curtains, facing the backstage. */
 export const BACKSTAGE_GAP = { minX: -3.2, maxX: 3.2, z: BZ - 2.6 };
 const BW_T = 0.3;
 const BW_H = 3.4;
+
+/**
+ * Walk-in green-room trailers along the back wall: a floor one low step up, thin walls with
+ * a wide door in the front (south) wall, a roof, and a couch, coffee table and mirrored
+ * vanity inside. `vanity` is the end the mirror is on.
+ */
+const TRAILER_FLOOR = 0.3;
+const TRAILER_WALL = 0.12;
+const TRAILER_H = 3.3;
+export const BACKSTAGE_TRAILERS = [
+  { minX: -37, maxX: -26, minZ: -88, maxZ: -83.8, door: [-31.5, -29.5], vanity: "maxX" },
+  { minX: 22, maxX: 33, minZ: -88, maxZ: -83.8, door: [25.5, 27.5], vanity: "minX" },
+].map((t) => ({ ...t, floor: TRAILER_FLOOR, wall: TRAILER_WALL, height: TRAILER_H }));
+
+function trailerFurniture(t) {
+  const iMinX = t.minX + t.wall;
+  const iMaxX = t.maxX - t.wall;
+  const iMinZ = t.minZ + t.wall;
+  const west = t.vanity === "maxX";
+  const couchX = west ? [iMinX + 1.0, iMinX + 5.0] : [iMaxX - 5.0, iMaxX - 1.0];
+  const tableX = [(couchX[0] + couchX[1]) / 2 - 1.0, (couchX[0] + couchX[1]) / 2 + 1.0];
+  const vanityX = west ? [iMaxX - 0.6, iMaxX] : [iMinX, iMinX + 0.6];
+  return {
+    couch: { minX: couchX[0], maxX: couchX[1], minZ: iMinZ, maxZ: iMinZ + 0.9, height: t.floor + 0.85 },
+    table: { minX: tableX[0], maxX: tableX[1], minZ: iMinZ + 1.5, maxZ: iMinZ + 2.1, height: t.floor + 0.45 },
+    vanity: { minX: vanityX[0], maxX: vanityX[1], minZ: iMinZ + 0.3, maxZ: iMinZ + 2.3, height: t.floor + 0.85 },
+  };
+}
+BACKSTAGE_TRAILERS.forEach((t) => Object.assign(t, trailerFurniture(t)));
+
+function trailerWalls(t) {
+  const { minX, maxX, minZ, maxZ, wall: w, height: h, door } = t;
+  return [
+    { minX, maxX, minZ, maxZ: minZ + w, height: h },
+    { minX, maxX: minX + w, minZ, maxZ, height: h },
+    { minX: maxX - w, maxX, minZ, maxZ, height: h },
+    { minX, maxX: door[0], minZ: maxZ - w, maxZ, height: h },
+    { minX: door[1], maxX, minZ: maxZ - w, maxZ, height: h },
+  ].map((b) => ({ kind: "trailer", thin: true, ...b }));
+}
+
+/**
+ * Static monitor-world sound board behind the stage: a mixing console facing the stage
+ * (the engineer stands on its north side). `channels` strips of fader + meter + knobs; the
+ * scene keeps each strip addressable so live controls can drive them later.
+ */
+export const SOUND_BOARD = { minX: -2.2, maxX: 2.2, minZ: -45.6, maxZ: -44.4, height: 1.15, channels: 16, masters: 2 };
+
 /**
  * Solid backstage pieces { kind, minX, maxX, minZ, maxZ, height } (world space): the
- * walls that close it off east, west and north, then the gear. The cable runs between
- * them lie flat on the ground and are not solid.
+ * walls that close it off east, west and north, then the gear, set tight behind and beside
+ * the stage. The cable runs between them lie flat on the ground and are not solid.
  */
 export const BACKSTAGE_PIECES = [
   { kind: "wall", minX: BACKSTAGE.minX, maxX: BACKSTAGE.minX + BW_T, minZ: BACKSTAGE.minZ, maxZ: BZ, height: BW_H },
   { kind: "wall", minX: BACKSTAGE.maxX - BW_T, maxX: BACKSTAGE.maxX, minZ: BACKSTAGE.minZ, maxZ: BZ, height: BW_H },
   { kind: "wall", minX: BACKSTAGE.minX, maxX: BACKSTAGE.maxX, minZ: BACKSTAGE.minZ, maxZ: BACKSTAGE.minZ + BW_T, height: BW_H },
-  { kind: "trailer", minX: -37, maxX: -25, minZ: -87.0, maxZ: -83.2, height: 3.6 },
+  ...BACKSTAGE_TRAILERS.flatMap(trailerWalls),
+  { kind: "sound-board", minX: SOUND_BOARD.minX, maxX: SOUND_BOARD.maxX, minZ: SOUND_BOARD.minZ, maxZ: SOUND_BOARD.maxZ, height: SOUND_BOARD.height },
   { kind: "generator", minX: -21, maxX: -17, minZ: -87.2, maxZ: -85.2, height: 1.7 },
-  { kind: "tent-back", minX: 20, maxX: 32, minZ: -87.0, maxZ: -86.8, height: 3.4 },
-  { kind: "tent-side", minX: 20, maxX: 20.2, minZ: -86.8, maxZ: -80, height: 3.4 },
-  { kind: "tent-side", minX: 31.8, maxX: 32, minZ: -86.8, maxZ: -80, height: 3.4 },
-  { kind: "lounge", minX: 23.5, maxX: 28.5, minZ: -84.5, maxZ: -82.0, height: 1.0 },
-  { kind: "lounge", minX: -30.5, maxX: -26.5, minZ: -80.8, maxZ: -78.3, height: 1.0 },
-  { kind: "truss-tower", minX: -12.35, maxX: -11.65, minZ: -64.35, maxZ: -63.65, height: 6.6 },
-  { kind: "truss-tower", minX: 11.65, maxX: 12.35, minZ: -64.35, maxZ: -63.65, height: 6.6 },
-  { kind: "cases", minX: -15, maxX: -9, minZ: -80, maxZ: -77.6, height: 1.5, seed: 1 },
-  { kind: "cases", minX: -34, maxX: -28, minZ: -74, maxZ: -71.6, height: 1.25, seed: 2 },
-  { kind: "cases", minX: 6, maxX: 11, minZ: -82, maxZ: -79.6, height: 1.6, seed: 3 },
-  { kind: "cases", minX: 14.6, maxX: 18.6, minZ: -67, maxZ: -65, height: 1.1, seed: 4 },
-  { kind: "cases", minX: 28, maxX: 34, minZ: -70, maxZ: -67.6, height: 1.3, seed: 5 },
-  ...[[-37, -61], [37, -61], [-6, -86], [37.5, -82]].map(([x, z]) => ({ kind: "work-light", minX: x - 0.45, maxX: x + 0.45, minZ: z - 0.45, maxZ: z + 0.45, height: 4.6 })),
+  { kind: "lounge", minX: -12, maxX: -7, minZ: -70, maxZ: -67.5, height: 1.0 },
+  { kind: "lounge", minX: 7, maxX: 11, minZ: -70, maxZ: -67.5, height: 1.0 },
+  { kind: "truss-tower", minX: -12.35, maxX: -11.65, minZ: -48.35, maxZ: -47.65, height: 6.6 },
+  { kind: "truss-tower", minX: 11.65, maxX: 12.35, minZ: -48.35, maxZ: -47.65, height: 6.6 },
+  { kind: "cases", minX: -36, maxX: -30, minZ: -46, maxZ: -43.6, height: 1.5, seed: 1 },
+  { kind: "cases", minX: -22, maxX: -16, minZ: -46, maxZ: -43.6, height: 1.25, seed: 2 },
+  { kind: "cases", minX: 16, maxX: 21, minZ: -46, maxZ: -43.6, height: 1.6, seed: 3 },
+  { kind: "cases", minX: 30, maxX: 36, minZ: -46, maxZ: -43.6, height: 1.3, seed: 4 },
+  { kind: "cases", minX: -30, maxX: -26, minZ: -54, maxZ: -52, height: 1.1, seed: 5 },
+  { kind: "cases", minX: 26, maxX: 30, minZ: -56, maxZ: -54, height: 1.2, seed: 6 },
+  ...[[-37, -50], [37, -50], [-6, -80], [37.2, -76]].map(([x, z]) => ({ kind: "work-light", minX: x - 0.45, maxX: x + 0.45, minZ: z - 0.45, maxZ: z + 0.45, height: 4.6 })),
 ];
-/** Ground cable runs (polylines [x, z]) linking the generator to the truss, tent, trailer and lights. */
+/** Ground cable runs (polylines [x, z]) linking the generator to the board, truss, trailers and lights. */
 export const BACKSTAGE_CABLES = [
-  [[-17, -86.2], [-10, -84.0], [-4, -80], [-2, -72], [-6, -66.5], [-12, -64]],
-  [[-4, -80], [6, -77.5], [14, -76], [19, -79], [21, -82]],
-  [[-2, -72], [5, -69], [12, -64]],
-  [[-21, -86.2], [-24.5, -85.5]],
-  [[-17.5, -85.2], [-12, -82.0], [-6, -86.0]],
-  [[-12, -64], [-22, -62], [-32, -61.5], [-37, -61]],
-  [[12, -64], [24, -63], [32, -61.5], [37, -61]],
-  [[21, -82], [30, -78.5], [36, -80], [37.5, -82.0]],
+  [[-17, -86.2], [-12, -80], [-4, -70], [-2, -58], [-1, -46.2]],
+  [[-2, -58], [-8, -52], [-12, -48.6]],
+  [[-2, -58], [6, -52], [12, -48.6]],
+  [[-21, -86.2], [-25.4, -86]],
+  [[-4, -70], [8, -75], [18, -80], [21.6, -85]],
+  [[-12, -48.6], [-24, -49], [-36.6, -50]],
+  [[12, -48.6], [24, -49], [36.6, -50]],
+  [[-17.5, -85.2], [-12, -82], [-6.4, -80.4]],
+  [[18, -80], [30, -77], [36.8, -76]],
 ];
-export const backstageColliders = BACKSTAGE_PIECES.map(({ minX, maxX, minZ, maxZ, height }) => ({ minX, maxX, minZ, maxZ, height }));
+/** Low solid trailer floors, roofs and the furniture inside them (not tall enough to be pieces). */
+export const BACKSTAGE_FIXTURES = BACKSTAGE_TRAILERS.flatMap((t) => [
+  { minX: t.minX, maxX: t.maxX, minZ: t.minZ, maxZ: t.maxZ, height: t.floor },
+  { minX: t.minX, maxX: t.maxX, minZ: t.minZ, maxZ: t.maxZ, minY: t.height - 0.1, height: t.height + 0.1, thin: true },
+  t.couch,
+  t.table,
+  t.vanity,
+]);
+export const backstageColliders = [...BACKSTAGE_PIECES, ...BACKSTAGE_FIXTURES].map(({ minX, maxX, minZ, maxZ, height, minY, thin }) => ({ minX, maxX, minZ, maxZ, height, ...(minY != null ? { minY } : {}), ...(thin ? { thin } : {}) }));
 
 const MC = [(MARKET.minX + MARKET.maxX) / 2, (MARKET.minZ + MARKET.maxZ) / 2];
 export const MARKET_SPIRE = { x: MC[0], z: MC[1], tiers: [{ half: 3.5, y: 0.3 }, { half: 2.5, y: 0.6 }], base: 0.8, height: 15 };

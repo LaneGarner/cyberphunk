@@ -53,6 +53,11 @@ const COFFEE_FURNITURE = {
   backBar: aabb(CI.minX, CI.maxX, 20.8, CI.maxZ, 1.0),
 };
 
+/** Counter top height (stone slab) and where the pour-over set sits on it. */
+const COUNTER_TOP_Y = 1.08;
+export const POUR_OVER = { x: 61.3, z: 18.05, kettleRest: 0.42, y: COUNTER_TOP_Y };
+export { COFFEE_FURNITURE };
+
 function coffeeWalls() {
   const { minX, maxX, minZ, maxZ, wall: t, towerTop: h } = COFFEE;
   return [
@@ -462,11 +467,13 @@ function buildCoffeeShop(M) {
   grp.add(light);
 
   // Round 4 Phase 10: Chemex-style glass pour-over station on the counter (spiral pour, bloom, drip, fill, steam)
+  // Seated on the counter top beside the espresso machine (between it and the pastry case);
+  // turned so the kettle rests behind the carafe and pours toward the front.
   const chemex = new THREE.Group();
+  chemex.name = "pour-over";
   chemex.userData.nonSolid = true;
-  const px = (CI.minX + CI.maxX) / 2 - 1.2;
-  const pz = (CI.minZ + CI.maxZ) / 2 + 1.8;
-  chemex.position.set(px, 1.05, pz);
+  chemex.position.set(POUR_OVER.x, POUR_OVER.y, POUR_OVER.z);
+  chemex.rotation.y = -Math.PI / 2;
   const carafeGlass = glassMat("#eef5f8", 0.28);
   const coffeeLiquidMat = std({ color: "#3b1e0e", roughness: 0.2 });
   const kettleMat = std({ color: "#232024", metalness: 0.78, roughness: 0.3 });
@@ -477,7 +484,7 @@ function buildCoffeeShop(M) {
   const coffeeFill = addMesh(chemex, new THREE.CylinderGeometry(0.14, 0.17, 0.14, 14), coffeeLiquidMat, [0, 0.08, 0]);
   coffeeFill.scale.y = 0.2;
   const kettle = new THREE.Group();
-  kettle.position.set(0.42, 0.12, 0);
+  kettle.position.set(POUR_OVER.kettleRest, 0, 0);
   addMesh(kettle, new THREE.CylinderGeometry(0.12, 0.15, 0.2, 14), kettleMat, [0, 0.1, 0]);
   addMesh(kettle, new THREE.CylinderGeometry(0.018, 0.022, 0.22, 8), kettleMat, [-0.14, 0.15, 0], [0, 0, 0.75]);
   chemex.add(kettle);
@@ -496,7 +503,7 @@ function buildCoffeeShop(M) {
         coffeeFill.scale.y = 1.0;
         stream.visible = false;
         steamMat.opacity = 0.28;
-        kettle.position.set(0.42, 0.12, 0);
+        kettle.position.set(POUR_OVER.kettleRest, 0, 0);
         kettle.rotation.set(0, 0, 0);
         return;
       }
@@ -509,7 +516,13 @@ function buildCoffeeShop(M) {
       if (!this.active) return;
       this.t += dt;
       const p = Math.min(1, this.t / this.duration);
-      if (p < 0.72) {
+      if (p < 0.08) {
+        // Lift the kettle off the counter up over the dripper
+        const u = p / 0.08;
+        kettle.position.set(POUR_OVER.kettleRest + (0.22 - POUR_OVER.kettleRest) * u, 0.46 * u, 0);
+        kettle.rotation.set(0, 0, 0.45 * u);
+        stream.visible = false;
+      } else if (p < 0.72) {
         const ang = p * Math.PI * 10;
         const rad = 0.055 * (1 - Math.abs(p - 0.36));
         kettle.position.set(0.22 + Math.cos(ang) * rad, 0.46, Math.sin(ang) * rad);
@@ -521,7 +534,7 @@ function buildCoffeeShop(M) {
         steam.position.y = 0.46 + ((this.t * 0.35) % 0.35);
       } else if (p < 1) {
         const u = (p - 0.72) / 0.28;
-        kettle.position.set(0.22 + u * 0.2, 0.46 - u * 0.34, 0);
+        kettle.position.set(0.22 + u * (POUR_OVER.kettleRest - 0.22), 0.46 * (1 - u), 0);
         kettle.rotation.set(0, 0, 0.45 * (1 - u));
         stream.visible = false;
         coffeeFill.scale.y = 0.9 + u * 0.1;
@@ -530,7 +543,7 @@ function buildCoffeeShop(M) {
       } else {
         this.active = false;
         stream.visible = false;
-        kettle.position.set(0.42, 0.12, 0);
+        kettle.position.set(POUR_OVER.kettleRest, 0, 0);
         kettle.rotation.set(0, 0, 0);
         coffeeFill.scale.y = 1.0;
         steamMat.opacity = 0.22;
@@ -1617,10 +1630,13 @@ export const newGround = Object.fromEntries(Object.entries(NEW_SPACES).filter(([
 export function buildNewSpaces(M = getInstrumentMaterials()) {
   const groups = {};
   const roofs = {};
+  const anims = {};
   for (const [slug, s] of Object.entries(NEW_SPACES)) {
     const built = s.build(M);
     groups[slug] = built.group;
     if (built.roofs?.length) roofs[slug] = built.roofs;
+    if (built.coffeeAnim) anims[slug] = { coffeeAnim: built.coffeeAnim };
+    if (built.gymAnim) anims[slug] = { gymAnim: built.gymAnim };
   }
-  return { groups, roofs };
+  return { groups, roofs, anims };
 }

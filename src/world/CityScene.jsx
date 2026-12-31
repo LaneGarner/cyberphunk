@@ -18,7 +18,7 @@ import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettin
 import { applySkyLights, cloudCoverage, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
-import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
+import { ROOFTOP, STATION, trainZAt, inListeningBooth } from "./spaces.js";
 import { createElevatorController } from "./rooftopPool.js";
 import { cityRides, riderPose, rideMeshOrigin } from "./rides.js";
 import { buildPaddleboardMesh, sharedWaterUniforms } from "./waterway.js";
@@ -27,7 +27,8 @@ import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
 import { createSpaceInteractions, leaveAreaActivities } from "./spaceInteractions.js";
-import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack } from "../audio/engine.js";
+import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack, getMixBands } from "../audio/engine.js";
+import { createClubLights } from "./clubLights.js";
 import { setPlayKeyIntercept, resetInput, registerEscape, registerContextAction } from "./input.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { buildStarGlobe } from "./starGlobe.js";
@@ -553,6 +554,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   useSkyClock(applySky);
   const initialFog = useMemo(() => setSrgb(new THREE.Color(), initialSky.fog), [initialSky]);
 
+  const clubLightState = useMemo(() => createClubLights(), []);
   const anim = useRef({
     spin: paused ? 0 : turntable.playingSpin,
     yaw: paused ? TONEARM.restingYaw : TONEARM.playingYaw,
@@ -800,11 +802,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
     const isInListeningRoom = () => {
       if (anim.current.place !== "record-shop") return false;
-      const sp = spaces.find((s) => s.slug === "record-shop");
-      if (!sp) return false;
       const p = rig.state.pos;
-      // Listening booth sits in the back-right quadrant of the record shop
-      return Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5);
+      return inListeningBooth(...spaceLocal("record-shop", p.x, p.z));
     };
     const isNearTacoTruck = () => {
       const p = rig.state.pos;
@@ -1293,6 +1292,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     if (world.ovenGlow?.userData?.light) {
       const pulse = reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(a.time * 5.2) * Math.cos(a.time * 3.1);
       world.ovenGlow.userData.light.intensity = world.ovenGlow.userData.baseIntensity * pulse;
+      const flames = world.ovenGlow.userData.flames;
+      if (flames) for (let i = 0; i < flames.length; i++) flames[i].scale.y = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(a.time * (6.1 + i * 1.7) + i);
     }
 
     // The stable place: changes at most once per doorway crossing.
@@ -1359,9 +1360,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       }
       rain.geometry.attributes.position.needsUpdate = true;
     }
-    for (const l of world.clubLights) {
-      const k = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(a.time * 2.2 + l.phase);
-      l.material.color.copy(l.base).multiplyScalar(k);
+    if (world.clubLights) {
+      const inClub = anim.current.place === "underground-club";
+      clubLightState.step(inClub ? getMixBands() : null, dt, { reducedMotion });
+      if (inClub || !clubLightState.state.idle) world.clubLights.apply(clubLightState.state);
     }
 
     // Park trees sway in the wind; fountain spray and ripples run. Reduced motion: no sway,
@@ -1472,10 +1474,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         : nearSpaceInst
           ? { text: nearSpaceInst.prompt.toLowerCase(), key: "e" }
           : (() => {
-              const inLR = a.place === "record-shop" && (() => {
-                const sp = spaces.find((s) => s.slug === "record-shop");
-                return sp ? (Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5)) : false;
-              })();
+              const inLR = a.place === "record-shop" && inListeningBooth(...spaceLocal("record-shop", p.x, p.z));
               const effPl = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4 ? "taco-truck" : a.place;
               const t = spaceInteractions.promptFor(effPl, { inListeningRoom: inLR });
               return t ? { text: t.toLowerCase(), key: "e" } : null;

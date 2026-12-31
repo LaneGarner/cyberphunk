@@ -858,6 +858,10 @@ function buildAudioGraph() {
   const peakTap = Tone.getContext().rawContext.createAnalyser();
   peakTap.fftSize = 4096;
   limiter.connect(peakTap);
+  const lightTap = Tone.getContext().rawContext.createAnalyser();
+  lightTap.fftSize = 1024;
+  lightTap.smoothingTimeConstant = 0.55;
+  limiter.connect(lightTap);
   const master = nativeGain(0);
   Tone.connect(master, compressor);
 
@@ -890,6 +894,8 @@ function buildAudioGraph() {
     meter,
     peakTap,
     peakBuffer: new Float32Array(peakTap.fftSize),
+    lightTap,
+    lightBins: new Uint8Array(lightTap.frequencyBinCount),
     spaceFilter,
     songFilter,
     drone,
@@ -1123,6 +1129,41 @@ export function dropNeedle() {
 
 export function isAudioStarted() {
   return engine !== null;
+}
+
+const mixBands = { low: 0, mid: 0, high: 0, active: false };
+
+// Band edges (Hz) for the club lights: kick / low end, mids, highs.
+const BAND_EDGES = [[30, 160], [300, 2400], [4000, 12000]];
+
+/**
+ * Live low / mid / high energy (0..1) of the main mix, read from one analyser tap after
+ * the limiter. Reuses one object and one buffer (no per-frame allocation). Silent and
+ * inactive before audio starts or while paused.
+ */
+export function getMixBands() {
+  const g = engine;
+  if (!g || paused || pageHidden) {
+    mixBands.low = mixBands.mid = mixBands.high = 0;
+    mixBands.active = false;
+    return mixBands;
+  }
+  const bins = g.lightBins;
+  g.lightTap.getByteFrequencyData(bins);
+  const hzPerBin = g.lightTap.context.sampleRate / g.lightTap.fftSize;
+  const out = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const lo = Math.max(1, Math.floor(BAND_EDGES[k][0] / hzPerBin));
+    const hi = Math.min(bins.length - 1, Math.ceil(BAND_EDGES[k][1] / hzPerBin));
+    let sum = 0;
+    for (let i = lo; i <= hi; i++) sum += bins[i];
+    out[k] = hi >= lo ? sum / ((hi - lo + 1) * 255) : 0;
+  }
+  mixBands.low = out[0];
+  mixBands.mid = out[1];
+  mixBands.high = out[2];
+  mixBands.active = true;
+  return mixBands;
 }
 
 export function resetPeak() {

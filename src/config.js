@@ -254,7 +254,7 @@ const designedSpaces = [
     site: { anchor: [-52, -49.5], at: [73, -78.5], turn: 2 },
     design: {
       center: [-52, -50],
-      bounds: { minX: -61, maxX: -43, minZ: -58, maxZ: -41 },
+      bounds: { minX: -63, maxX: -41, minZ: -59.6, maxZ: -41 },
       spawn: [-52, -47],
       entrance: [-52, -36.6],
     },

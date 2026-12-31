@@ -1,14 +1,16 @@
 import * as THREE from "three";
 import { palette } from "../config.js";
 import { glowTexture, rng } from "./textures.js";
-import { BACKSTAGE_PIECES, BACKSTAGE_CABLES, BACKSTAGE_CURTAIN } from "./cityLayout.js";
+import { BACKSTAGE_PIECES, BACKSTAGE_CABLES, BACKSTAGE_CURTAIN, BACKSTAGE_TRAILERS, SOUND_BOARD } from "./cityLayout.js";
 
-// The private backstage behind keys and bass, at pill scale (the figure is 1.74 tall), so it
-// reads clearly apart from the giant stage instruments: walls closing it off east, west and
-// north, pass-through curtains open to the stage on the south, a green-room trailer and tent, a generator, a goal-post truss with hanging cans,
-// tripod work lights, stacks of road and flight cases, folding tables and chairs, and cable
-// runs snaking over the ground. Every solid piece matches a BACKSTAGE_PIECES collider;
-// the cables (and their ramps) are flat and walkable. Scenery only: no text, no signs.
+// The private backstage behind keys and bass, at real-world pill scale (the figure is 1.74
+// tall), so it reads clearly apart from the giant stage instruments: walls closing it off
+// east, west and north, heavy pass-through stage drapes on the south, a tight crew area
+// right behind the stage (monitor sound board, goal-post truss with hanging cans, road and
+// flight cases, tripod work lights), crew tables, a generator, two walk-in green-room
+// trailers along the back wall, and cable runs over the ground. Every solid piece matches
+// a BACKSTAGE_PIECES / BACKSTAGE_FIXTURES collider; the cables (and their ramps) are flat
+// and walkable. Scenery only: no text, no signs.
 
 const dummy = new THREE.Object3D();
 
@@ -64,47 +66,163 @@ function walls(grp) {
 
 function curtains(grp) {
   const c = BACKSTAGE_CURTAIN;
-  const cloth = new THREE.MeshStandardMaterial({ color: "#3a1d28", roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+  const cloth = new THREE.MeshStandardMaterial({ color: "#2a1620", roughness: 0.95, side: THREE.DoubleSide });
   const rail = new THREE.MeshStandardMaterial({ color: "#1c181a", metalness: 0.6, roughness: 0.4 });
-  const n = Math.round((c.maxX - c.minX) / 1.6);
-  const w = (c.maxX - c.minX) / n;
-  const strips = [];
-  for (let i = 0; i < n; i++) strips.push([c.minX + w * (i + 0.5), c.height / 2, c.z, w * 0.96, c.height - 0.1, 0.04, (i % 2 ? 1 : -1) * 0.04]);
-  const inst = boxes(grp, cloth, strips, { cast: false });
+  // Pleated drape panels: narrow folds alternating in depth and angle so the drapes read as
+  // hanging cloth Dude pushes straight through.
+  const pleat = 0.32;
+  const folds = [];
+  for (let x = c.minX + pleat / 2; x < c.maxX; x += pleat) {
+    const k = Math.round((x - c.minX) / pleat);
+    folds.push([x, c.height / 2 + 0.05, c.z + (k % 2 ? 0.06 : -0.06), pleat * 0.98, c.height - 0.1, 0.05, (k % 2 ? 1 : -1) * 0.35]);
+  }
+  const inst = boxes(grp, cloth, folds, { cast: false });
   if (inst) {
     inst.name = "backstage-curtains";
     inst.userData.nonSolid = true;
   }
+  boxes(grp, cloth, [[(c.minX + c.maxX) / 2, c.height - 0.25, c.z - 0.14, c.maxX - c.minX, 0.5, 0.06]], { cast: false }).userData.nonSolid = true;
   boxes(grp, rail, [[(c.minX + c.maxX) / 2, c.height, c.z, c.maxX - c.minX, 0.08, 0.08]], { cast: false }).userData.nonSolid = true;
 }
 
-// ---------- Green-room trailer: two-tone body on wheels, lit windows, door steps ----------
-function trailer(grp, glow) {
-  for (const p of pieces("trailer")) {
-    const [x, z] = mid(p);
-    const W = p.maxX - p.minX;
-    const D = p.maxZ - p.minZ;
-    const body = new THREE.MeshStandardMaterial({ color: "#e6d6bc", roughness: 0.55, metalness: 0.15 });
-    const stripe = new THREE.MeshStandardMaterial({ color: palette.terracotta, roughness: 0.6 });
-    const dark = new THREE.MeshStandardMaterial({ color: "#221a1e", roughness: 0.7 });
-    const bodyH = p.height - 0.65;
-    boxes(grp, body, [[x, 0.65 + bodyH / 2, z, W - 0.1, bodyH, D - 0.1]]);
-    boxes(grp, stripe, [[x, 1.25, z, W - 0.06, 0.28, D - 0.06], [x, p.height - 0.12, z, W - 0.06, 0.14, D - 0.06]], { cast: false });
-    const win = glowBasic("#ffcf94", glow, { day: 0.35, night: 1.6 });
-    const front = p.maxZ;
-    boxes(grp, win, [-4, -1.6, 2.6, 4.4].map((dx) => [x + dx, 2.3, front - 0.02, 1.1, 0.7, 0.04]), { cast: false });
-    boxes(grp, dark, [[x + 0.6, 1.9, front - 0.01, 0.95, 2.0, 0.04]], { cast: false });
-    // Wheels, hitch and steadying jacks.
-    const wheels = [[-1.4, -1], [-1.4, 1], [-0.4, -1], [-0.4, 1]].map(([dx, s]) => [x + dx, 0.38, z + s * (D / 2 - 0.15)]);
-    instanced(grp, new THREE.CylinderGeometry(0.38, 0.38, 0.26, 16), dark, wheels, ([wx, wy, wz], o) => {
-      o.position.set(wx, wy, wz);
-      o.rotation.x = Math.PI / 2;
-    });
-    boxes(grp, dark, [[p.maxX + 0.0, 0.5, z, 0.1, 0.1, 0.1], [p.minX + 0.6, 0.33, z - D / 2 + 0.4, 0.12, 0.66, 0.12], [p.maxX - 0.6, 0.33, z + D / 2 - 0.4, 0.12, 0.66, 0.12]], { cast: false });
-    // Two low steps to the door (walkable: below the step height).
-    const steps = new THREE.MeshStandardMaterial({ color: "#6a5a52", roughness: 0.8, metalness: 0.3 });
-    boxes(grp, steps, [[x + 0.6, 0.12, front + 0.35, 1.1, 0.24, 0.6], [x + 0.6, 0.36, front + 0.1, 1.1, 0.24, 0.3]]);
+// ---------- Green-room trailers: walk-in body on wheels, couch, table and mirrored vanity ----------
+function trailers(grp, glow) {
+  const body = new THREE.MeshStandardMaterial({ color: "#e6d6bc", roughness: 0.55, metalness: 0.15 });
+  const inside = new THREE.MeshStandardMaterial({ color: "#d8c8b0", roughness: 0.8 });
+  const stripe = new THREE.MeshStandardMaterial({ color: palette.terracotta, roughness: 0.6 });
+  const dark = new THREE.MeshStandardMaterial({ color: "#221a1e", roughness: 0.7 });
+  const floor = new THREE.MeshStandardMaterial({ color: "#7a5a44", roughness: 0.75 });
+  const roof = new THREE.MeshStandardMaterial({ color: "#cfc2ae", roughness: 0.6, metalness: 0.2 });
+  const couch = new THREE.MeshStandardMaterial({ color: "#5a3a4a", roughness: 0.85 });
+  const wood = new THREE.MeshStandardMaterial({ color: "#8a6242", roughness: 0.6 });
+  const mirror = new THREE.MeshStandardMaterial({ color: "#c8d4d8", metalness: 0.9, roughness: 0.08 });
+  const win = glowBasic("#ffcf94", glow, { day: 0.35, night: 1.6 });
+  const bulb = glowBasic("#ffe2b0", glow, { day: 0.8, night: 2.2 });
+  const L = { shells: [], linings: [], stripes: [], darks: [], floors: [], roofs: [], woods: [], couches: [], mirrors: [], windows: [], bulbs: [], wheels: [] };
+  for (const t of BACKSTAGE_TRAILERS) {
+    const x = (t.minX + t.maxX) / 2;
+    const z = (t.minZ + t.maxZ) / 2;
+    const W = t.maxX - t.minX;
+    const D = t.maxZ - t.minZ;
+    const w = t.wall;
+    const H = t.height;
+    for (const p of pieces("trailer").filter((q) => q.minX >= t.minX && q.maxX <= t.maxX && q.minZ >= t.minZ && q.maxZ <= t.maxZ)) {
+      const [px, pz] = mid(p);
+      L.shells.push([px, H / 2, pz, p.maxX - p.minX, H, p.maxZ - p.minZ]);
+      L.stripes.push([px, 1.25, pz, p.maxX - p.minX + 0.02, 0.24, p.maxZ - p.minZ + 0.02]);
+    }
+    // Warm lining just inside the walls, floor one low step up, roof slab with a lip.
+    L.linings.push([x, H / 2, t.minZ + w + 0.01, W - 2 * w, H - 0.1, 0.02], [t.minX + w + 0.01, H / 2, z, 0.02, H - 0.1, D - 2 * w], [t.maxX - w - 0.01, H / 2, z, 0.02, H - 0.1, D - 2 * w]);
+    L.floors.push([x, t.floor / 2, z, W, t.floor, D]);
+    L.roofs.push([x, H, z, W + 0.1, 0.2, D + 0.1]);
+    // Door header, a low step and windows either side of the door.
+    const dx = (t.door[0] + t.door[1]) / 2;
+    L.darks.push([dx, H - 0.45, t.maxZ - w / 2, t.door[1] - t.door[0], 0.9, w + 0.02]);
+    L.woods.push([dx, 0.08, t.maxZ + 0.3, t.door[1] - t.door[0] + 0.2, 0.16, 0.6]);
+    for (const wx of [t.minX + 1.6, t.maxX - 1.6]) L.windows.push([wx, 2.2, t.maxZ + 0.005, 1.4, 0.7, 0.02], [wx, 2.2, t.maxZ - w - 0.005, 1.4, 0.7, 0.02]);
+    // Couch against the back wall: seat, back and arms.
+    const c = t.couch;
+    const cx = (c.minX + c.maxX) / 2;
+    const cz = (c.minZ + c.maxZ) / 2;
+    L.couches.push([cx, t.floor + 0.22, cz + 0.1, c.maxX - c.minX - 0.3, 0.44, c.maxZ - c.minZ - 0.2]);
+    L.couches.push([cx, t.floor + 0.62, c.minZ + 0.14, c.maxX - c.minX, 0.5, 0.28]);
+    for (const ax of [c.minX + 0.15, c.maxX - 0.15]) L.couches.push([ax, t.floor + 0.32, cz, 0.3, 0.64, c.maxZ - c.minZ]);
+    // Low coffee table.
+    const tb = t.table;
+    L.woods.push([(tb.minX + tb.maxX) / 2, tb.height - 0.03, (tb.minZ + tb.maxZ) / 2, tb.maxX - tb.minX, 0.06, tb.maxZ - tb.minZ]);
+    for (const [lx, lz] of [[tb.minX + 0.08, tb.minZ + 0.08], [tb.maxX - 0.08, tb.minZ + 0.08], [tb.minX + 0.08, tb.maxZ - 0.08], [tb.maxX - 0.08, tb.maxZ - 0.08]]) L.darks.push([lx, t.floor + 0.2, lz, 0.05, 0.4, 0.05]);
+    // Vanity counter with a mirror and a row of bulbs on the end wall.
+    const v = t.vanity;
+    const vz = (v.minZ + v.maxZ) / 2;
+    L.woods.push([(v.minX + v.maxX) / 2, (v.height + t.floor) / 2, vz, v.maxX - v.minX, v.height - t.floor, v.maxZ - v.minZ]);
+    const wallX = t.vanity === "maxX" ? t.maxX - w - 0.03 : t.minX + w + 0.03;
+    L.mirrors.push([wallX, 1.95, vz, 0.02, 0.9, 1.6]);
+    for (let k = 0; k < 5; k++) L.bulbs.push([wallX, 2.48, vz - 0.8 + k * 0.4]);
+    // Wheels showing under the body.
+    for (const [wx, sz] of [[-1.4, -1], [-1.4, 1], [-0.4, -1], [-0.4, 1]]) L.wheels.push([x + wx, 0.3, z + sz * (D / 2 + 0.02)]);
   }
+  boxes(grp, body, L.shells);
+  boxes(grp, inside, L.linings, { cast: false });
+  boxes(grp, stripe, L.stripes, { cast: false });
+  boxes(grp, floor, L.floors, { cast: false });
+  boxes(grp, roof, L.roofs);
+  boxes(grp, dark, L.darks, { cast: false });
+  boxes(grp, wood, L.woods);
+  boxes(grp, couch, L.couches);
+  boxes(grp, mirror, L.mirrors, { cast: false });
+  boxes(grp, win, L.windows, { cast: false });
+  instanced(grp, new THREE.SphereGeometry(0.06, 8, 6), bulb, L.bulbs, ([bx, by, bz], o) => o.position.set(bx, by, bz), { cast: false });
+  instanced(grp, new THREE.CylinderGeometry(0.3, 0.3, 0.22, 16), dark, L.wheels, ([wx, wy, wz], o) => {
+    o.position.set(wx, wy, wz);
+    o.rotation.x = Math.PI / 2;
+  });
+}
+
+// ---------- Sound board: static mixing console with channel strips (ready for live controls) ----------
+/**
+ * Builds the console from SOUND_BOARD and returns { group, strips, setFader, setMeter }.
+ * Each strip's fader cap and meter live in instanced meshes indexed by strip, so live
+ * wiring later only calls setFader(i, 0..1) / setMeter(i, 0..1).
+ */
+export function buildSoundBoard(glow, spec = SOUND_BOARD) {
+  const grp = new THREE.Group();
+  grp.name = "backstage-sound-board";
+  const W = spec.maxX - spec.minX;
+  const D = spec.maxZ - spec.minZ;
+  const x0 = (spec.minX + spec.maxX) / 2;
+  const z0 = (spec.minZ + spec.maxZ) / 2;
+  const frame = new THREE.MeshStandardMaterial({ color: "#1c1a1e", metalness: 0.5, roughness: 0.45 });
+  const panel = new THREE.MeshStandardMaterial({ color: "#3a3640", metalness: 0.6, roughness: 0.35 });
+  const capMat = new THREE.MeshStandardMaterial({ color: "#e8e0d4", roughness: 0.4 });
+  const knobMat = new THREE.MeshStandardMaterial({ color: "#2a2428", roughness: 0.5 });
+  const slotMat = new THREE.MeshBasicMaterial({ color: "#0c0a0c" });
+  const meterMat = glowBasic("#7ad08a", glow, { day: 0.9, night: 1.8 });
+  // Desk body, then the work surface tilting up toward the stage (engineer on the minZ side).
+  boxes(grp, frame, [[x0, (spec.height - 0.16) / 2, z0, W - 0.2, spec.height - 0.16, D - 0.2]]);
+  const top = new THREE.Group();
+  top.position.set(x0, spec.height - 0.08, z0);
+  top.rotation.x = -0.18;
+  grp.add(top);
+  boxes(top, panel, [[0, 0, 0, W, 0.08, D]]);
+  boxes(top, frame, [[0, 0.03, -D / 2 + 0.05, W, 0.1, 0.1]], { cast: false });
+  const n = spec.channels + spec.masters;
+  const pitch = (W - 0.3) / n;
+  const strips = [];
+  for (let i = 0; i < n; i++) strips.push({ index: i, master: i >= spec.channels, x: -W / 2 + 0.15 + pitch * (i + 0.5), fader: 0, meter: 0 });
+  const travel = 0.34;
+  const faderZ0 = -D / 2 + 0.2;
+  boxes(top, slotMat, strips.map((st) => [st.x, 0.045, faderZ0 + travel / 2, 0.012, 0.005, travel]), { cast: false });
+  const knobs = [];
+  for (const st of strips) for (let k = 0; k < 4; k++) knobs.push([st.x, 0.06, faderZ0 + travel + 0.12 + k * 0.12]);
+  instanced(top, new THREE.CylinderGeometry(0.018, 0.018, 0.03, 10), knobMat, knobs, ([kx, ky, kz], o) => o.position.set(kx, ky, kz), { cast: false });
+  boxes(top, frame, [[0, 0.09, D / 2 - 0.08, W - 0.1, 0.14, 0.1]], { cast: false });
+  const caps = instanced(top, new THREE.BoxGeometry(0.04, 0.03, 0.025), capMat, strips, () => {}, { cast: false });
+  const meters = instanced(top, new THREE.BoxGeometry(1, 1, 1), meterMat, strips, () => {}, { cast: false });
+  const m = new THREE.Matrix4();
+  const setFader = (i, v) => {
+    const st = strips[i];
+    if (!st) return;
+    st.fader = Math.max(0, Math.min(1, v));
+    m.makeTranslation(st.x, 0.06, faderZ0 + travel * (1 - st.fader));
+    caps.setMatrixAt(i, m);
+    caps.instanceMatrix.needsUpdate = true;
+  };
+  const setMeter = (i, v) => {
+    const st = strips[i];
+    if (!st) return;
+    st.meter = Math.max(0, Math.min(1, v));
+    const h = 0.01 + 0.07 * st.meter;
+    m.makeScale(pitch * 0.5, h, 0.03).setPosition(st.x, 0.16 + h / 2, D / 2 - 0.08);
+    meters.setMatrixAt(i, m);
+    meters.instanceMatrix.needsUpdate = true;
+  };
+  strips.forEach((st, i) => {
+    setFader(i, st.master ? 0.8 : 0.45 + (0.35 * ((i * 7) % 5)) / 4);
+    setMeter(i, 0.2 + (0.6 * ((i * 3) % 4)) / 3);
+  });
+  caps.computeBoundingSphere();
+  meters.computeBoundingSphere();
+  return { group: grp, strips, setFader, setMeter };
 }
 
 // ---------- Generator: enclosed set with louvres, exhaust stack and a status lamp ----------
@@ -123,63 +241,6 @@ function generator(grp, glow) {
     instanced(grp, new THREE.CylinderGeometry(0.08, 0.08, 0.6, 10), dark, [[x + W / 2 - 0.5, z]], ([ex, ez], o) => o.position.set(ex, p.height - 0.05, ez));
     boxes(grp, glowBasic("#ffb070", glow, { day: 0.9, night: 2.2 }), [[x + 1.0, 1.0, p.maxZ - 0.02, 0.1, 0.1, 0.03]], { cast: false });
   }
-}
-
-// ---------- Green-room tent: fabric back and side walls, peaked roof, string bulbs ----------
-function tent(grp, glow) {
-  const back = pieces("tent-back")[0];
-  const sides = pieces("tent-side");
-  if (!back) return;
-  const fabric = new THREE.MeshStandardMaterial({ color: "#e8dcc6", roughness: 0.9, side: THREE.DoubleSide });
-  const roofMat = new THREE.MeshStandardMaterial({ color: palette.duskPlum, roughness: 0.85, side: THREE.DoubleSide });
-  const pole = new THREE.MeshStandardMaterial({ color: "#b8ada2", metalness: 0.6, roughness: 0.4 });
-  const minX = back.minX;
-  const maxX = back.maxX;
-  const minZ = back.minZ;
-  const maxZ = sides[0].maxZ;
-  const eave = 2.6;
-  const ridge = back.height;
-  const walls = [[(minX + maxX) / 2, eave / 2, (back.minZ + back.maxZ) / 2, maxX - minX, eave, back.maxZ - back.minZ]];
-  for (const s of sides) walls.push([(s.minX + s.maxX) / 2, eave / 2, (s.minZ + s.maxZ) / 2, s.maxX - s.minX, eave, s.maxZ - s.minZ]);
-  boxes(grp, fabric, walls);
-  // Gable ends close the triangle above the side walls.
-  const gable = new THREE.Shape();
-  const D = maxZ - minZ;
-  gable.moveTo(-D / 2, 0);
-  gable.lineTo(D / 2, 0);
-  gable.lineTo(0, ridge - eave);
-  gable.closePath();
-  for (const s of sides) {
-    const m = new THREE.Mesh(new THREE.ShapeGeometry(gable), fabric);
-    m.position.set((s.minX + s.maxX) / 2, eave, (minZ + maxZ) / 2);
-    m.rotation.y = Math.PI / 2;
-    grp.add(m);
-  }
-  // Two sloped roof panels from the ridge (along x) down to front and back eaves.
-  const slope = Math.hypot(D / 2, ridge - eave);
-  const tilt = Math.atan2(ridge - eave, D / 2);
-  for (const s of [-1, 1]) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(maxX - minX + 0.3, slope + 0.15), roofMat);
-    m.position.set((minX + maxX) / 2, (ridge + eave) / 2, (minZ + maxZ) / 2 + (s * D) / 4);
-    m.rotation.set(-Math.PI / 2 + s * tilt, 0, 0);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    grp.add(m);
-  }
-  const posts = [[minX + 0.1, maxZ], [maxX - 0.1, maxZ]];
-  instanced(grp, new THREE.CylinderGeometry(0.05, 0.05, eave, 8), pole, posts, ([x, z], o) => o.position.set(x, eave / 2, z));
-  // Rug inside, warm bulbs along the front eave.
-  const rug = new THREE.Mesh(new THREE.PlaneGeometry(maxX - minX - 1.2, D - 1.4), new THREE.MeshStandardMaterial({ color: "#8a4a3a", roughness: 1 }));
-  rug.rotation.x = -Math.PI / 2;
-  rug.position.set((minX + maxX) / 2, 0.03, (minZ + maxZ) / 2);
-  rug.receiveShadow = true;
-  grp.add(rug);
-  const bulbs = [];
-  for (let i = 0; i <= 14; i++) {
-    const t = i / 14;
-    bulbs.push([minX + 0.2 + t * (maxX - minX - 0.4), eave - 0.15 - Math.sin(t * Math.PI * 3) ** 2 * 0.18, maxZ + 0.05]);
-  }
-  instanced(grp, new THREE.SphereGeometry(0.07, 8, 6), glowBasic("#ffd9a0", glow, { day: 0.5, night: 2.4 }), bulbs, ([x, y, z], o) => o.position.set(x, y, z), { cast: false });
 }
 
 // ---------- Folding tables and chairs (each "lounge" piece is one table with chairs) ----------
@@ -263,7 +324,7 @@ function workLights(grp, glow) {
     const [x, z] = mid(p);
     const H = p.height;
     // Face the backstage centre.
-    const yaw = Math.atan2(0 - x, -73 - z);
+    const yaw = Math.atan2(0 - x, -62 - z);
     for (let k = 0; k < 3; k++) {
       const a = (k / 3) * Math.PI * 2;
       legs.push([x + Math.cos(a) * 0.22, z + Math.sin(a) * 0.22, a]);
@@ -358,7 +419,7 @@ function cables(grp) {
   const ramp = new THREE.MeshStandardMaterial({ color: "#c88a3a", roughness: 0.7 });
   const geo = new THREE.CylinderGeometry(0.4, 0.4, 1.4, 3, 1);
   geo.rotateZ(Math.PI / 2);
-  instanced(grp, geo, ramp, [[-2.9, -76], [-3.2, -68.6]], ([x, z], o) => {
+  instanced(grp, geo, ramp, [[-1.5, -52], [-3, -64]], ([x, z], o) => {
     o.position.set(x, 0.0, z);
     o.rotation.set(0, 0.35, 0);
     o.scale.set(1, 0.22, 1);
@@ -370,9 +431,11 @@ export function buildBackstage(glow) {
   grp.name = "festival-backstage";
   walls(grp);
   curtains(grp);
-  trailer(grp, glow);
+  trailers(grp, glow);
   generator(grp, glow);
-  tent(grp, glow);
+  const board = buildSoundBoard(glow);
+  grp.add(board.group);
+  grp.userData.soundBoard = board;
   lounges(grp);
   truss(grp, glow);
   workLights(grp, glow);

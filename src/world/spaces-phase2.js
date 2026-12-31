@@ -20,9 +20,9 @@ import {
 // frees all of it on realm switches.
 
 export const CLUB = {
-  minX: -61,
-  maxX: -43,
-  minZ: -58,
+  minX: -63,
+  maxX: -41,
+  minZ: -59.6,
   maxZ: -41,
   wall: 0.45,
   height: 5,
@@ -81,6 +81,20 @@ function column(x, z, half, height) {
   return aabb(x - half, x + half, z - half, z + half, height);
 }
 
+// DJ table (same size as before), the speaker stacks either side with walk-round gaps, and
+// the bar along the east wall: back shelf, a walkable aisle behind the counter, the counter
+// and a row of landable stools in front of it.
+export const DJ = { minX: -54.5, maxX: -49.5, minZ: -55.4, maxZ: -53.6 };
+export const SPEAKERS = [-58.6, -47.6].map((x0) => ({ minX: x0, maxX: x0 + 2.2, minZ: -56.55, maxZ: -54.4 }));
+export const BAR = {
+  shelf: { minX: CLUB.maxX - CLUB.wall - 0.4, maxX: CLUB.maxX - CLUB.wall, minZ: -55, maxZ: -44.5, height: 2.4 },
+  counter: { minX: -44.5, maxX: -43.85, minZ: -54.4, maxZ: -45.2, height: 1.1 },
+  stoolX: -45.15,
+  stoolZ: [-53.8, -52.6, -51.4, -50.2, -49, -47.8, -46.6, -45.4],
+  stoolHalf: 0.25,
+  stoolY: 0.78,
+};
+
 const DECK_BENTS = [-10, 10, 15.4];
 // The loop viaduct carries the track outside the hall, so the hall has no track-only bents.
 const TRACK_BENTS = [];
@@ -102,17 +116,18 @@ export const phase2Colliders = {
     column(-47.2, -52.5, 0.45, CLUB.height),
     aabb(CLUB.doorMinX - 0.25, CLUB.doorMinX, CLUB.descentMinZ, CLUB.maxZ, 1.0),
     aabb(CLUB.doorMaxX, CLUB.doorMaxX + 0.25, CLUB.descentMinZ, CLUB.maxZ, 1.0),
-    aabb(-54.5, -49.5, -56.4, -54.6, 1.2),
-    aabb(-57.6, -55.4, -57.55, -55.4, 3.8),
-    aabb(-48.6, -46.4, -57.55, -55.4, 3.8),
-    aabb(CLUB.minX + CT, -58.3, -55.2, -43.8, 1.2),
-    aabb(-45.7, CLUB.maxX - CT, -55.2, -43.8, 1.2),
-    // Six brass cocktail tables along the banquette booths
-    ...[-1, 1].flatMap((sg) => {
-      const wall = sg < 0 ? CLUB.minX + CT : CLUB.maxX - CT;
-      const tx = wall - sg * 1.75;
-      return [-53.23, -49.5, -45.77].map((z) => aabb(tx - 0.42, tx + 0.42, z - 0.42, z + 0.42, 0.72));
+    aabb(DJ.minX, DJ.maxX, DJ.minZ, DJ.maxZ, 1.2),
+    ...SPEAKERS.map((sp) => aabb(sp.minX, sp.maxX, sp.minZ, sp.maxZ, 3.8)),
+    aabb(CLUB.minX + CT, CLUB.minX + CT + 2.25, -55.2, -43.8, 1.2),
+    // Three brass cocktail tables along the west banquette
+    ...[-53.23, -49.5, -45.77].map((z) => {
+      const tx = CLUB.minX + CT + 1.75;
+      return aabb(tx - 0.42, tx + 0.42, z - 0.42, z + 0.42, 0.72);
     }),
+    // Bar: back shelf, counter, stools (landable seats)
+    { ...BAR.shelf },
+    { ...BAR.counter },
+    ...BAR.stoolZ.map((z) => aabb(BAR.stoolX - BAR.stoolHalf, BAR.stoolX + BAR.stoolHalf, z - BAR.stoolHalf, z + BAR.stoolHalf, BAR.stoolY)),
   ],
 
   // Elevated platform: ticket hall under the north deck, deck + track piers (the hall
@@ -496,18 +511,13 @@ function buildClub(K) {
   const floorPlum = glowMat("#b47a98", 0.75);
   const stripGeo = new THREE.BoxGeometry(5.6, 0.012, 0.07);
   [-46, -48.4, -50.8, -53.2].forEach((z, i) => B.add(stripGeo, i % 2 ? floorPlum : floorAmber, null, [-52, 0.03, z]));
-  const lights = [
-    { material: floorAmber, base: floorAmber.color.clone(), phase: 0 },
-    { material: floorPlum, base: floorPlum.color.clone(), phase: Math.PI },
-    { material: covePlum, base: covePlum.color.clone(), phase: Math.PI / 2 },
-  ];
-
   // DJ booth: walnut front, dual turntables, mixer, gooseneck lamp
   const walnut = std({ map: woodTexture({ light: "#6b3c1f", dark: "#2b1408", lines: 70, seed: 161 }), roughness: 0.45 });
   const matte = std({ color: "#161215", roughness: 0.85 });
-  boxBetween(grp, walnut, -54.5, -49.5, 0, 1.1, -56.4, -54.6, true);
-  boxBetween(grp, matte, -54.6, -49.4, 1.1, 1.16, -56.5, -54.5);
-  boxBetween(grp, coveAmber, -54.4, -49.6, 0.08, 0.12, -54.59, -54.56);
+  boxBetween(grp, walnut, DJ.minX, DJ.maxX, 0, 1.1, DJ.minZ, DJ.maxZ, true);
+  boxBetween(grp, matte, DJ.minX - 0.1, DJ.maxX + 0.1, 1.1, 1.16, DJ.minZ - 0.1, DJ.maxZ + 0.1);
+  const djStrip = glowMat("#c77aa8", 0.8);
+  boxBetween(grp, djStrip, DJ.minX + 0.1, DJ.maxX - 0.1, 0.08, 0.12, DJ.maxZ + 0.01, DJ.maxZ + 0.04);
   const plinth = new THREE.BoxGeometry(0.9, 0.1, 0.7);
   const platter = new THREE.CylinderGeometry(0.3, 0.3, 0.03, 32);
   const record = new THREE.CylinderGeometry(0.29, 0.29, 0.012, 32);
@@ -516,22 +526,22 @@ function buildClub(K) {
   const recordMat = std({ color: "#0f0c10", roughness: 0.25 });
   const labelMat = std({ color: palette.terracotta, roughness: 0.5 });
   for (const x of [-53.5, -50.5]) {
-    B.add(plinth, K.brushed, null, [x, 1.21, -55.5]);
-    B.add(platter, K.darkSteel, null, [x - 0.08, 1.275, -55.5]);
-    B.add(record, recordMat, null, [x - 0.08, 1.295, -55.5]);
-    B.add(label, labelMat, null, [x - 0.08, 1.3, -55.5]);
-    B.add(arm, K.brushed, null, [x + 0.3, 1.31, -55.46], [0, 0.35, 0]);
+    B.add(plinth, K.brushed, null, [x, 1.21, -54.5]);
+    B.add(platter, K.darkSteel, null, [x - 0.08, 1.275, -54.5]);
+    B.add(record, recordMat, null, [x - 0.08, 1.295, -54.5]);
+    B.add(label, labelMat, null, [x - 0.08, 1.3, -54.5]);
+    B.add(arm, K.brushed, null, [x + 0.3, 1.31, -54.46], [0, 0.35, 0]);
   }
-  boxBetween(grp, K.darkSteel, -52.35, -51.65, 1.16, 1.24, -55.8, -55.2);
+  boxBetween(grp, K.darkSteel, -52.35, -51.65, 1.16, 1.24, -54.8, -54.2);
   const knob = new THREE.CylinderGeometry(0.025, 0.025, 0.03, 10);
   const knobMat = std({ color: palette.cream, roughness: 0.4 });
   const fader = new THREE.BoxGeometry(0.04, 0.03, 0.08);
   for (let i = 0; i < 4; i++) {
-    for (let j = 0; j < 3; j++) B.add(knob, knobMat, null, [-52.24 + i * 0.16, 1.255, -55.7 + j * 0.1]);
-    B.add(fader, coveAmber, null, [-52.24 + i * 0.16, 1.255, -55.3]);
+    for (let j = 0; j < 3; j++) B.add(knob, knobMat, null, [-52.24 + i * 0.16, 1.255, -54.7 + j * 0.1]);
+    B.add(fader, coveAmber, null, [-52.24 + i * 0.16, 1.255, -54.3]);
   }
-  addMesh(grp, new THREE.CylinderGeometry(0.012, 0.012, 0.45, 6), brass, [-49.75, 1.38, -56.2], [0.4, 0, 0]);
-  addMesh(grp, new THREE.SphereGeometry(0.05, 10, 8), glowMat("#ffd09a", 1.3), [-49.75, 1.58, -56.05]);
+  addMesh(grp, new THREE.CylinderGeometry(0.012, 0.012, 0.45, 6), brass, [-49.75, 1.38, -55.2], [0.4, 0, 0]);
+  addMesh(grp, new THREE.SphereGeometry(0.05, 10, 8), glowMat("#ffd09a", 1.3), [-49.75, 1.58, -55.05]);
 
   // Speaker stacks: matte black with walnut cheeks, warm-ringed drivers
   const cone = new THREE.CircleGeometry(1, 32);
@@ -540,14 +550,14 @@ function buildClub(K) {
   const ringMat = glowMat(palette.sunsetAmber, 0.6);
   const cap = new THREE.SphereGeometry(0.22, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   const cheek = new THREE.BoxGeometry(0.08, 1, 2.15);
-  for (const x0 of [-57.6, -48.6]) {
+  for (const { minX: x0 } of SPEAKERS) {
     const mx = x0 + 1.1;
-    const zf = -55.4;
-    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 0, 1.45, -57.55, zf, true);
-    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 1.48, 3.75, -57.45, zf, true);
+    const zf = -54.4;
+    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 0, 1.45, -56.55, zf, true);
+    boxBetween(grp, matte, x0 + 0.08, x0 + 2.12, 1.48, 3.75, -56.45, zf, true);
     for (const sx of [x0 + 0.04, x0 + 2.16]) {
-      B.add(cheek, walnut, null, [sx, 0.725, (-57.55 + zf) / 2], [0, 0, 0], [1, 1.45, 1]);
-      B.add(cheek, walnut, null, [sx, 2.615, (-57.45 + zf) / 2], [0, 0, 0], [1, 2.27, 0.95]);
+      B.add(cheek, walnut, null, [sx, 0.725, (-56.55 + zf) / 2], [0, 0, 0], [1, 1.45, 1]);
+      B.add(cheek, walnut, null, [sx, 2.615, (-56.45 + zf) / 2], [0, 0, 0], [1, 2.27, 0.95]);
     }
     for (const dx of [-0.48, 0.48]) {
       B.add(cone, coneMat, null, [mx + dx, 0.72, zf + 0.01], [0, 0, 0], [0.4, 0.4, 1]);
@@ -570,24 +580,106 @@ function buildClub(K) {
   const stem = new THREE.CylinderGeometry(0.04, 0.12, 0.66, 10);
   const candle = new THREE.SphereGeometry(0.05, 10, 8);
   const candleMat = glowMat("#ffc27e", 1.6);
-  for (const sg of [-1, 1]) {
-    const wall = sg < 0 ? C.minX + T : C.maxX - T;
-    const seatX = wall - sg * 0.575;
-    B.add(seatGeo, velvet, null, [seatX, 0.225, -49.5]);
-    B.add(backGeo, velvet, null, [wall - sg * 0.175, 0.875, -49.5]);
-    for (const z of [-55.1, -51.37, -47.63, -43.9]) B.add(divider, walnut, null, [wall - sg * 0.7, 0.75, z]);
+  {
+    const wall = C.minX + T;
+    B.add(seatGeo, velvet, null, [wall + 0.575, 0.225, -49.5]);
+    B.add(backGeo, velvet, null, [wall + 0.175, 0.875, -49.5]);
+    for (const z of [-55.1, -51.37, -47.63, -43.9]) B.add(divider, walnut, null, [wall + 0.7, 0.75, z]);
     for (const z of [-53.23, -49.5, -45.77]) {
-      const tx = wall - sg * 1.75;
+      const tx = wall + 1.75;
       B.add(tableTop, brass, null, [tx, 0.68, z]);
       B.add(stem, matte, null, [tx, 0.33, z]);
       B.add(candle, candleMat, null, [tx, 0.75, z]);
     }
   }
 
+  // Bar along the east wall: back shelf of plain bottle shapes, a walkable aisle behind the
+  // counter, one tap handle, plain glassware and a row of stools to sit up on.
+  const sh = BAR.shelf;
+  const ctr = BAR.counter;
+  boxBetween(grp, walnut, sh.minX, sh.maxX, 0, 0.9, sh.minZ, sh.maxZ, true);
+  boxBetween(grp, matte, sh.maxX - 0.04, sh.maxX, 0.9, sh.height, sh.minZ, sh.maxZ);
+  for (const y of [1.35, 1.85, 2.35]) boxBetween(grp, walnut, sh.minX, sh.maxX, y - 0.04, y, sh.minZ, sh.maxZ);
+  const bottleGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.3, 10);
+  const neckGeo = new THREE.CylinderGeometry(0.02, 0.03, 0.1, 8);
+  const bottleTints = ["#3e5a3a", "#6a4a2a", "#b8c8c0", "#4a2e2a", "#8a7a5a"].map((c) => glassMat(c, 0.6));
+  let bi = 0;
+  for (const y of [0.9, 1.35, 1.85]) {
+    for (let z = sh.minZ + 0.3; z < sh.maxZ - 0.2; z += 0.32) {
+      const tint = bottleTints[bi++ % bottleTints.length];
+      B.add(bottleGeo, tint, null, [(sh.minX + sh.maxX) / 2, y + 0.15, z]);
+      B.add(neckGeo, tint, null, [(sh.minX + sh.maxX) / 2, y + 0.35, z]);
+    }
+  }
+  boxBetween(grp, walnut, ctr.minX, ctr.maxX, 0, ctr.height - 0.06, ctr.minZ, ctr.maxZ, true);
+  boxBetween(grp, std({ color: "#2a2228", roughness: 0.3, metalness: 0.2 }), ctr.minX - 0.12, ctr.maxX + 0.05, ctr.height - 0.06, ctr.height, ctr.minZ - 0.05, ctr.maxZ + 0.05);
+  boxBetween(grp, brass, ctr.minX - 0.16, ctr.minX - 0.12, 0.2, 0.24, ctr.minZ, ctr.maxZ);
+  const barStrip = glowMat("#c77aa8", 0.8);
+  boxBetween(grp, barStrip, ctr.minX - 0.01, ctr.minX, 0.9, 0.95, ctr.minZ + 0.1, ctr.maxZ - 0.1);
+  const tapZ = (ctr.minZ + ctr.maxZ) / 2;
+  addMesh(grp, new THREE.CylinderGeometry(0.03, 0.03, 0.35, 8), K.brushed, [ctr.maxX - 0.15, ctr.height + 0.17, tapZ]);
+  addMesh(grp, new THREE.BoxGeometry(0.06, 0.06, 0.18), K.brushed, [ctr.maxX - 0.15, ctr.height + 0.32, tapZ - 0.08]);
+  addMesh(grp, new THREE.CylinderGeometry(0.025, 0.03, 0.22, 8), matte, [ctr.maxX - 0.15, ctr.height + 0.45, tapZ]);
+  const glassGeo = new THREE.CylinderGeometry(0.045, 0.035, 0.13, 12);
+  const clearGlass = glassMat("#e8eef0", 0.35);
+  for (const z of [-53.6, -53.3, -51.9, -50.4, -48.2, -47.9, -46.3]) B.add(glassGeo, clearGlass, null, [ctr.minX + 0.2, ctr.height + 0.065, z]);
+  const stoolSeat = new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18);
+  const stoolPost = new THREE.CylinderGeometry(0.035, 0.035, BAR.stoolY - 0.08, 8);
+  const stoolFoot = new THREE.CylinderGeometry(0.2, 0.22, 0.03, 16);
+  const stoolRing = new THREE.TorusGeometry(0.15, 0.015, 6, 20);
+  for (const z of BAR.stoolZ) {
+    B.add(stoolSeat, velvet, null, [BAR.stoolX, BAR.stoolY - 0.04, z]);
+    B.add(stoolPost, K.brushed, null, [BAR.stoolX, (BAR.stoolY - 0.08) / 2, z]);
+    B.add(stoolFoot, K.brushed, null, [BAR.stoolX, 0.015, z]);
+    B.add(stoolRing, brass, null, [BAR.stoolX, 0.32, z], [Math.PI / 2, 0, 0]);
+  }
+
+  // Moving lights: four heads on a ceiling bar over the dance floor, each with a soft beam.
+  const rigMat = std({ color: "#1c181c", metalness: 0.6, roughness: 0.4 });
+  boxBetween(grp, rigMat, -57, -47, H - 0.32, H - 0.24, -51.1, -50.9);
+  const beamGeo = new THREE.ConeGeometry(0.9, 4.2, 20, 1, true);
+  beamGeo.translate(0, -2.1, 0);
+  const beamMat = new THREE.MeshBasicMaterial({ color: "#d98ab8", transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+  const beamBase = beamMat.color.clone();
+  const headGeo = new THREE.BoxGeometry(0.28, 0.32, 0.28);
+  const beams = [-55.5, -53.5, -50.5, -48.5].map((x, i) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, H - 0.45, -51);
+    pivot.userData.phase = (i * Math.PI) / 2;
+    pivot.userData.nonSolid = true;
+    addMesh(pivot, headGeo, rigMat, [0, 0, 0]);
+    const beam = addMesh(pivot, beamGeo, beamMat, [0, -0.1, 0]);
+    beam.userData.noFade = true;
+    grp.add(pivot);
+    return pivot;
+  })
   halo(grp, haloMat(palette.duskPlum, 0.2), [-52, 2.6, -50], 14, 6);
-  const light = new THREE.PointLight("#ff9e74", 30, 18, 1.6);
+  const light = new THREE.PointLight("#ff9e74", 30, 20, 1.6);
   light.position.set(-52, 4.2, -51);
   grp.add(light);
+
+  // Music-reactive lighting: applies a clubLights.js state each frame by recolouring the
+  // existing materials and turning the moving heads (no lights or materials created per frame).
+  const main = [floorAmber, floorPlum, coveAmber].map((m) => ({ m, base: m.color.clone() }));
+  const accents = [covePlum, djStrip, barStrip].map((m) => ({ m, base: m.color.clone() }));
+  const hot = new THREE.Color("#ff5fa8");
+  const cool = new THREE.Color("#7a9cff");
+  const tint = new THREE.Color();
+  const lights = {
+    apply(st) {
+      const k = 0.4 + st.pulse;
+      for (const { m, base } of main) m.color.copy(base).lerp(hot, st.hue * 0.35).multiplyScalar(k);
+      tint.copy(hot).lerp(cool, st.hue);
+      for (const { m, base } of accents) m.color.copy(base).lerp(tint, 0.6).multiplyScalar(0.5 + st.accent);
+      beamMat.color.copy(beamBase).lerp(tint, 0.5);
+      beamMat.opacity = 0.06 + 0.12 * st.pulse;
+      for (const b of beams) {
+        const a = st.sweep + b.userData.phase;
+        b.rotation.set(0.35 * Math.sin(a), 0, 0.45 * Math.cos(a * 0.8));
+      }
+      light.intensity = 30 * (0.55 + 0.45 * st.pulse);
+    },
+  };
 
   B.flush(grp);
   return { group: grp, roof, lights };

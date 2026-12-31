@@ -19,6 +19,9 @@ import {
   BACKSTAGE_CURTAIN,
   BACKSTAGE_GAP,
   BACKSTAGE_PIECES,
+  BACKSTAGE_TRAILERS,
+  BACKSTAGE_FIXTURES,
+  SOUND_BOARD,
   BOARDWALK,
   BASKETBALL_COURT,
   COURT,
@@ -86,6 +89,7 @@ import {
 import { BAND, BUILDING_KINDS, OVERHANG_MAX, OVERHEAD_CLEAR, planOverhangs, planSolids } from "./world/buildings.js";
 import { moveWithSubsteps } from "./world/motion.js";
 import { FIGURE_WIDTH, MIN_AISLE, CLOSED_GAP, boxGap } from "./world/aisles.js";
+import { OBSTACLE_STEP } from "./world/collision.js";
 import { builtSpaces, cameraConfig, playerConfig, originMonument, realms } from "./config.js";
 import { placeAt } from "./places.js";
 import { FULL_LOOP_S, LOOP_SEGMENTS, trainStateAt } from "./world/loopTrain.js";
@@ -803,7 +807,7 @@ test("park, fountain, court and backstage colliders are in buildingAABBs and mat
     assert.ok(p.height > step, `${p.kind} at ${at(p)} is not solid`);
     assert.ok(solidAt((p.minX + p.maxX) / 2, (p.minZ + p.maxZ) / 2, step), `${p.kind} at ${at(p)} has no collider`);
   }
-  for (const kind of ["wall", "trailer", "generator", "tent-back", "lounge", "truss-tower", "cases", "work-light"]) {
+  for (const kind of ["wall", "trailer", "generator", "sound-board", "lounge", "truss-tower", "cases", "work-light"]) {
     assert.ok(BACKSTAGE_PIECES.some((p) => p.kind === kind), `backstage has no ${kind}`);
   }
   // Scenery is never drawn as a building on the map.
@@ -836,6 +840,36 @@ test("both parks, the court (through its fence gap) and the backstage are reacha
   assert.ok(can((bg.minX + bg.maxX) / 2, bg.z), "just inside the curtains unreachable");
   assert.ok(solidAt(BACKSTAGE.minX + 0.15, bg.z - 10, step) && solidAt(BACKSTAGE.maxX - 0.15, bg.z - 10, step) && solidAt(0, BACKSTAGE.minZ + 0.15, step), "backstage walls are not solid");
   for (const [x, z] of [[0, -72], [0, -84], [26, -80.5], [-31, -77], [-20, -82], [24, -74], [0, -64]]) assert.ok(can(x, z), `backstage spot ${x}, ${z} unreachable`);
+});
+
+test("backstage green rooms are walk-in trailers (no tent) and the sound board is walkable round", () => {
+  const can = reachable();
+  assert.ok(!BACKSTAGE_PIECES.some((p) => p.kind.startsWith("tent")), "the tent is still there");
+  assert.ok(BACKSTAGE_TRAILERS.length >= 1);
+  for (const t of BACKSTAGE_TRAILERS) {
+    // A wide doorway in the front wall, a floor one low step up and a roof Dude stands under.
+    assert.ok(t.door[1] - t.door[0] >= MIN_AISLE - 1e-9, "trailer door too narrow");
+    assert.ok(t.floor <= OBSTACLE_STEP, "trailer floor is not one low step");
+    const dx = (t.door[0] + t.door[1]) / 2;
+    for (let x = t.door[0] + 0.1; x < t.door[1] - 0.1; x += 0.2) assert.ok(!solidAt(x, t.maxZ - t.wall / 2, step), `trailer doorway blocked at ${x.toFixed(1)}`);
+    assert.ok(solidAt(t.door[0] - 0.5, t.maxZ - t.wall / 2, step) && solidAt(t.door[1] + 0.5, t.maxZ - t.wall / 2, step), "trailer front wall missing");
+    assert.ok(can(dx, t.maxZ + 1.2), "trailer door unreachable");
+    // Room inside to walk in and turn round, beside the couch, table and vanity.
+    const free = { minX: Math.max(t.couch.maxX, t.table.maxX), maxX: Math.min(t.vanity.minX, t.maxX - t.wall) };
+    if (t.vanity.minX < t.couch.minX) Object.assign(free, { minX: t.vanity.maxX, maxX: Math.min(t.couch.minX, t.table.minX) });
+    assert.ok(free.maxX - free.minX >= 2 * FIGURE_WIDTH, `trailer interior only ${(free.maxX - free.minX).toFixed(2)} wide`);
+    const ix = (free.minX + free.maxX) / 2;
+    assert.ok(can(ix, (t.minZ + t.maxZ) / 2), "inside the trailer unreachable");
+    assert.ok(can(dx, t.maxZ - 1), "just inside the trailer door unreachable");
+    for (const f of [t.couch, t.table, t.vanity]) assert.ok(BACKSTAGE_FIXTURES.includes(f) && inAABBs(f));
+    const roof = BACKSTAGE_FIXTURES.find((f) => f.minY != null && f.minX === t.minX && f.minZ === t.minZ);
+    assert.ok(roof && roof.minY - t.floor > 1.74 + 0.3, "trailer roof too low to stand under");
+  }
+  // The engineer stands behind the console, facing the stage.
+  assert.ok(BACKSTAGE_PIECES.some((p) => p.kind === "sound-board" && p.minX === SOUND_BOARD.minX));
+  assert.ok(SOUND_BOARD.channels >= 8);
+  assert.ok(can(0, SOUND_BOARD.minZ - 1), "behind the sound board unreachable");
+  assert.ok(can(SOUND_BOARD.maxX + 1, (SOUND_BOARD.minZ + SOUND_BOARD.maxZ) / 2), "beside the sound board unreachable");
 });
 
 test("the backstage stays clear of the four stages and the central record plaza", () => {
