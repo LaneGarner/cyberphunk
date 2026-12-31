@@ -21,6 +21,7 @@ import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
+import { createSpaceInteractions } from "./spaceInteractions.js";
 import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes } from "../audio/engine.js";
 import { setPlayKeyIntercept, resetInput, registerEscape } from "./input.js";
 import { registerContextAction } from "./input.js";
@@ -299,6 +300,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const lastBallHeldRef = useRef(false);
   const lastPlayPromptRef = useRef(null);
   const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayDown(id, pad), onRelease: (id, pad) => triggerPlayUp(id, pad), onReleaseAll: () => releaseAllPlayNotes(), onStateChange: (st) => onPlayState?.(st) }), []);
+  const spaceInteractions = useMemo(() => createSpaceInteractions(), []);
   const fadeElRef = useRef(null);
   useEffect(() => {
     const el = document.createElement("div");
@@ -550,10 +552,30 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     const enterNearby = () => {
       const p = rig.state.pos;
       const st = findNearbyStage(p.x, p.z, stages);
-      if (!st) return false;
-      resetInput();
-      playMode.enter(st);
-      return true;
+      if (st) {
+        resetInput();
+        playMode.enter(st);
+        return true;
+      }
+      const pl = anim.current.place;
+      const spaceInst = spaceInteractions.instrumentFor(pl);
+      if (spaceInst) {
+        resetInput();
+        playMode.enter({ id: spaceInst.id, name: spaceInst.name });
+        return true;
+      }
+      const act = spaceInteractions.interact(pl);
+      if (act) {
+        const notes = act.kind === "vinyl" ? act.record.notes : act.notes;
+        const pad = { notes, kind: "chord" };
+        triggerPlayDown("keys", pad);
+        window.setTimeout(() => triggerPlayUp("keys", pad), act.kind === "vinyl" ? 650 : 260);
+        const nextP = spaceInteractions.promptFor(pl);
+        lastPlayPromptRef.current = nextP;
+        onPlayPrompt?.(nextP);
+        return true;
+      }
+      return false;
     };
     const exitPlay = () => {
       playMode.exit();
@@ -580,7 +602,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     const unregPlay = registerContextAction({
       id: "play",
       priority: CONTEXT_PRIORITY.play,
-      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)),
+      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)) || Boolean(spaceInteractions.promptFor(anim.current.place)),
       run: () => {
         if (playMode.isActive()) exitPlay();
         else enterNearby();
@@ -957,7 +979,11 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     }
     playMode.step(dt);
     const nearStage = playMode.isActive() ? null : findNearbyStage(p.x, p.z, stages);
-    const playPrompt = nearStage ? `Play ${nearStage.name}` : null;
+    const playPrompt = playMode.isActive()
+      ? null
+      : nearStage
+        ? `Play ${nearStage.name}`
+        : spaceInteractions.promptFor(a.place);
     if (playPrompt !== lastPlayPromptRef.current) { lastPlayPromptRef.current = playPrompt; onPlayPrompt?.(playPrompt); }
     const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
     world.setStageGlow(playMode.applyGlowBoost(baseGlow));
