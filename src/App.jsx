@@ -126,6 +126,7 @@ export default function App() {
   const [started, setStarted] = useState(Boolean(shot));
   const [starting, setStarting] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [ridePrompt, setRidePrompt] = useState(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
   // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
@@ -260,6 +261,7 @@ export default function App() {
             onTogglePlayback={togglePlayback}
             onEnterRealm={enterRealm}
             onPlaceChange={onPlaceChange}
+            onRidePrompt={setRidePrompt}
             rigRef={rigRef}
           />
         )}
@@ -280,6 +282,21 @@ export default function App() {
         <>
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
+          {realm === "city" && ridePrompt && (
+            <button
+              type="button"
+              className="ride-button"
+              onClick={() => window.__cyberphunkToggleRide?.()}
+              style={{
+                position: "fixed", right: "18px", bottom: "84px", zIndex: 25,
+                padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(255,235,210,0.35)",
+                background: "rgba(22,16,28,0.82)", color: "#fff4e6", fontSize: "14px",
+                fontWeight: 600, letterSpacing: "0.02em", cursor: "pointer", backdropFilter: "blur(8px)",
+              }}
+            >
+              {ridePrompt} (F)
+            </button>
+          )}
           {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
         </>
       )}

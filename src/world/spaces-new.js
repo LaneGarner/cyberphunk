@@ -3,6 +3,8 @@ import { palette } from "../config.js";
 import { woodTexture, concreteTexture, glowTexture, rng } from "./textures.js";
 import { getInstrumentMaterials } from "./instruments.js";
 import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool } from "./rooftopPool.js";
+import { GREENBELT, RIVER_WALK } from "./cityLayout.js";
+import { RIVER_WALK_COLLIDERS, GREENBELT_COLLIDERS, greenbeltGround, buildRiverWalk, buildGreenbelt } from "./waterway.js";
 
 // Indoor spaces added from Phase 7 on, each designed straight in world coordinates (their
 // config.js site is the identity). Every space is one entry in NEW_SPACES:
@@ -1097,6 +1099,19 @@ export const NEW_SPACES = {
     colliders: ROOFTOP_POOL_COLLIDERS,
     ground: rooftopPoolGround,
     build: buildRooftopPool,
+  },
+  "river-walk": {
+    interior: RIVER_WALK,
+    extents: [],
+    colliders: RIVER_WALK_COLLIDERS,
+    build: buildRiverWalk,
+  },
+  greenbelt: {
+    interior: GREENBELT,
+    extents: [],
+    colliders: GREENBELT_COLLIDERS,
+    ground: greenbeltGround,
+    build: buildGreenbelt,
   },
 };
 

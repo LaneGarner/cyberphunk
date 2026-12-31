@@ -35,6 +35,7 @@ import {
 } from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
 import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
+import { clampToPaddleWater } from "./rides.js";
 
 const clamp = THREE.MathUtils.clamp;
 
@@ -109,6 +110,7 @@ export function usePlayerRig({
   wideLift = true,
   reducedMotion = false,
   memoryKey,
+  rides = null,
   minPitch = cameraConfig.minPitch,
   maxPitch = cameraConfig.maxPitch,
   allowUnderground = false,
@@ -403,7 +405,8 @@ export function usePlayerRig({
         speedFrac = walkFrac + (1 - walkFrac) * Math.max(0, (stickLen - 0.5) / 0.5);
       }
 
-      if (consumeHop()) startHop(hop, hopPhys.speed, state.vx, state.vz);
+      const rideSpec = rides?.activeSpec ?? null;
+      if (consumeHop() && (!rideSpec || rideSpec.hopEnabled)) startHop(hop, hopPhys.speed, state.vx, state.vz);
 
       let dx = 0;
       let dz = 0;
@@ -434,7 +437,10 @@ export function usePlayerRig({
       let sz = 0;
       let step = 0;
       if (len > 0) {
-        step = speedFrac * runSpeed * dt;
+        const activeSpeed = rideSpec
+          ? (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0])
+          : speedFrac * runSpeed;
+        step = activeSpeed * dt;
         if (fromTarget) step = Math.min(step, len);
         sx = (dx / len) * step;
         sz = (dz / len) * step;
@@ -447,13 +453,19 @@ export function usePlayerRig({
       if (sx !== 0 || sz !== 0) {
         const x0 = p.x;
         const z0 = p.z;
-        moveWithSubsteps(p, state, sx, sz, {
-          groundAt,
-          colliders,
-          radius: playerConfig.radius * scale * 0.7,
-          stepHeight: playerConfig.stepHeight,
-          bounds,
-        });
+        if (rideSpec?.waterOnly) {
+          const [wx, wz] = clampToPaddleWater(p.x + sx, p.z + sz, 0.7);
+          p.x = wx;
+          p.z = wz;
+        } else {
+          moveWithSubsteps(p, state, sx, sz, {
+            groundAt,
+            colliders,
+            radius: playerConfig.radius * scale * 0.7,
+            stepHeight: playerConfig.stepHeight,
+            bounds,
+          });
+        }
         vx = (p.x - x0) / dt;
         vz = (p.z - z0) / dt;
         if (hop.air) {
@@ -473,12 +485,18 @@ export function usePlayerRig({
       landed = stepHop(hop, dt, hopPhys.gravity);
     }
 
-    const g = groundAt(p.x, p.z);
-    if (Math.abs(g - state.groundY) <= playerConfig.stepHeight + 0.05) state.groundY = g;
+    const rideSpecNow = rides?.activeSpec ?? null;
+    if (rideSpecNow?.waterOnly) {
+      state.groundY = rideSpecNow.deckY;
+    } else {
+      const g = groundAt(p.x, p.z);
+      if (Math.abs(g - state.groundY) <= playerConfig.stepHeight + 0.05) state.groundY = g;
+    }
     p.y += (state.groundY - p.y) * Math.min(1, dt * 14);
 
     const moving = Math.hypot(vx, vz);
     state.speed += (moving - state.speed) * Math.min(1, dt * 6);
+    if (rides?.active) rides.syncActive(p.x, p.z, state.facing);
     // In first person the figure faces where the eye looks (mini-map arrow, and the view
     // to come back to in third person).
     const wantFacing = firstPerson ? facingForYaw(state.yaw) : moving > 0.2 ? Math.atan2(vx, vz) : null;

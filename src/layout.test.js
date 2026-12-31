@@ -221,10 +221,7 @@ test("reserved sites stay free of decorative towers and space buildings", () => 
   }
   // Sites that later phases build on from scratch are clear of every collider (the court
   // and backstage are built now; see the Phase 5 tests below).
-  for (const id of ["greenbelt", "creek", "river-walk"]) {
-    const r = reservedSite(id).rect;
-    for (const b of buildingAABBs) assert.ok(!overlaps(b, r), `collider at ${at(b)} on the ${id} site`);
-  }
+  // All reserved sites are now built; waterway colliders are water-only (tested in waterway.test.js).
   // Two block-sized parks behind the start (+z), the court and garden inside them, the market beside one.
   const [, sz] = playerConfig.start;
   for (const p of PARKS) {
@@ -414,10 +411,10 @@ test("streets, alleys, parks, the market and the reserved lots are all walkable"
     "library lot": [0, -115],
     "greenbelt trail": [0, -128],
     "greenbelt by the creek mouth": [-142, -140],
-    "creek by the pier": [-142, 70],
+    "west ring beside the creek": [-147, 70],
     "creek under the west avenue bridge": [-142, 0],
-    "river walk": [-80, 122],
-    "river walk water": [-120, 125],
+    "river walk boardwalk": [-80, 109],
+    "river walk south bank": [-120, 138],
     "gym block": [73, 73],
     "south ring road": [0, 152],
     "east ring road": [152, 0],
@@ -607,7 +604,7 @@ test("waterways: Greenbelt along the top edge, River Walk west toward +z, a narr
       for (const o of planOverhangs(t.plan)) assert.ok(!overlaps(o, w), `overhang of ${at(t.box)} over a waterway`);
     }
     for (const [slug, b] of spaceEntries) assert.ok(!overlaps(b, w), `${slug} on a waterway`);
-    for (const b of buildingAABBs) assert.ok(!overlaps(b, w), `collider at ${at(b)} in a waterway corridor`);
+    for (const b of buildingAABBs) { if (!b.water) assert.ok(!overlaps(b, w), `collider at ${at(b)} in a waterway corridor`); }
   }
   // Where the corridors pass streets they go under bridges, never across the ring road.
   assert.ok(reservedSite("creek").bridges.length >= 4 && reservedSite("greenbelt").bridges.length >= 4);

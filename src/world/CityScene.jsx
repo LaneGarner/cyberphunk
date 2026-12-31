@@ -13,6 +13,9 @@ import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
 import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
 import { createElevatorController } from "./rooftopPool.js";
+import { cityRides } from "./rides.js";
+import { buildPaddleboardMesh } from "./waterway.js";
+import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
@@ -63,6 +66,8 @@ export const CITY_SHOTS = {
   "farmers-market": placedShot("farmers-market", { player: [24, 114], facing: 0, cam: { pos: [24, 14, 102], target: [24, 1.4, 126], fov: 52 } }),
   "vegetable-garden": placedShot("vegetable-garden", { player: [-33.5, 63.75], facing: -Math.PI / 2, cam: { pos: [-22, 11, 64], target: [-34, 1.0, 64], fov: 50 } }),
   "rooftop-pool": placedShot("rooftop-pool", { player: [115, 69.2], facing: Math.PI, cam: { pos: [115, 34, 78], target: [115, 27.2, 62], fov: 52 } }),
+  "river-walk": placedShot("river-walk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
+  greenbelt: placedShot("greenbelt", { player: [0, -128.5], facing: Math.PI, cam: { pos: [8, 12, -120], target: [-4, 1.2, -138], fov: 52 } }),
   "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
   turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
   guitar: { player: [33, 30], facing: Math.PI, cam: { pos: [24, 9, 36], target: [25.4, 3, 20.8], fov: 42 } },
@@ -209,7 +214,33 @@ export function SunsetEnv({ intensity = 1, sky = null }) {
     scene.environment = k.render(sky);
     scene.environmentIntensity = intensity * (sky ? sky.env : 1);
     // `sky` only matters through its signature.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const toggleRide = useCallback(() => {
+    const p = rig.state.pos;
+    const res = cityRides.toggle(p.x, p.z, rig.state.facing);
+    if (!res) return;
+    if (res.action === "mount") {
+      const spec = cityRides.activeSpec;
+      rig.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
+    } else {
+      rig.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
+    }
+  }, [rig]);
+  useEffect(() => {
+    window.__cyberphunkToggleRide = toggleRide;
+    const onKey = (e) => {
+      if (!input.enabled || e.repeat) return;
+      if (commandFor(e) === "ride") {
+        e.preventDefault();
+        toggleRide();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      delete window.__cyberphunkToggleRide;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [toggleRide]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, scene, intensity, signature]);
   return null;
 }
@@ -253,9 +284,23 @@ function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, dt * rate);
 }
 
-export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, rigRef }) {
+export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, rigRef }) {
   const world = useMemo(() => buildCityWorld(), []);
   const elevator = useMemo(() => createElevatorController(), []);
+  const rideMeshes = useMemo(() => {
+    const grp = new THREE.Group();
+    grp.name = "city-rides";
+    const byId = new Map();
+    for (const v of cityRides.vehicles) {
+      const mesh = buildPaddleboardMesh();
+      mesh.position.set(v.x, 0.04, v.z);
+      mesh.rotation.y = v.yaw;
+      grp.add(mesh);
+      byId.set(v.id, mesh);
+    }
+    return { group: grp, byId };
+  }, []);
+  const lastPromptRef = useRef(null);
   const fadeElRef = useRef(null);
   useEffect(() => {
     const el = document.createElement("div");
@@ -365,6 +410,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
 
   const rig = usePlayerRig({
     memoryKey: initialPlace || "city",
+    rides: cityRides,
     start: spawn.position,
     startDistance: startView.dist,
     startYaw: startView.yaw,
@@ -584,6 +630,18 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     }
     if (fadeElRef.current) fadeElRef.current.style.opacity = String(elevator.fade);
 
+    for (const v of cityRides.vehicles) {
+      const m = rideMeshes.byId.get(v.id);
+      if (m) {
+        m.position.set(v.x, 0.04, v.z);
+        m.rotation.y = v.yaw;
+      }
+    }
+    const prompt = cityRides.promptAt(p.x, p.z);
+    if (prompt !== lastPromptRef.current) {
+      lastPromptRef.current = prompt;
+      onRidePrompt?.(prompt);
+    }
     world.setStageGlow(computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion }));
 
     listener.mode = "city";
@@ -615,6 +673,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       <pointLight ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
       <pointLight ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
       <primitive object={world.root} />
+      <primitive object={rideMeshes.group} />
       <PlayerFigure ref={rig.figure} scale={1.45} />
       <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <ringGeometry args={[0.45, 0.65, 32]} />
