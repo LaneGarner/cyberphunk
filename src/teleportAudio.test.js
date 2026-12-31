@@ -204,7 +204,7 @@ test("normal walking still loads only nearby music", () => {
   const h = setup();
   h.watchFiles();
   assert.equal(h.requests.length, 0);
-  const library = getSpace("music-hall");
+  const library = getSpace("hall");
   Object.assign(h.listener, { x: library.spawn[0], z: library.spawn[1] });
   h.watchFiles();
   const expected = [...new Set([...spacesToPreload(h.listener, {

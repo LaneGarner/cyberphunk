@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { palette } from "../config.js";
 import { glowTexture, rng } from "./textures.js";
-import { BACKSTAGE_PIECES, BACKSTAGE_CABLES } from "./cityLayout.js";
+import { BACKSTAGE_PIECES, BACKSTAGE_CABLES, BACKSTAGE_CURTAIN } from "./cityLayout.js";
 
-// The festival backstage behind the stages, at pill scale (the figure is 1.74 tall), so it
-// reads clearly apart from the giant stage instruments: crowd barricades with a walk-in
-// gap, a green-room trailer and tent, a generator, a goal-post truss with hanging cans,
+// The private backstage behind keys and bass, at pill scale (the figure is 1.74 tall), so it
+// reads clearly apart from the giant stage instruments: walls closing it off east, west and
+// north, pass-through curtains open to the stage on the south, a green-room trailer and tent, a generator, a goal-post truss with hanging cans,
 // tripod work lights, stacks of road and flight cases, folding tables and chairs, and cable
 // runs snaking over the ground. Every solid piece matches a BACKSTAGE_PIECES collider;
 // the cables (and their ramps) are flat and walkable. Scenery only: no text, no signs.
@@ -53,26 +53,29 @@ function boxes(parent, mat, list, opts) {
   }, opts);
 }
 
-// ---------- Barricades: interlocking steel crowd-control units ----------
-function barricades(grp, steel) {
-  const units = [];
-  for (const p of pieces("barricade")) {
-    const n = Math.round((p.maxX - p.minX) / 2);
-    const w = (p.maxX - p.minX) / n;
-    for (let i = 0; i < n; i++) units.push([p.minX + w * (i + 0.5), (p.minZ + p.maxZ) / 2, w, p.height]);
+// ---------- Walls (east, west, north) and pass-through curtains toward the stage ----------
+function walls(grp) {
+  const panel = new THREE.MeshStandardMaterial({ color: "#2a2428", roughness: 0.85 });
+  boxes(grp, panel, pieces("wall").map((p) => {
+    const [x, z] = mid(p);
+    return [x, p.height / 2, z, p.maxX - p.minX, p.height, p.maxZ - p.minZ];
+  }));
+}
+
+function curtains(grp) {
+  const c = BACKSTAGE_CURTAIN;
+  const cloth = new THREE.MeshStandardMaterial({ color: "#3a1d28", roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+  const rail = new THREE.MeshStandardMaterial({ color: "#1c181a", metalness: 0.6, roughness: 0.4 });
+  const n = Math.round((c.maxX - c.minX) / 1.6);
+  const w = (c.maxX - c.minX) / n;
+  const strips = [];
+  for (let i = 0; i < n; i++) strips.push([c.minX + w * (i + 0.5), c.height / 2, c.z, w * 0.96, c.height - 0.1, 0.04, (i % 2 ? 1 : -1) * 0.04]);
+  const inst = boxes(grp, cloth, strips, { cast: false });
+  if (inst) {
+    inst.name = "backstage-curtains";
+    inst.userData.nonSolid = true;
   }
-  const rails = [];
-  const bars = [];
-  const feet = [];
-  for (const [x, z, w, h] of units) {
-    rails.push([x, h - 0.03, z, w - 0.06, 0.05, 0.05], [x, 0.3, z, w - 0.06, 0.05, 0.05]);
-    for (const s of [-1, 1]) rails.push([x + s * (w / 2 - 0.05), h / 2, z, 0.05, h - 0.06, 0.05]);
-    for (let k = 1; k < 9; k++) bars.push([x - w / 2 + (w * k) / 9, (h + 0.3) / 2, z, 0.022, h - 0.36, 0.022]);
-    for (const s of [-0.35, 0.35]) feet.push([x + s * w, 0.03, z, 0.12, 0.05, 0.6]);
-  }
-  boxes(grp, steel, rails);
-  boxes(grp, steel, bars, { cast: false });
-  boxes(grp, steel, feet, { cast: false });
+  boxes(grp, rail, [[(c.minX + c.maxX) / 2, c.height, c.z, c.maxX - c.minX, 0.08, 0.08]], { cast: false }).userData.nonSolid = true;
 }
 
 // ---------- Green-room trailer: two-tone body on wheels, lit windows, door steps ----------
@@ -365,8 +368,8 @@ function cables(grp) {
 export function buildBackstage(glow) {
   const grp = new THREE.Group();
   grp.name = "festival-backstage";
-  const steel = new THREE.MeshStandardMaterial({ color: "#8a7e76", metalness: 0.65, roughness: 0.4 });
-  barricades(grp, steel);
+  walls(grp);
+  curtains(grp);
   trailer(grp, glow);
   generator(grp, glow);
   tent(grp, glow);

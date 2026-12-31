@@ -38,21 +38,20 @@ export const RIDE_SPECS = {
 };
 
 export const WATER_DOCKS = [
-  // River Walk docks (west boardwalk near entrance + east boardwalk beside park-west)
-  { id: "rw-dock-west", water: [-129, 114.5], bank: [-129, 110.5], radius: 4.2 },
-  { id: "rw-dock-east", water: [-43, 114.5], bank: [-43, 110.5], radius: 4.2 },
-  // Greenbelt upstream dock (near trail & footbridge)
-  { id: "gb-dock", water: [-21, -133.5], bank: [-21, -129.8], radius: 4.2 },
+  // Boardwalk dock on the south river
+  { id: "rw-dock-west", water: [-100, 140.6], bank: [-100, 136.6], radius: 4.2 },
+  // West river landing at the end of the West avenue
+  { id: "rw-dock-east", water: [-142.5, 0], bank: [-136.6, 0], radius: 4.2 },
+  // Greenbelt dock at the creek mouth of the swimming hole
+  { id: "gb-dock", water: [-126.2, 91], bank: [-122.6, 91], radius: 4.2 },
 ];
 
-const GB_PARTS = reservedSite("greenbelt").parts;
 const RW_PARTS = reservedSite("river-walk").parts;
 
-// Walkable bank/trail strips directly beside the water where a paddleboard can also land.
+// Walkable bank strips directly beside the water where a paddleboard can also land:
+// `edge` is the axis the water edge runs across ("z": a z = waterEdge line, "x": an x line).
 export const WATER_BANKS = [
-  { rect: RW_PARTS.walk, landZ: RW_PARTS.walk.maxZ - 1.4, waterEdgeZ: RW_PARTS.water.minZ },
-  { rect: RW_PARTS.bank, landZ: RW_PARTS.bank.minZ + 1.4, waterEdgeZ: RW_PARTS.water.maxZ },
-  { rect: GB_PARTS.trail, landZ: GB_PARTS.trail.minZ + 1.4, waterEdgeZ: GB_PARTS.water.maxZ },
+  { rect: RW_PARTS.walk, edge: "z", land: RW_PARTS.walk.maxZ - 1.4, waterEdge: RW_PARTS.water.minZ },
 ];
 
 function inRect(r, x, z, pad = 0) {
@@ -97,19 +96,18 @@ export function paddleDismountPoint(x, z) {
     }
   }
   for (const b of WATER_BANKS) {
-    if (x >= b.rect.minX + 1.5 && x <= b.rect.maxX - 1.5 && Math.abs(z - b.waterEdgeZ) <= 2.6) {
-      return [x, b.landZ];
-    }
+    if (b.edge === "z" && x >= b.rect.minX + 1.5 && x <= b.rect.maxX - 1.5 && Math.abs(z - b.waterEdge) <= 2.6) return [x, b.land];
+    if (b.edge === "x" && z >= b.rect.minZ + 1.5 && z <= b.rect.maxZ - 1.5 && Math.abs(x - b.waterEdge) <= 2.6) return [b.land, z];
   }
   return null;
 }
 
 export function createDefaultVehicles() {
   return [
-    { id: "paddleboard-rw", kind: "paddleboard", x: -129, z: 114.2, yaw: Math.PI / 2, lean: 0 },
-    { id: "paddleboard-gb", kind: "paddleboard", x: -21, z: -133.5, yaw: 0, lean: 0 },
-    { id: "scooter-ne", kind: "scooter", x: 136, z: -98, yaw: -Math.PI / 2, lean: 0 },
-    { id: "ebike-sw", kind: "ebike", x: -98, z: 96, yaw: Math.PI / 2, lean: 0 },
+    { id: "paddleboard-rw", kind: "paddleboard", x: -100, z: 140.4, yaw: Math.PI / 2, lean: 0 },
+    { id: "paddleboard-gb", kind: "paddleboard", x: -126.2, z: 91, yaw: 0, lean: 0 },
+    { id: "scooter-ne", kind: "scooter", x: 136, z: -92.4, yaw: -Math.PI / 2, lean: 0 },
+    { id: "ebike-sw", kind: "ebike", x: -92.4, z: 88, yaw: Math.PI, lean: 0 },
   ];
 }
 

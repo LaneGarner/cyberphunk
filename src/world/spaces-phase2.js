@@ -41,28 +41,30 @@ export const STATION = {
   edgeX: 59.6,
   rails: [61.4, 63.1],
   trackX: 62.25,
-  trackMinZ: -43,
-  trackMaxZ: 43,
+  trackMinZ: -16.4,
+  trackMaxZ: 16.4,
   canopyY: 8.1,
 };
 
 export const PLAZA = { minX: -14, maxX: 14, minZ: -62, maxZ: -38, fountain: [0, -50], basinR: 4.25 };
 
-// The pier now sits over an indoor basin inside its boathouse (`hall`); the quay runs
-// from the doorway to the basin edge at seawallZ.
+// The pier reaches out over the open river from the boardwalk; `hall` is the strip of
+// river round it (seawall stubs either side of the entrance at seawallZ).
 export const PIER = {
-  minX: -29.2,
-  maxX: -18.8,
+  minX: -28.4,
+  maxX: -19.6,
   cx: -24,
   minZ: 36,
-  maxZ: 66,
+  maxZ: 49.4,
   y: 0.65,
   rampMinZ: 34.5,
   rampMaxZ: 36.5,
-  seawallZ: 36,
-  lighthouse: [-24, 62.5],
-  hall: { minX: -33, maxX: -15, minZ: 32.6, maxZ: 68.4, wall: 0.4 },
+  seawallZ: 35.5,
+  lighthouse: [-24, 46.5],
+  hall: { minX: -33, maxX: -15, minZ: 32.6, maxZ: 52.4, wall: 0.4 },
 };
+
+const PIER_BENCH_Z = 41;
 
 export const PAWN = { minX: 44, maxX: 60, minZ: -58, maxZ: -42, wall: 0.4, height: 6.4, doorMinX: 49, doorMaxX: 55 };
 
@@ -80,7 +82,8 @@ function column(x, z, half, height) {
 }
 
 const DECK_BENTS = [-10, 10, 15.4];
-const TRACK_BENTS = [-38, -24, 24, 38];
+// The loop viaduct carries the track outside the hall, so the hall has no track-only bents.
+const TRACK_BENTS = [];
 const ARCADE_Z = [-60, -56, -52, -48, -44, -40];
 const ARCADE_BENCH_Z = [-58, -50, -42];
 const PLAZA_LAMPS = [[-9.5, -60.5], [9.5, -60.5], [-9.5, -39.5], [9.5, -39.5]];
@@ -129,14 +132,14 @@ export const phase2Colliders = {
 
   // Pier: basin wall either side of the pier entrance, pier side rails, end rail, lighthouse, benches
   "pier-lighthouse": [
-    aabb(PIER.hall.minX, PIER.minX, 35.5, 36.5, 1.4),
-    aabb(PIER.maxX, PIER.hall.maxX, 35.5, 36.5, 1.4),
+    aabb(PIER.hall.minX, PIER.minX, PIER.seawallZ - 0.5, PIER.seawallZ + 0.5, 1.4),
+    aabb(PIER.maxX, PIER.hall.maxX, PIER.seawallZ - 0.5, PIER.seawallZ + 0.5, 1.4),
     aabb(PIER.minX - 0.6, PIER.minX, PIER.minZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.maxX, PIER.maxX + 0.6, PIER.minZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.minX - 0.6, PIER.maxX + 0.6, PIER.maxZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.lighthouse[0] - 2.6, PIER.lighthouse[0] + 2.6, PIER.lighthouse[1] - 2.6, PIER.lighthouse[1] + 2.6, 18),
-    { minX: PIER.cx - 4.95, maxX: PIER.cx - 4.05, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
-    { minX: PIER.cx + 4.05, maxX: PIER.cx + 4.95, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
+    { minX: PIER.cx - 4.15, maxX: PIER.cx - 3.25, minZ: PIER_BENCH_Z - 1.2, maxZ: PIER_BENCH_Z + 1.2, minY: PIER.y, height: PIER.y + 0.95 },
+    { minX: PIER.cx + 3.25, maxX: PIER.cx + 4.15, minZ: PIER_BENCH_Z - 1.2, maxZ: PIER_BENCH_Z + 1.2, minY: PIER.y, height: PIER.y + 0.95 },
   ],
 
   // Pawn shop shell (wide entrance), window displays, counter, amp stack, drum/piano corner, wall racks
@@ -669,7 +672,7 @@ function buildStation(K) {
   boxBetween(grp, std({ color: palette.cream, roughness: 0.6 }), S.edgeX, D.maxX, D.y, D.y + 0.012, D.minZ, D.maxZ);
   boxBetween(grp, glowMat(palette.apricot, 0.6), D.maxX - 0.02, D.maxX + 0.01, D.y - 0.25, D.y - 0.18, D.minZ, D.maxZ);
 
-  // Track viaduct: steel girder bed, ties, dual rails, buffer stops
+  // Track bed through the hall: steel girder, ties, dual rails (the loop runs straight through)
   boxBetween(grp, girder, 60.4, 64.2, 3.5, 4.15, S.trackMinZ, S.trackMaxZ, true);
   boxBetween(grp, glowMat(palette.apricot, 0.35), 64.2, 64.23, 3.62, 3.68, S.trackMinZ, S.trackMaxZ);
   const tie = new THREE.BoxGeometry(3.4, 0.12, 0.32);
@@ -677,7 +680,6 @@ function buildStation(K) {
   for (let z = S.trackMinZ + 0.4; z < S.trackMaxZ; z += 0.9) B.add(tie, tieMat, null, [S.trackX, 4.21, z]);
   const railGeo = new THREE.BoxGeometry(0.12, 0.16, S.trackMaxZ - S.trackMinZ);
   for (const x of S.rails) B.add(railGeo, K.brushed, null, [x, 4.35, 0]);
-  for (const z of [S.trackMinZ + 0.3, S.trackMaxZ - 0.3]) boxBetween(grp, std({ color: palette.terracotta, roughness: 0.6 }), 60.8, 63.7, 4.15, 5.0, z - 0.25, z + 0.25);
 
   // Piers: deck bents (two deck columns + track column) and track-only bents
   const colGeo = new THREE.BoxGeometry(0.8, 1, 0.8);
@@ -815,11 +817,9 @@ function buildStation(K) {
   light.position.set(56.4, 7.6, 0);
   grp.add(light);
 
-  const train = buildTrain(K);
-  grp.add(train);
-
+  // The city loop train runs straight through the hall; the platform has no train of its own.
   B.flush(grp);
-  return { group: grp, canopy, train };
+  return { group: grp, canopy, train: null };
 }
 
 // ---------- 4. Rain-Soaked Plaza ----------
@@ -999,13 +999,8 @@ function buildPier(K) {
   const B = makeBatcher();
   const y = P.y;
 
-  // Indoor basin: dark water around the pier, a stone quay inside the doorway, and a low
-  // railed basin wall either side of the pier entrance
+  // Low railed seawall stubs either side of the pier entrance (the river is open water)
   const H = P.hall;
-  const water = harborWater();
-  addMesh(grp, new THREE.PlaneGeometry(H.maxX - H.minX - 2 * H.wall, H.maxZ - H.wall - P.seawallZ), water, [P.cx, 0.04, (P.seawallZ + H.maxZ - H.wall) / 2], [-Math.PI / 2, 0, 0]);
-  const quay = std({ map: concreteTexture({ repeat: [6, 1], seed: 71 }), color: "#a8928a", roughness: 0.5 });
-  addMesh(grp, new THREE.PlaneGeometry(H.maxX - H.minX - 2 * H.wall, P.seawallZ - H.minZ - H.wall), quay, [P.cx, 0.022, (H.minZ + H.wall + P.seawallZ) / 2], [-Math.PI / 2, 0, 0]);
   const wallStone = std({ map: concreteTexture({ repeat: [4, 1], seed: 72 }), color: "#8a7c76", roughness: 0.7 });
   for (const [x0, x1] of [[H.minX + H.wall, P.minX], [P.maxX, H.maxX - H.wall]]) railedWall(grp, B, K, wallStone, x0, x1, P.seawallZ);
 
@@ -1025,10 +1020,10 @@ function buildPier(K) {
   const ropeCurve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.28, span / 2), new THREE.Vector3(0, 0, span));
   const rope = new THREE.TubeGeometry(ropeCurve, 12, 0.03, 5, false);
   for (const x of [P.minX + 0.05, P.maxX - 0.05]) {
-    for (let z = 37; z <= 64.1; z += span) {
+    for (let z = 37; z <= P.maxZ - 1.9; z += span) {
       B.add(piling, pilingMat, null, [x, 0.8, z], [0, 0, 0], [1, 1.6, 1]);
       B.add(pilingCap, beam, null, [x, 1.63, z]);
-      if (z + span <= 64.1) {
+      if (z + span <= P.maxZ - 1.9) {
         B.add(rope, ropeMat, null, [x, 1.4, z]);
         B.add(rope, ropeMat, null, [x, 1.0, z]);
       }
@@ -1040,7 +1035,7 @@ function buildPier(K) {
   const bollard = new THREE.CylinderGeometry(0.16, 0.2, 0.5, 14);
   const bollardTop = new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   const coil = new THREE.TorusGeometry(0.28, 0.05, 6, 20);
-  for (const [dx, z] of [[-4.4, 39.5], [4.4, 45.5], [-4.4, 51.5], [4.4, 58.5]]) {
+  for (const [dx, z] of [[-3.7, 38.2], [3.7, 44.5], [-3.7, 48.2]]) {
     const x = P.cx + dx;
     B.add(bollard, K.darkSteel, null, [x, y + 0.25, z]);
     B.add(bollardTop, K.darkSteel, null, [x, y + 0.5, z]);
@@ -1058,8 +1053,8 @@ function buildPier(K) {
   const reflect = new THREE.MeshBasicMaterial({ map: glowTexture(palette.sunsetAmber), transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending });
   const reflectGeo = new THREE.PlaneGeometry(2.4, 6);
   for (const sg of [-1, 1]) {
-    for (const z of [40, 46, 52, 58]) {
-      const x = P.cx + sg * 4.75;
+    for (const z of [37.2, 43.4, 47.4]) {
+      const x = P.cx + sg * 4.05;
       B.add(lanternPost, K.darkSteel, null, [x, y + 1.15, z]);
       B.add(housing, K.darkSteel, null, [x, y + 2.5, z], [0, 0, 0], [1, 1, 1]);
       B.add(lampGlass, lampGlow, null, [x, y + 2.5, z]);
@@ -1073,7 +1068,7 @@ function buildPier(K) {
   const slat = new THREE.BoxGeometry(2.3, 0.05, 0.12);
   const benchLeg = new THREE.BoxGeometry(0.06, 0.44, 0.5);
   for (const sg of [-1, 1]) {
-    const base = frame(P.cx + sg * 4.5, y, 56, sg < 0 ? -Math.PI / 2 : Math.PI / 2);
+    const base = frame(P.cx + sg * 3.7, y, PIER_BENCH_Z, sg < 0 ? -Math.PI / 2 : Math.PI / 2);
     for (let i = 0; i < 4; i++) B.add(slat, planks, base, [0, 0.46, -0.2 + i * 0.13]);
     for (let i = 0; i < 3; i++) B.add(slat, planks, base, [0, 0.62 + i * 0.13, -0.32], [-0.2, 0, 0]);
     for (const sx of [-1, 1]) B.add(benchLeg, K.darkSteel, base, [sx, 0.22, 0]);

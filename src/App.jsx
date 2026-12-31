@@ -17,6 +17,7 @@ import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./w
 import { fadeRealmAudio, loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
+import { MAP_LANDMARKS, landmarkBySlug } from "./mapData.js";
 import { CityMap } from "./CityMap.jsx";
 import { createRealmTransition } from "./world/realmTransition.js";
 import { idle } from "./world/realmWarmup.js";
@@ -42,18 +43,20 @@ function useReducedMotion() {
   return reduced;
 }
 
-function citySpawn(place) {
+function citySpawn(place, landmark = null) {
+  const mark = landmark ? landmarkBySlug(landmark) : null;
+  if (mark) return { position: mark.land, facing: mark.facing, dist: mark.view.dist, yaw: mark.cameraYaw, pitch: mark.view.pitch };
   const space = place ? getSpace(place) : null;
   if (space?.status === "built") {
-    return { position: space.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch };
+    return { position: space.spawn, level: space.bounds.minY ?? 0, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch };
   }
   return { position: playerConfig.start, dist: cameraConfig.initialDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
 }
 
 // A fresh Launch flies all the way in to the closest zoom on the figure (a built ?place=
 // still lands on its own deep-link view).
-function launchSpawn(place) {
-  const spawn = citySpawn(place);
+function launchSpawn(place, landmark = null) {
+  const spawn = citySpawn(place, landmark);
   if (spawn.position !== playerConfig.start) return spawn;
   return { ...spawn, dist: cameraConfig.minDistance, fresh: true };
 }
@@ -141,7 +144,7 @@ export default function App() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const shot = params.get("shot");
   const debug = params.get("debug") === "1";
-  const initial = useMemo(() => parsePlace(window.location.search, spaces), []);
+  const initial = useMemo(() => parsePlace(window.location.search, spaces, MAP_LANDMARKS), []);
 
   const [started, setStarted] = useState(Boolean(shot));
   const [starting, setStarting] = useState(false);
@@ -185,7 +188,7 @@ export default function App() {
   const hintAnchorRef = useRef(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [cityKept] = useState(true);
-  const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
+  const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place, initial.landmark) : launchSpawn(initial.place, initial.landmark)));
   // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
   const [unlocked, setUnlocked] = useState(() => {
     resetIntro(shot ? "done" : "pre");
@@ -387,12 +390,14 @@ export default function App() {
     if (!rig || !input.enabled || worldState.realm !== "city") return;
     resetInput();
     const saved = target.place ? cameraMemory.get(target.memoryKey) : null;
-    const view = target.view ?? saved ?? placeStartView(target.place);
+    const base = target.view ?? saved ?? placeStartView(target.place);
+    // Land facing in from the entrance with the camera straight behind the figure.
+    const view = target.cameraYaw == null ? base : { ...base, yaw: target.cameraYaw };
     // Switching keys first saves the view being left (e.g. the city's) under its own key.
     rig.setMemoryKey(target.memoryKey, { instant: true });
     rig.setView({ ...view, instant: true });
     // The city rig's teleport also syncs the stable place (URL, roofs, audio) with no bounce.
-    rig.teleport(target.land[0], target.land[1]);
+    rig.teleport(target.land[0], target.land[1], target.landLevel);
     rig.state.facing = target.facing;
     rig.state.speed = 0;
     rig.saveView();

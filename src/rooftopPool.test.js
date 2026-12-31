@@ -23,7 +23,7 @@ test("rooftop-pool deep link and map target land on the roof", () => {
   assert.deepEqual(parsePlace("?place=rooftop-pool", spaces), { realm: "city", place: "rooftop-pool", built: true });
   assert.ok(mapTargets.some((t) => t.id === "rooftop-pool"));
   const s = spaces.find((x) => x.slug === "rooftop-pool");
-  assert.equal(placeAt(...s.spawn, spaces), "rooftop-pool");
+  assert.equal(placeAt(...s.spawn, spaces, POOL_ROOF_Y), "rooftop-pool");
   assert.equal(rooftopPoolGround(...s.spawn, Infinity), POOL_ROOF_Y);
   const view = placeStartView("rooftop-pool");
   assert.ok(view.dist > 0 && view.pitch > 0);

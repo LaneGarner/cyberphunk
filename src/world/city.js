@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { FOOD_TRUCK } from "./cityLayout.js";
+import { FOOD_TRUCK, PIZZERIA_ROOF_Y, ROOFTOP_RAMP, rampHeightAt } from "./cityLayout.js";
 import { buildHiddenRooms } from "./hiddenRooms.js";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
 import { computeStageLevels, equalPower, stageProximity } from "../mix.js";
@@ -18,7 +18,7 @@ import {
 import { buildSpaces, spaceColliders, spaceGround } from "./spaces.js";
 import { buildChargerPosts, CHARGER_POST_COLLIDERS } from "./vehicles.js";
 import { buildSignsAndWindows } from "./signsAndWindows.js";
-import { buildLoopTrain, LOOP_TRAIN_COLLIDERS } from "./loopTrain.js";
+import { buildLoopTrain, LOOP_TRAIN_COLLIDERS, VIADUCT_DECKS, STATION_PLATFORMS, TRACK_Y } from "./loopTrain.js";
 import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILINGS } from "./shells.js";
 import {
   ROAD_HALF,
@@ -167,8 +167,26 @@ export function spaceLocal(slug, x, z) {
   return siteToLocal(SPACE_SITES[slug], x, z);
 }
 
-const placedColliders = builtSpaces.flatMap((s) => [...(spaceColliders[s.slug] ?? []), ...(shellColliders[s.slug] ?? [])].map((b) => siteBox(s.site, b)));
+/** Height a space is lifted onto a roof by (0 for spaces on the street). */
+export const siteLift = (site) => site?.y ?? 0;
+// Lifted spaces (on a roof) raise their colliders by the lift and never reach below it.
+const liftBox = (site, b) => {
+  const y = siteLift(site);
+  const out = siteBox(site, b);
+  if (!y) return out;
+  return { ...out, minY: (b.minY ?? 0) + y, height: b.height + y };
+};
+const placedColliders = builtSpaces.flatMap((s) => [...(spaceColliders[s.slug] ?? []), ...(shellColliders[s.slug] ?? [])].map((b) => liftBox(s.site, b)));
 const groundSpaces = builtSpaces.filter((s) => spaceGround[s.slug]);
+
+const rooftopSpace = groundSpaces.find((s) => s.slug === "rooftop");
+function spaceGroundAt(s, x, z, fromY) {
+  const lift = siteLift(s.site);
+  if (lift && fromY < lift + 1) return null;
+  const [lx, lz] = siteToLocal(s.site, x, z);
+  const g = spaceGround[s.slug](lx, lz, fromY - lift);
+  return g === null ? null : g + lift;
+}
 
 function insideBox(b, x, z) {
   return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
@@ -177,10 +195,18 @@ function insideBox(b, x, z) {
 // `fromY` (the player's current ground height) only matters under the elevated deck.
 export function groundHeightAt(x, z, fromY = Infinity) {
   if (Math.hypot(x, z) < VINYL_RADIUS) return VINYL_TOP;
+  // Up on the pizzeria roof (reached by the back ramp) the rooftop deck sits on top of it.
+  if (fromY >= PIZZERIA_ROOF_Y - 1 && spaceExtents.pizzeria?.some((b) => insideBox(b, x, z))) {
+    const deck = rooftopSpace ? spaceGroundAt(rooftopSpace, x, z, fromY) : null;
+    return deck ?? PIZZERIA_ROOF_Y;
+  }
   for (const s of groundSpaces) {
+    const lift = siteLift(s.site);
+    // A space on a roof only counts once you are up at its level.
+    if (lift && fromY < lift + 1) continue;
     const [lx, lz] = siteToLocal(s.site, x, z);
-    const g = spaceGround[s.slug](lx, lz, fromY);
-    if (g !== null) return g;
+    const g = spaceGround[s.slug](lx, lz, fromY - lift);
+    if (g !== null) return g + lift;
   }
   for (const st of STAGES) if (insideBox(st.box, x, z)) return stageBand.height;
   return districtGround(x, z) ?? 0;
@@ -231,46 +257,13 @@ for (const [slug, ceil] of Object.entries(spaceCeilings)) {
     });
   }
 }
-// Station tunnel annex roofs sit a little below the hall roof.
-roofSlabs.push(
-  { minX: 56.6, maxX: 81, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
-  { minX: 119, maxX: 143.4, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
-);
-// Elevated loop viaduct deck and station platforms, top at TRACK_Y.
-const TRACK_TOP = 7.4;
-roofSlabs.push(
-  { minX: 98.4, maxX: 101.6, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: -101.6, maxX: -98.4, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: -101.6, maxX: 101.6, minZ: 96.4, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: -101.6, maxX: 101.6, minZ: -99.6, maxZ: -96.4, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
-  { minX: 89.5, maxX: 103.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-  { minX: -103.5, maxX: -89.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-  { minX: -1.6, maxX: 1.6, minZ: 87.5, maxZ: 101.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-  { minX: -1.6, maxX: 1.6, minZ: -101.5, maxZ: -87.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
-);
-// Station canopies above the platforms.
-const CANOPY_TOP = TRACK_TOP + 3.1 + 0.08;
-roofSlabs.push(
-  { minX: 90.5, maxX: 102.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-  { minX: -102.5, maxX: -90.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-  { minX: -1.4, maxX: 1.4, minZ: 88.5, maxZ: 100.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-  { minX: -1.4, maxX: 1.4, minZ: -100.5, maxZ: -88.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
-);
-// Overhead arcade beams.
-const arcade = [
-  { x: 70, z: 19, len: 10, rot: 0 },
-  { x: 94, z: 24, len: 14, rot: 0 },
-  { x: -78, z: -52, len: 14, rot: 1 },
-  { x: -102, z: -78, len: 16, rot: 0 },
-  { x: 97, z: -78, len: 16, rot: 0 },
-  { x: 48, z: 94, len: 14, rot: 0 },
-];
-for (const a of arcade) {
-  const half = a.len / 2;
-  const thick = 0.2;
-  const top = 4.6 + 0.07;
-  if (a.rot) roofSlabs.push({ minX: a.x - thick, maxX: a.x + thick, minZ: a.z - half, maxZ: a.z + half, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
-  else roofSlabs.push({ minX: a.x - half, maxX: a.x + half, minZ: a.z - thick, maxZ: a.z + thick, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
+// Elevated loop viaduct decks, loop platforms (top at TRACK_Y) and their canopies; every
+// landable slab is exactly the visible one in loopTrain.js.
+for (const b of VIADUCT_DECKS) roofSlabs.push({ ...b, height: TRACK_Y, minY: TRACK_Y - 0.5, roof: true, slug: "viaduct" });
+for (const p of STATION_PLATFORMS) {
+  const { deck: d, canopy: c } = p;
+  roofSlabs.push({ minX: d.minX, maxX: d.maxX, minZ: d.minZ, maxZ: d.maxZ, height: d.maxY, minY: d.minY, roof: true, slug: "train-platform" });
+  roofSlabs.push({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, height: c.maxY, minY: c.minY, roof: true, slug: "station-canopy" });
 }
 
 export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS, ...poleAndTrunkCylinders];
@@ -666,7 +659,7 @@ function placeSpaces(spaces) {
   for (const s of builtSpaces) {
     const holder = new THREE.Group();
     holder.name = `site-${s.slug}`;
-    holder.position.set(s.site.at[0], 0, s.site.at[1]);
+    holder.position.set(s.site.at[0], siteLift(s.site), s.site.at[1]);
     holder.rotation.y = (s.site.turn * Math.PI) / 2;
     const inner = new THREE.Group();
     inner.position.set(-s.site.anchor[0], 0, -s.site.anchor[1]);
@@ -681,8 +674,40 @@ function placeSpaces(spaces) {
   return { group: grp, roofs };
 }
 
+// Back ramp up the pizzeria's west side to the rooftop (surface matches rampHeightAt).
+function buildRooftopRamp() {
+  const r = ROOFTOP_RAMP;
+  const grp = new THREE.Group();
+  grp.name = "rooftop-ramp";
+  const planks = new THREE.MeshStandardMaterial({ map: woodTexture({ light: "#b98154", dark: "#6b4127", lines: 60, seed: 61, vertical: true, repeat: [1, 6] }), roughness: 0.6 });
+  const steel = new THREE.MeshStandardMaterial({ color: "#3a3134", metalness: 0.8, roughness: 0.35 });
+  const run = r.maxZ - r.minZ;
+  const len = Math.hypot(run, r.topY);
+  const ang = Math.atan2(r.topY, run);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(r.maxX - r.minX, 0.2, len), planks);
+  deck.position.set((r.minX + r.maxX) / 2, r.topY / 2 - 0.1, (r.minZ + r.maxZ) / 2);
+  deck.rotation.x = ang;
+  deck.receiveShadow = true;
+  grp.add(deck);
+  for (let z = r.maxZ - 3; z > r.minZ; z -= 3.5) {
+    const h = rampHeightAt(z);
+    for (const x of [r.minX + 0.3, r.maxX - 0.3]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, h, 0.2), steel);
+      post.position.set(x, h / 2, z);
+      grp.add(post);
+    }
+  }
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), steel);
+  rail.position.set(r.minX + 0.05, r.topY / 2 + 1, (r.minZ + r.maxZ) / 2);
+  rail.rotation.x = ang;
+  rail.userData.nonSolid = true;
+  grp.add(rail);
+  return grp;
+}
+
 export function buildCityWorld() {
   const root = new THREE.Group();
+  root.add(buildRooftopRamp());
   // Phase 11: Outdoor retro-cyberpunk food truck at the Farmer's Market north plaza
   {
     const ft = new THREE.Group();
@@ -826,14 +851,8 @@ export function buildCityWorld() {
     };
     // Shared continuous pedestrian plaza aprons linking neighboring spaces (flush walkable y = 0.024)
     const plazas = [
-      // East Music & Coffee Promenade (Coffee Shop <-> Music Store <-> Rain-Soaked Plaza)
-      { x: 76, z: 22, w: 36, d: 28 },
-      // West Arts & Vinyl Passage (Record Shop <-> Pizzeria <-> Music Hall)
-      { x: -84, z: -56, w: 28, d: 44 },
-      // Northeast Nightlife & Studio Link (Underground Club <-> Recording Studio <-> Union Station)
-      { x: 96, z: -64, w: 46, d: 28 },
-      // South Park & Market Commons (East Park <-> Food Truck <-> Farmer's Market <-> Gym)
-      { x: 46, z: 98, w: 48, d: 22 },
+      // East square promenade between the train stop and the coffee shop
+      { x: 73, z: 32, w: 30, d: 13 },
     ];
     for (const p of plazas) {
       add(new THREE.BoxGeometry(p.w, 0.03, p.d), plazaMat, p.x, 0.018, p.z);
@@ -841,14 +860,7 @@ export function buildCityWorld() {
       add(new THREE.BoxGeometry(p.w + 0.5, 0.025, 0.28), trimMat, p.x, 0.02, p.z + p.d / 2);
     }
     // Overhead illuminated passage arches & string-light beams linking neighboring blocks (y >= 4.4, walk-clear)
-    const passages = [
-      { x: 70, z: 19, len: 10, rotY: 0 },
-      { x: 94, z: 24, len: 14, rotY: 0 },
-      { x: -78, z: -52, len: 14, rotY: Math.PI / 2 },
-      { x: -102, z: -78, len: 16, rotY: 0 },
-      { x: 97, z: -78, len: 16, rotY: 0 },
-      { x: 48, z: 94, len: 14, rotY: 0 },
-    ];
+    const passages = [];
     for (const ps of passages) {
       const g = new THREE.Group();
       g.position.set(ps.x, 4.6, ps.z);

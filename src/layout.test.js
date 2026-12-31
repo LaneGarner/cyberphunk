@@ -16,8 +16,10 @@ import {
 import {
   ALLEY,
   BACKSTAGE,
+  BACKSTAGE_CURTAIN,
   BACKSTAGE_GAP,
   BACKSTAGE_PIECES,
+  BOARDWALK,
   BASKETBALL_COURT,
   COURT,
   FOUNTAINS,
@@ -33,6 +35,8 @@ import {
   benchBox,
   courtColliders,
   fountainBoxes,
+  fountainFootprint,
+  guitarParts,
   fountainColliders,
   parkTreeBox,
   BLOCKS,
@@ -43,6 +47,9 @@ import {
   EDGE_FADE_START,
   EDGE_FADE_WIDTH,
   GREENBELT,
+  GREENBELT_POOL,
+  RIVER_SOUTH,
+  RIVER_WEST,
   GROUND_HALF,
   MARKET,
   MARKET_SPIRE,
@@ -50,6 +57,7 @@ import {
   PADDLE_ROUTE,
   PARKS,
   PARK_TREES,
+  PIER_LOT,
   POOL,
   RESERVED_SITES,
   RING_ROAD,
@@ -80,12 +88,17 @@ import { moveWithSubsteps } from "./world/motion.js";
 import { FIGURE_WIDTH, MIN_AISLE, CLOSED_GAP, boxGap } from "./world/aisles.js";
 import { builtSpaces, cameraConfig, playerConfig, originMonument, realms } from "./config.js";
 import { placeAt } from "./places.js";
-import { trainZAt } from "./world/spaces.js";
+import { FULL_LOOP_S, LOOP_SEGMENTS, trainStateAt } from "./world/loopTrain.js";
+import { GROUND_ELEVATOR_ZONE } from "./world/rooftopPool.js";
 
 const overlaps = (a, b) => a.minX < b.maxX - 1e-9 && a.maxX > b.minX + 1e-9 && a.minZ < b.maxZ - 1e-9 && a.maxZ > b.minZ + 1e-9;
 const inside = (outer, b) => b.minX >= outer.minX - 1e-9 && b.maxX <= outer.maxX + 1e-9 && b.minZ >= outer.minZ - 1e-9 && b.maxZ <= outer.maxZ + 1e-9;
 const boxCircleDist = (b, x, z) => Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ));
 const solidAt = (x, z, minHeight) => buildingAABBs.some((b) => b.height > minHeight && (b.minY == null || b.minY <= minHeight) && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+const stacked = (a, b) => {
+  const [p, q] = [a, b].map((slug) => builtSpaces.find((x) => x.slug === slug)?.bounds);
+  return Boolean(p && q && ((p.minY != null && q.maxY != null && p.minY >= q.maxY) || (q.minY != null && p.maxY != null && q.minY >= p.maxY)));
+};
 const at = (b) => `${b.minX.toFixed(1)},${b.minZ.toFixed(1)}`;
 
 const playerRadius = playerConfig.radius * playerConfig.scale * 0.7;
@@ -102,10 +115,19 @@ test("streets are scaled from the pill: wide roads with sidewalks, alleys 3-4 fi
 });
 
 test("every block is bounded by streets on all four sides, and blocks never touch streets or each other", () => {
-  const touches = (side) => streetBands.some((s) => {
-    if (side.axis === "x") return Math.abs(s.minZ - side.at) < 1e-6 || Math.abs(s.maxZ - side.at) < 1e-6 ? s.minX <= side.from + 1e-6 && s.maxX >= side.to - 1e-6 : false;
-    return Math.abs(s.minX - side.at) < 1e-6 || Math.abs(s.maxX - side.at) < 1e-6 ? s.minZ <= side.from + 1e-6 && s.maxZ >= side.to - 1e-6 : false;
-  });
+  // Edge blocks may instead meet the river or the boardwalk on the city edge, and the
+  // backstage opens south onto the stage square.
+  const edges = [...streetBands, ...WATERWAYS, BOARDWALK, CENTRAL_SQUARE];
+  const touches = (side) => {
+    const spans = edges.flatMap((s) => {
+      const [lo, hi, a0, a1] = side.axis === "x" ? [s.minZ, s.maxZ, s.minX, s.maxX] : [s.minX, s.maxX, s.minZ, s.maxZ];
+      if (Math.abs(lo - side.at) > 1e-6 && Math.abs(hi - side.at) > 1e-6) return [];
+      return [[Math.max(a0, side.from), Math.min(a1, side.to)]];
+    }).filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
+    let reach = side.from;
+    for (const [a, b] of spans) if (a <= reach + 1e-6) reach = Math.max(reach, b);
+    return reach >= side.to - 1e-6;
+  };
   for (const b of BLOCKS) {
     for (const s of streetBands) assert.ok(!overlaps(b, s), `${b.id} overlaps a street`);
     for (const o of BLOCKS) if (o !== b) assert.ok(!overlaps(b, o), `${b.id} overlaps ${o.id}`);
@@ -124,12 +146,14 @@ test("no building footprint or collider touches the central stage and record squ
   for (const b of [...towerBoxes, ...spaceEntries.map(([, e]) => e)]) assert.ok(!overlaps(b, CENTRAL_SQUARE), `building at ${at(b)} in the square`);
   for (const b of buildingAABBs) {
     if (b === TONEARM_BOX || stageGearColliders.includes(b) || b.kind === "lamp") continue;
+    // The backstage side walls run up to the back of the square, behind the stages.
+    if (inside(BACKSTAGE, b)) continue;
     assert.ok(!overlaps(b, CENTRAL_SQUARE), `collider at ${at(b)} (h ${b.height.toFixed(1)}) in the square`);
   }
   // The square holds the four stages and the record; every avenue runs into it.
   for (const st of STAGES) assert.ok(inside(CENTRAL_SQUARE, st.box), `${st.id} stage outside the square`);
   assert.ok(VINYL_RADIUS < CENTRAL_SQUARE.maxX);
-  for (const id of ["north-avenue", "south-avenue", "east-avenue", "west-avenue"]) {
+  for (const id of ["south-avenue", "east-avenue", "west-avenue"]) {
     const r = streetRect(STREETS.find((s) => s.id === id));
     assert.ok(overlaps(r, CENTRAL_SQUARE), `${id} does not lead into the square`);
   }
@@ -137,7 +161,8 @@ test("no building footprint or collider touches the central stage and record squ
 
 test("buildings stand on the blocks, off the streets, mixing skyscrapers with low buildings", () => {
   for (const b of towerBoxes) assert.ok(BLOCKS.some((k) => inside(k, b)), `building at ${at(b)} is not on a block`);
-  for (const [slug, b] of spaceEntries) assert.ok(BLOCKS.some((k) => inside(k, b)), `${slug} is not on a block`);
+  // The pier is the one space built out over the river, on its own lot.
+  for (const [slug, b] of spaceEntries) assert.ok(BLOCKS.some((k) => inside(k, b)) || (slug === "pier-lighthouse" && inside({ ...PIER_LOT, minZ: BOARDWALK.minZ }, b)), `${slug} is not on a block`);
   for (const b of [...towerBoxes, ...spaceEntries.map(([, e]) => e)]) {
     for (const band of streetBands) assert.ok(!overlaps(b, band), `building at ${at(b)} sits on a street`);
   }
@@ -149,7 +174,8 @@ test("buildings stand on the blocks, off the streets, mixing skyscrapers with lo
   // Every enterable building has skyscrapers close by, not off in a separate ring.
   for (const s of builtSpaces) {
     if (s.outdoor) continue;
-    const radius = s.slug === "library" ? 110 : 75;
+    // The front and audience rows (record shop, library, juice bar) face the low-rise park and river front.
+    const radius = ["library", "juice-bar", "record-shop"].includes(s.slug) ? 110 : 75;
     const near = tall.filter((t) => Math.hypot(t.x - s.center[0], t.z - s.center[1]) < radius);
     const selfTall = s.slug === "coffee-shop" ? 1 : 0;
     assert.ok(near.length + selfTall >= 2, `${s.slug} has ${near.length} skyscrapers nearby`);
@@ -204,7 +230,7 @@ test("every gap between two buildings is an alley or a shared wall, and props ne
 });
 
 test("reserved sites stay free of decorative towers and space buildings", () => {
-  for (const id of ["park-west", "park-east", "basketball-court", "vegetable-garden", "backstage", "coffee-shop", "farmers-market", "gym", "rooftop-pool", "greenbelt", "creek", "river-walk", "library", "juice-bar"]) {
+  for (const id of ["park-west", "basketball-court", "vegetable-garden", "backstage", "coffee-shop", "farmers-market", "gym", "rooftop-pool", "greenbelt", "creek", "river-west", "river-walk", "pier", "library", "juice-bar", "empty-lot", "rooftop-ramp", "guitar-plaza"]) {
     assert.ok(reservedSite(id), `${id} is not reserved`);
   }
   for (const site of RESERVED_SITES) {
@@ -217,7 +243,8 @@ test("reserved sites stay free of decorative towers and space buildings", () => 
       assert.ok(site.bridges?.includes(s.id), `${site.id} overlaps ${s.id} without a bridge`);
       assert.ok(!s.id.startsWith("ring"), `${site.id} crosses the ring road`);
     });
-    assert.ok(!overlaps(r, CENTRAL_SQUARE));
+    // Only the backstage (open toward the stages) reaches into the square.
+    if (site.id !== "backstage") assert.ok(!overlaps(r, CENTRAL_SQUARE), `${site.id} is in the square`);
   }
   // Sites that later phases build on from scratch are clear of every collider (the court
   // and backstage are built now; see the Phase 5 tests below).
@@ -227,14 +254,24 @@ test("reserved sites stay free of decorative towers and space buildings", () => 
   for (const p of PARKS) {
     assert.ok(p.minZ > sz && BLOCKS.some((b) => b.minX === p.minX && b.maxX === p.maxX && b.minZ === p.minZ && b.maxZ === p.maxZ), `${p.id} is not a block behind the start`);
   }
-  assert.ok(inside(reservedSite("park-east").rect, reservedSite("basketball-court").rect));
-  assert.ok(inside(reservedSite("park-west").rect, reservedSite("vegetable-garden").rect));
-  assert.ok(PARKS.some((p) => boxGap(p, MARKET) <= 2 * (ROAD_HALF + WALK) + 1e-9), "farmers market is not beside a park");
-  assert.ok(PARKS.some((p) => boxGap(p, reservedSite("river-walk").rect) <= 2 * (ROAD_HALF + WALK) + 1e-9), "river walk is not beside a park");
-  assert.ok(PARKS.some((p) => boxGap(p, reservedSite("juice-bar").rect) <= 2 * (ROAD_HALF + WALK) + 1e-9), "juice bar is not near a park");
-  // Backstage sits right behind the stages, where the station used to be.
+  // My Space row along the top: garden, court and the gym with its rooftop pool.
+  const mySpaceRow = { minX: -139, maxX: 145, minZ: -145, maxZ: -105 };
+  for (const id of ["basketball-court", "vegetable-garden", "gym", "rooftop-pool"]) assert.ok(inside(mySpaceRow, reservedSite(id).rect), `${id} is not in the my space row`);
+  assert.ok(inside(reservedSite("gym").rect, reservedSite("rooftop-pool").rect), "the pool is not on the gym roof");
+  // The audience row along the bottom: juice bar, library and market face the boardwalk.
+  for (const id of ["juice-bar", "library", "farmers-market"]) {
+    const r = reservedSite(id).rect;
+    assert.ok(r.minZ >= 98 + ROAD_HALF + WALK - 1e-9 && r.maxZ <= RIVER_WALK.minZ + 11 + 1e-9, `${id} is not in the audience row`);
+  }
+  // The market sits across the crossing from the park, the library between them.
+  const across = (a, b) => Math.max(a.minX - b.maxX, b.minX - a.maxX) <= 2 * (ROAD_HALF + WALK) + 1e-9 && Math.max(a.minZ - b.maxZ, b.minZ - a.maxZ) <= 2 * (ROAD_HALF + WALK) + 1e-9;
+  assert.ok(across(PARKS[0], MARKET), "farmers market is not across the crossing from the park");
+  assert.ok(boxGap(reservedSite("greenbelt").rect, BOARDWALK) < 1e-9 && boxGap(reservedSite("creek").rect, reservedSite("river-walk").rect) < 1e-9, "the greenbelt does not reach the river");
+  assert.ok(!spaceEntries.some(([, b]) => overlaps(b, reservedSite("empty-lot").rect)), "the old rooftop lot is not empty");
+  // Backstage sits right behind the stages, open to them on its south side.
   const back = reservedSite("backstage").rect;
-  assert.ok(back.maxZ < CENTRAL_SQUARE.minZ && back.minX < 0 && back.maxX > 0 && back.minZ < -62 && back.maxZ > -62);
+  assert.ok(back.maxZ > CENTRAL_SQUARE.minZ && back.maxZ < CENTRAL_SQUARE.minZ + 10 && back.minX < 0 && back.maxX > 0 && back.minZ < -62 && back.maxZ > -62);
+  for (const st of STAGES) assert.ok(!overlaps(back, st.box), `backstage overlaps the ${st.id} stage`);
 });
 
 test("every space sits clear of the stages, square, streets, parks and each other", () => {
@@ -243,7 +280,8 @@ test("every space sits clear of the stages, square, streets, parks and each othe
     assert.ok(boxCircleDist(b, 0, 0) > 40, `${slug} is too close to the record`);
     for (const p of PARKS) { if (!(slug === "vegetable-garden" && p.id === "park-west")) assert.ok(!overlaps(b, p), `${slug} overlaps ${p.id}`); }
     if (slug !== "farmers-market") assert.ok(!overlaps(b, MARKET), `${slug} overlaps the market square`);
-    for (const [other, ob] of spaceEntries) if (other !== slug) assert.ok(!overlaps(b, ob), `${slug} overlaps ${other}`);
+    // A roof place stacked on the room below it (rooftop on the pizzeria, pool on the gym) shares its footprint.
+    for (const [other, ob] of spaceEntries) if (other !== slug && !stacked(slug, other)) assert.ok(!overlaps(b, ob), `${slug} overlaps ${other}`);
   }
 });
 
@@ -260,7 +298,9 @@ test("buildings are spread out behind the stages, well beyond the stage ring", (
 test("every doorway faces away from the record plaza", () => {
   for (const s of builtSpaces) {
     // Corner storefronts facing a park across the street naturally open toward the park.
-    if (s.slug === "juice-bar" || s.slug === "rooftop-pool") continue;
+    // The pizzeria fronts the town square, its rooftop ramp round the back; the pier and the
+    // boardwalk and greenbelt on the river edge are entered from the city side; the my space row (garden, court, gym) opens onto the street in front of it.
+    if (["juice-bar", "rooftop-pool", "pizzeria", "pier-lighthouse", "the-boardwalk", "greenbelt"].includes(s.slug) || s.center[1] < -105) continue;
     const out = [s.entrance[0] - s.center[0], s.entrance[1] - s.center[1]];
     const toPlaza = [-s.center[0], -s.center[1]];
     const cos = (out[0] * toPlaza[0] + out[1] * toPlaza[1]) / (Math.hypot(...out) * Math.hypot(...toPlaza));
@@ -270,19 +310,27 @@ test("every doorway faces away from the record plaza", () => {
 
 test("the train station stands on a street edge away from the stages, its track along the block", () => {
   const s = builtSpaces.find((x) => x.slug === "elevated-train-platform");
-  const [hall, ...tunnels] = spaceExtents[s.slug];
   const back = reservedSite("backstage").rect;
   for (const b of spaceExtents[s.slug]) assert.ok(!overlaps(b, back) && b.minZ > CENTRAL_SQUARE.minZ - 7, "station still behind the stages");
   assert.ok(Math.hypot(s.center[0], s.center[1] + 62) > 60, "station still near its old spot");
-  // Hall and tunnels form one long run along the East avenue's sidewalk.
-  const avenue = streetBands[STREETS.findIndex((x) => x.id === "east-avenue")];
-  for (const b of [hall, ...tunnels]) assert.ok(avenue.minZ - b.maxZ >= 0 && avenue.minZ - b.maxZ < 1, `station box at ${at(b)} is not on the avenue edge`);
-  const run = Math.max(...tunnels.map((b) => b.maxX)) - Math.min(...tunnels.map((b) => b.minX));
-  assert.ok(run > 80, `track run ${run.toFixed(1)}`);
-  // The train still runs out into both tunnels and back.
-  assert.equal(trainZAt(0), 0);
-  const reach = Math.max(...Array.from({ length: 200 }, (_, i) => Math.abs(trainZAt(i * 0.5))));
-  assert.ok(reach > 30, `train reach ${reach}`);
+  // The hall fills the east block of the town square, its long side on the east-west avenue.
+  const [hall] = spaceExtents[s.slug];
+  const block = BLOCKS.find((k) => inside(k, hall));
+  assert.ok(block && block.minX > CENTRAL_SQUARE.maxX && block.maxZ <= 0, `station hall at ${at(hall)} is not east of the square`);
+  for (const band of streetBands) assert.ok(!overlaps(hall, band), `station hall at ${at(hall)} sits on a street`);
+  // The one loop runs straight through the hall at track height, with no dead ends.
+  const through = LOOP_SEGMENTS.filter((g) => [0.25, 0.5, 0.75].some((t) => {
+    const x = g.a[0] + (g.b[0] - g.a[0]) * t;
+    const z = g.a[1] + (g.b[1] - g.a[1]) * t;
+    return x > hall.minX && x < hall.maxX && z > hall.minZ && z < hall.maxZ;
+  }));
+  assert.ok(through.length >= 1, "the loop does not run through the station hall");
+  let prev = trainStateAt(0);
+  for (let i = 1; i <= 4000; i++) {
+    const cur = trainStateAt((i / 4000) * FULL_LOOP_S);
+    assert.ok(Math.hypot(cur.x - prev.x, cur.z - prev.z) < 2, `train jumps at t=${cur.progress}`);
+    prev = cur;
+  }
 });
 
 test("roof zones cover each space's spawn and exclude its entrance", () => {
@@ -372,17 +420,19 @@ test("every space is reachable on foot from the start, through a doorway that op
   for (const s of builtSpaces) {
     assert.ok(can(...s.entrance), `${s.slug} entrance unreachable`);
     // Rooftop pool is reached via its ground-floor elevator lobby (tested in rooftopPool.test.js).
-    if (s.slug === "rooftop-pool") assert.ok(can(107.8, 65), "rooftop-pool ground elevator lobby unreachable");
+    if (s.slug === "rooftop-pool") assert.ok(can((GROUND_ELEVATOR_ZONE.minX + GROUND_ELEVATOR_ZONE.maxX) / 2, (GROUND_ELEVATOR_ZONE.minZ + GROUND_ELEVATOR_ZONE.maxZ) / 2), "rooftop-pool ground elevator lobby unreachable");
     else assert.ok(can(...s.spawn), `${s.slug} spawn unreachable`);
     assert.equal(placeAt(...s.entrance, builtSpaces), null, `${s.slug} entrance should be outside the space`);
-    // Straight out of the doorway, across open ground, onto a sidewalk within a few steps.
+    // Straight out of the doorway, across open ground, onto a sidewalk within a few steps
+    // (the pool's doorway is the roof landing of the gym elevator).
+    if (s.slug === "rooftop-pool") continue;
     const [dx, dz] = [s.entrance[0] - s.spawn[0], s.entrance[1] - s.spawn[1]];
     const dir = Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
     let onStreet = null;
     for (let t = 0; t <= 8 && onStreet === null; t += 0.25) {
       const [x, z] = [s.entrance[0] + dir[0] * t, s.entrance[1] + dir[1] * t];
       assert.ok(!solidAt(x, z, playerConfig.stepHeight), `${s.slug}: something solid ${t} in front of the doorway`);
-      const openTargets = s.outdoor && reservedSite(s.slug)?.within ? [...streetBands, ...PARKS] : streetBands;
+      const openTargets = [...streetBands, BOARDWALK, ...(s.outdoor && reservedSite(s.slug)?.within ? PARKS : [])];
       if (openTargets.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ)) onStreet = t;
     }
     assert.ok(onStreet !== null, `${s.slug} doorway does not open onto a street`);
@@ -403,24 +453,23 @@ test("streets, alleys, parks, the market and the reserved lots are all walkable"
     "far north street": [60, -98],
     "west park path": [-24, 80],
     "west park lawn": [-16, 66],
-    "basketball court site": [24, 65],
-    "vegetable garden site": [-33, 64],
+    "basketball court": [-16, -125],
+    "vegetable garden": [-114, -124],
     "market square": [24, 112],
     "spire plinth": [MARKET_SPIRE.x, MARKET_SPIRE.z - 1.4],
     "backstage lot": [0, -72],
-    "library lot": [0, -115],
-    "greenbelt trail": [0, -128],
-    "greenbelt by the creek mouth": [-142, -140],
-    "west ring beside the creek": [-147, 70],
-    "creek under the west avenue bridge": [-142, 0],
-    "river walk boardwalk": [-80, 109],
-    "river walk south bank": [-120, 138],
-    "gym block": [73, 73],
-    "south ring road": [0, 152],
+    "my space commons": [10, -110],
+    "greenbelt trail": [-110, 70],
+    "greenbelt woods by the creek": [-125, 62],
+    "west avenue at the river": [-136, 0],
+    "boardwalk": [-80, 133],
+    "boardwalk by the creek mouth": [-130, 132],
+    "boardwalk east end": [-12, 133],
+    "audience row sidewalk": [-24, 103],
     "east ring road": [152, 0],
     "north ring road": [0, -152],
-    "west ring road": [-152, 30],
-    "ring road corner": [-152, -152],
+    "far west street": [-120, -98],
+    "ring road corner": [152, -152],
   };
   for (const [name, [x, z]] of Object.entries(spots)) assert.ok(can(x, z), `${name} (${x}, ${z}) unreachable`);
   // Alleys through the blocks (either direction) are walkable too.
@@ -576,26 +625,31 @@ test("decorative buildings: visual footprints match their colliders, overhangs s
   assert.ok(cityBuildings.some((t) => t.plan.marquees.length), "no live-music marquee");
 });
 
-test("waterways: Greenbelt along the top edge, River Walk west toward +z, a narrow creek linking them, no towers on any", () => {
+test("waterways: the river runs along the west and south city edges, the greenbelt sits lower-left, and its creek flows into the river", () => {
   const top = Math.min(...BLOCKS.map((b) => b.minZ));
+  const bottom = Math.max(...BLOCKS.map((b) => b.maxZ));
   const west = Math.min(...BLOCKS.map((b) => b.minX));
   const east = Math.max(...BLOCKS.map((b) => b.maxX));
-  const back = reservedSite("backstage").rect;
-  // Greenbelt: the whole -z side, above everything, behind the backstage.
-  assert.equal(GREENBELT.minZ, top);
-  assert.equal(GREENBELT.minX, west);
-  assert.equal(GREENBELT.maxX, east);
-  assert.ok(GREENBELT.maxZ < back.minZ, "greenbelt is not behind the backstage");
-  for (const b of [...towerBoxes, ...spaceEntries.map(([, e]) => e)]) assert.ok(b.minZ >= GREENBELT.maxZ - 1e-9, `building at ${at(b)} sits above the greenbelt`);
-  // River Walk: west side, toward +z, beside the parks.
-  assert.ok(RIVER_WALK.minX === west && RIVER_WALK.maxX <= 0 && RIVER_WALK.minZ > 0, "river walk is not on the west side toward +z");
-  assert.ok(PARKS.some((p) => boxGap(p, RIVER_WALK) <= 2 * (ROAD_HALF + WALK) + 1e-9));
-  // Creek: narrow, up the west edge, overlapping both ends so the route never breaks.
-  assert.equal(CREEK.minX, west);
+  // River: one continuous L along the outer boundary, outside every block.
+  assert.equal(RIVER_WEST.maxX, west, "the river is not on the west edge");
+  assert.ok(RIVER_WEST.minZ <= top && RIVER_WEST.maxZ >= RIVER_SOUTH.maxZ, "the west river does not run the full edge");
+  assert.equal(RIVER_SOUTH.minZ, bottom, "the river is not on the south edge");
+  assert.ok(RIVER_SOUTH.minX <= RIVER_WEST.minX && RIVER_SOUTH.maxX >= east, "the south river does not run the full edge");
+  assert.ok(overlaps(RIVER_WEST, RIVER_SOUTH), "the two river arms do not join");
+  for (const b of BLOCKS) for (const r of [RIVER_WEST, RIVER_SOUTH]) assert.ok(!overlaps(b, r), `${b.id} sits in the river`);
+  // Boardwalk on the city side of the south river.
+  assert.ok(BOARDWALK.maxZ === RIVER_SOUTH.minZ && BOARDWALK.minX === RIVER_WEST.maxX, "the boardwalk is not on the river bank");
+  // Greenbelt: lower-left, from the west river down to the south river.
+  assert.ok(GREENBELT.minX === west && GREENBELT.maxX < 0 && GREENBELT.minZ > 0 && GREENBELT.maxZ === BOARDWALK.minZ, "greenbelt is not in the lower-left, down to the boardwalk");
+  // Creek: narrow, inside the greenbelt along the river bank, flowing continuously into it.
+  assert.equal(CREEK.minX, RIVER_WEST.maxX, "the creek does not run along the river");
   assert.ok(CREEK.maxX - CREEK.minX <= 8, "creek is not narrow");
-  assert.deepEqual(PADDLE_ROUTE[1], CREEK);
-  assert.ok(overlaps(CREEK, PADDLE_ROUTE[0]), "creek does not join the greenbelt water");
-  assert.ok(overlaps(CREEK, PADDLE_ROUTE[2]), "creek does not join the river walk water");
+  assert.ok(CREEK.maxZ >= RIVER_SOUTH.minZ, "the creek stops short of the river");
+  assert.deepEqual(PADDLE_ROUTE[0], reservedSite("creek").parts.water);
+  for (let z = CREEK.minZ + 0.5; z <= RIVER_SOUTH.minZ + 2; z += 0.5) {
+    assert.ok(PADDLE_ROUTE.some((w) => -136 >= w.minX && -136 <= w.maxX && z >= w.minZ && z <= w.maxZ), `creek water breaks at z=${z}`);
+  }
+  assert.ok(boxGap(CREEK, GREENBELT_POOL) < 1e-9, "the creek does not feed the swimming hole");
   // Zero overlapping generated towers (or space buildings), and none crowding the banks.
   for (const w of WATERWAYS) {
     for (const t of cityBuildings) {
@@ -603,11 +657,12 @@ test("waterways: Greenbelt along the top edge, River Walk west toward +z, a narr
       assert.ok(boxGap(t.box, w) >= MIN_ALLEY - 1e-9, `tower at ${at(t.box)} crowds a waterway`);
       for (const o of planOverhangs(t.plan)) assert.ok(!overlaps(o, w), `overhang of ${at(t.box)} over a waterway`);
     }
-    for (const [slug, b] of spaceEntries) assert.ok(!overlaps(b, w), `${slug} on a waterway`);
-    for (const b of buildingAABBs) { if (!b.water && !b.waterway && b.kind !== "lamp") assert.ok(!overlaps(b, w), `collider at ${at(b)} in a waterway corridor`); }
+    for (const [slug, b] of spaceEntries) if (slug !== "pier-lighthouse") assert.ok(!overlaps(b, w), `${slug} on a waterway`);
+    // The pier's own rails and lighthouse stand out over the river.
+    for (const b of buildingAABBs) { if (!b.water && !b.waterway && b.kind !== "lamp" && !inside({ ...PIER_LOT, minZ: BOARDWALK.minZ }, b)) assert.ok(!overlaps(b, w), `collider at ${at(b)} in a waterway corridor`); }
   }
-  // Where the corridors pass streets they go under bridges, never across the ring road.
-  assert.ok(reservedSite("creek").bridges.length >= 4 && reservedSite("greenbelt").bridges.length >= 4);
+  // Where the creek passes streets it goes under bridges, never across the ring road.
+  assert.ok(reservedSite("creek").bridges.length >= 2);
 });
 
 test("building walls are solid apart from the doorway", () => {
@@ -684,7 +739,23 @@ test("park, fountain, court and backstage colliders are in buildingAABBs and mat
   assert.ok(FOUNTAINS.some((f) => !PARKS.some((p) => inPark(p.id, f.x, f.z))), "no city fountain");
   assert.ok(FOUNTAIN_WALL > step, "basin wall can be stepped over");
   for (const b of fountainColliders) assert.ok(buildingAABBs.includes(b));
-  for (const f of FOUNTAINS) {
+  for (const f of FOUNTAINS.filter((x) => x.shape === "guitar")) {
+    // The guitar-shaped fountain: solid body, waist and neck, every box inside the outline.
+    const g = guitarParts(f);
+    const foot = fountainFootprint(f);
+    for (const b of fountainBoxes(f)) assert.ok(inside(foot, b), `${f.id} collider pokes past the basin`);
+    for (const [label, [x, z]] of [["lower body", g.lower.c], ["upper body", g.upper.c], ["neck", g.neck.from], ["neck end", g.neck.to], ["head", g.head.to]]) {
+      assert.ok(solidAt(x, z, step), `${f.id} ${label} is not solid`);
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const r = g.lower.r * 1.15 + 0.2;
+      const [x, z] = [g.lower.c[0] + Math.cos(a) * r, g.lower.c[1] + Math.sin(a) * r];
+      if (!(x > foot.minX && x < foot.maxX && z > foot.minZ && z < foot.maxZ)) assert.ok(!solidAt(x, z, step), `${f.id} has an invisible wall past its rim`);
+    }
+    for (const st of STAGES) assert.ok(!overlaps(st.box, foot));
+  }
+  for (const f of FOUNTAINS.filter((x) => x.shape !== "guitar")) {
     for (const b of fountainBoxes(f)) {
       assert.ok(b.minX >= f.x - f.radius - 1e-9 && b.maxX <= f.x + f.radius + 1e-9 && b.minZ >= f.z - f.radius - 1e-9 && b.maxZ <= f.z + f.radius + 1e-9, `${f.id} collider pokes past the basin`);
     }
@@ -706,7 +777,7 @@ test("park, fountain, court and backstage colliders are in buildingAABBs and mat
   }
   const { pole, rim, backboard, lines, key, threePoint, surface, fence, gap } = COURT;
   assert.ok(solidAt(pole.x, pole.z, step), "hoop pole is not solid");
-  assert.ok(inside(BASKETBALL_COURT, surface) && inside(reservedSite("park-east").rect, surface), "court pad is off its site");
+  assert.ok(inside(BASKETBALL_COURT, surface) && inside(reservedSite("basketball-court").rect, surface), "court pad is off its site");
   assert.ok(inside(surface, lines) && inside(lines, key));
   assert.ok(pole.x > backboard.x && pole.x > lines.maxX, "pole is not behind the backboard and baseline");
   assert.ok(rim.x < backboard.x && rim.x - rim.radius > key.minX && rim.z > key.minZ && rim.z < key.maxZ, "rim is not over the key");
@@ -732,7 +803,7 @@ test("park, fountain, court and backstage colliders are in buildingAABBs and mat
     assert.ok(p.height > step, `${p.kind} at ${at(p)} is not solid`);
     assert.ok(solidAt((p.minX + p.maxX) / 2, (p.minZ + p.maxZ) / 2, step), `${p.kind} at ${at(p)} has no collider`);
   }
-  for (const kind of ["barricade", "trailer", "generator", "tent-back", "lounge", "truss-tower", "cases", "work-light"]) {
+  for (const kind of ["wall", "trailer", "generator", "tent-back", "lounge", "truss-tower", "cases", "work-light"]) {
     assert.ok(BACKSTAGE_PIECES.some((p) => p.kind === kind), `backstage has no ${kind}`);
   }
   // Scenery is never drawn as a building on the map.
@@ -753,27 +824,39 @@ test("both parks, the court (through its fence gap) and the backstage are reacha
   // Court: in through the fence gap, straight across open ground onto the court.
   const { gap, rim, freeThrow, surface } = COURT;
   const gx = (gap.minX + gap.maxX) / 2;
-  for (let z = reservedSite("park-east").rect.minZ - 2; z <= surface.minZ + 2; z += 0.25) assert.ok(!solidAt(gx, z, step), `walk-in gap blocked at z=${z}`);
+  for (let z = BLOCKS.find((k) => inside(k, surface)).minZ + 1; z <= surface.minZ + 2; z += 0.25) assert.ok(!solidAt(gx, z, step), `walk-in gap blocked at z=${z}`);
   assert.ok(can(gx, gap.z), "court fence gap unreachable");
   assert.ok(can(gx, gap.z + 1.5), "court unreachable through the gap");
   assert.ok(can(freeThrow.x, freeThrow.z), "free-throw line unreachable");
   assert.ok(can(rim.x - 1, rim.z), "under the hoop unreachable");
-  // Backstage: in through the barricade gap and round the gear.
+  // Backstage: in from the stages through the pass-through curtains and round the gear;
+  // walled on the west, east and north.
   const bg = BACKSTAGE_GAP;
-  assert.ok(can((bg.minX + bg.maxX) / 2, bg.z), "barricade gap unreachable");
-  assert.ok(solidAt(bg.minX - 1, bg.z, step) && solidAt(bg.maxX + 1, bg.z, step), "barricades do not close off the front");
-  for (const [x, z] of [[0, -72], [0, -84], [26, -82], [-31, -77], [-20, -84], [24, -74], [0, -64]]) assert.ok(can(x, z), `backstage spot ${x}, ${z} unreachable`);
+  for (let x = BACKSTAGE_CURTAIN.minX + 1; x < BACKSTAGE_CURTAIN.maxX - 1; x += 2) assert.ok(!solidAt(x, BACKSTAGE_CURTAIN.z, step), `backstage curtain at ${x.toFixed(1)} is solid`);
+  assert.ok(can((bg.minX + bg.maxX) / 2, bg.z), "just inside the curtains unreachable");
+  assert.ok(solidAt(BACKSTAGE.minX + 0.15, bg.z - 10, step) && solidAt(BACKSTAGE.maxX - 0.15, bg.z - 10, step) && solidAt(0, BACKSTAGE.minZ + 0.15, step), "backstage walls are not solid");
+  for (const [x, z] of [[0, -72], [0, -84], [26, -80.5], [-31, -77], [-20, -82], [24, -74], [0, -64]]) assert.ok(can(x, z), `backstage spot ${x}, ${z} unreachable`);
 });
 
 test("the backstage stays clear of the four stages and the central record plaza", () => {
+  // It reaches into the back of the square right behind the stages (open south through
+  // its curtains); only the side walls enter the square, the gear stays behind it.
   for (const b of [BACKSTAGE, ...BACKSTAGE_PIECES]) {
-    assert.ok(!overlaps(b, CENTRAL_SQUARE), `backstage box at ${at(b)} is in the central square`);
-    assert.ok(boxCircleDist(b, 0, 0) > RECORD_RING[1] + 20, `backstage box at ${at(b)} crowds the record plaza`);
+    if (b !== BACKSTAGE && b.kind !== "wall") assert.ok(!overlaps(b, CENTRAL_SQUARE), `backstage box at ${at(b)} is in the central square`);
+    assert.ok(boxCircleDist(b, 0, 0) > RECORD_RING[1] + 10, `backstage box at ${at(b)} crowds the record plaza`);
     for (const st of STAGES) {
       assert.ok(!overlaps(b, st.box), `backstage box at ${at(b)} overlaps the ${st.id} stage`);
-      assert.ok(boxGap(b, st.box) >= 2 * (ROAD_HALF + WALK), `backstage box at ${at(b)} is not clearly separated from the ${st.id} stage`);
+      assert.ok(boxGap(b, st.box) >= 2, `backstage box at ${at(b)} is not clearly separated from the ${st.id} stage`);
     }
   }
-  // It sits behind the stages (-z), across the North street.
   for (const st of STAGES) assert.ok(BACKSTAGE.maxZ < st.box.minZ);
+  // Closed on the west, east and north; the far-north street runs behind it.
+  const walls = BACKSTAGE_PIECES.filter((p) => p.kind === "wall");
+  assert.equal(walls.length, 3);
+  assert.ok(walls.some((w) => w.minX === BACKSTAGE.minX && w.maxZ - w.minZ > 40));
+  assert.ok(walls.some((w) => w.maxX === BACKSTAGE.maxX && w.maxZ - w.minZ > 40));
+  assert.ok(walls.some((w) => w.minZ === BACKSTAGE.minZ && w.maxX - w.minX === BACKSTAGE.maxX - BACKSTAGE.minX));
+  assert.ok(!walls.some((w) => w.maxZ === BACKSTAGE.maxZ && w.maxX - w.minX > 10), "the backstage south side is walled off");
+  const far = streetRect(STREETS.find((s) => s.id === "far-north-street"));
+  assert.ok(Math.abs(far.maxZ + WALK - BACKSTAGE.minZ) < 1e-6 && far.minX < BACKSTAGE.minX && far.maxX > BACKSTAGE.maxX);
 });

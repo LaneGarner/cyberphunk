@@ -2,19 +2,26 @@ import * as THREE from "three";
 import { createWaterMaterial } from "./waterShader.js";
 import { sharedWaterUniforms } from "./waterway.js";
 
-// Rooftop pool: tall tower on the reserved "rooftop-pool" site (105..125, 55..75)
-// with a ground-floor elevator lobby on the south street and a lit open-air pool deck at y = 26.
+// Rooftop pool: an open-air pool deck upstairs on the gym's roof (my space, top row). It is
+// not a building of its own: the gym below carries it, and an elevator pad just inside the
+// gym rides up to the deck. Laid out in its original frame (105..125, 55..75) and moved
+// onto the gym roof by POOL_SHIFT, so every export here is in world coordinates.
 
-export const POOL_SITE = { minX: 105, maxX: 125, minZ: 55, maxZ: 75 };
-export const POOL_ROOF_Y = 26;
+export const POOL_SHIFT = [-39, -190];
+const [SX, SZ] = POOL_SHIFT;
+const shift = (b) => ({ ...b, minX: b.minX + SX, maxX: b.maxX + SX, minZ: b.minZ + SZ, maxZ: b.maxZ + SZ });
+/** Gym roof height (y); the pool deck sits just on top of it. */
+export const GYM_ROOF_Y = 7;
+export const POOL_SITE = shift({ minX: 105, maxX: 125, minZ: 55, maxZ: 75 });
+export const POOL_ROOF_Y = GYM_ROOF_Y + 0.25;
 
-export const POOL_WATER = { minX: 109.2, maxX: 120.8, minZ: 58.6, maxZ: 66.2 };
-export const POOL_SPAWN = [115, 69.2];
-export const POOL_ENTRANCE = [103.2, 65];
+export const POOL_WATER = shift({ minX: 109.2, maxX: 120.8, minZ: 58.6, maxZ: 66.2 });
+export const POOL_SPAWN = [115 + SX, 69.2 + SZ];
+export const POOL_ENTRANCE = [103.2 + SX, 65 + SZ];
 
-// Elevator trigger zones (ground lobby & roof kiosk).
-export const GROUND_ELEVATOR_ZONE = { minX: 106.8, maxX: 108.8, minZ: 63.4, maxZ: 66.6 };
-export const ROOF_ELEVATOR_ZONE = { minX: 113.6, maxX: 116.4, minZ: 72.4, maxZ: 74.2 };
+// Elevator trigger zones (pad inside the gym & roof kiosk).
+export const GROUND_ELEVATOR_ZONE = shift({ minX: 106.8, maxX: 108.8, minZ: 63.4, maxZ: 66.6 });
+export const ROOF_ELEVATOR_ZONE = shift({ minX: 113.6, maxX: 116.4, minZ: 72.4, maxZ: 74.2 });
 
 export const ELEVATOR_FADE_HALF = 0.22;
 export const ELEVATOR_COOLDOWN = 1.2;
@@ -37,15 +44,10 @@ export function rooftopPoolGround(x, z, fromY = Infinity) {
 }
 
 /**
- * Ground-level tower shell (solid core + open south lobby) plus roof-level colliders
- * (glass safety rails, deep water boundary, loungers) tagged with minY so they never
- * block the ground-floor lobby.
+ * Roof-level colliders (glass safety rails, loungers) tagged with minY so they never block
+ * the gym below.
  */
 export const ROOFTOP_POOL_COLLIDERS = [
-  // Ground-to-roof solid tower core (leaves west street lobby 105..109, 62..68 open at street level)
-  aabb(109.0, 125, 55, 75, POOL_ROOF_Y),
-  aabb(105, 109.0, 55, 62.0, POOL_ROOF_Y),
-  aabb(105, 109.0, 68.0, 75, POOL_ROOF_Y),
   // Roof-level glass safety railings (keep the player on the deck)
   aabb(105, 125, 55, 55.4, POOL_ROOF_Y + 1.4, POOL_ROOF_Y - 0.5),
   aabb(105, 125, 74.6, 75, POOL_ROOF_Y + 1.4, POOL_ROOF_Y - 0.5),
@@ -55,7 +57,7 @@ export const ROOFTOP_POOL_COLLIDERS = [
   // Poolside loungers (west & east deck strips, flush against railings so no sliver)
   aabb(105.4, 107.0, 58.6, 65.8, POOL_ROOF_Y + 1.2, POOL_ROOF_Y - 0.5),
   aabb(123.0, 124.6, 58.6, 65.8, POOL_ROOF_Y + 1.2, POOL_ROOF_Y - 0.5),
-];
+].map(shift);
 
 /**
  * Pure elevator state machine: triggers a smooth fade-out -> teleport -> fade-in ride
@@ -140,15 +142,16 @@ export function createElevatorController() {
   };
 }
 
-/** Builds the tall tower, ground elevator lobby, and lit rooftop pool deck. */
+/** Builds the lit pool deck on the gym roof and the elevator pad inside the gym. */
 export function buildRooftopPool() {
+  const outer = new THREE.Group();
+  outer.name = "space-rooftop-pool";
   const grp = new THREE.Group();
-  grp.name = "space-rooftop-pool";
+  grp.position.set(SX, 0, SZ);
+  outer.add(grp);
 
   const std = (o) => new THREE.MeshStandardMaterial(o);
-  const stone = std({ color: "#3b3840", roughness: 0.72, metalness: 0.15 });
   const trim = std({ color: "#27242c", roughness: 0.55, metalness: 0.35 });
-  const windowBand = std({ color: "#2b3b4e", roughness: 0.2, metalness: 0.65, emissive: "#ffd59c", emissiveIntensity: 0.28 });
   const brass = std({ color: "#d4ae64", roughness: 0.28, metalness: 0.85 });
   const deckMat = std({ color: "#c9baa6", roughness: 0.78 });
   const copingMat = std({ color: "#ebe4d8", roughness: 0.52 });
@@ -178,30 +181,17 @@ export function buildRooftopPool() {
     return m;
   };
 
-  // Tower body (leaves ground-floor west lobby 105..109, 62..68 open up to y = 4.2)
-  addBox(stone, 109.0, 125, 0, POOL_ROOF_Y, 55, 75);
-  addBox(stone, 105, 109.0, 0, POOL_ROOF_Y, 55, 62.0);
-  addBox(stone, 105, 109.0, 0, POOL_ROOF_Y, 68.0, 75);
-  addBox(stone, 105, 109.0, 4.2, POOL_ROOF_Y, 62.0, 68.0);
-
-  // Architectural window bands on all 4 tower facades
-  for (let y = 5.6; y < POOL_ROOF_Y - 1.5; y += 3.6) {
-    addBox(windowBand, 104.92, 125.08, y, y + 1.8, 55.6, 74.4);
-    addBox(windowBand, 105.6, 124.4, y, y + 1.8, 54.92, 75.08);
-  }
-  addBox(trim, 104.8, 125.2, POOL_ROOF_Y - 0.5, POOL_ROOF_Y + 0.05, 54.8, 75.2);
-
-  // Ground-floor elevator lobby (y = 0, facing west street at x = 105)
-  addBox(lobbyFloor, 104.8, 109.0, 0, 0.05, 62.0, 68.0);
-  addBox(brass, 108.78, 108.98, 0.05, 3.2, 63.4, 66.6);
-  addBox(elevGlow, 108.75, 108.95, 3.35, 3.65, 64.2, 65.8);
+  // Elevator pad just inside the gym's west wall (y = 0)
+  addBox(lobbyFloor, 106.8, 108.8, 0.01, 0.05, 63.4, 66.6);
+  addBox(brass, 106.62, 106.82, 0.05, 3.2, 63.4, 66.6);
+  addBox(elevGlow, 106.65, 106.85, 3.35, 3.65, 64.2, 65.8);
   const lobbyLight = new THREE.PointLight("#ffd69c", 18, 12, 1.5);
-  lobbyLight.position.set(106.8, 3.6, 65);
+  lobbyLight.position.set(107.8, 3.6, 65);
   grp.add(lobbyLight);
 
   // Rooftop deck (y = POOL_ROOF_Y)
   const Y = POOL_ROOF_Y;
-  addBox(deckMat, 105.2, 124.8, Y - 0.04, Y + 0.04, 55.2, 74.8);
+  addBox(deckMat, 105.2, 124.8, GYM_ROOF_Y, Y + 0.04, 55.2, 74.8);
 
   // Pool coping, glowing basin, and animated water surface
   const W = POOL_WATER;
@@ -248,6 +238,6 @@ export function buildRooftopPool() {
   addBox(brass, 113.7, 116.3, Y + 0.05, Y + 2.8, 73.92, 74.1);
   addBox(elevGlow, 114.3, 115.7, Y + 2.95, Y + 3.22, 73.9, 74.1);
 
-  return { group: grp, water: waterMesh, poolLight };
+  return { group: outer, water: waterMesh, poolLight };
 }
 

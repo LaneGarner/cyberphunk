@@ -15,7 +15,7 @@ export const SPACE_SIGN_SPECS = {
   "pier-lighthouse":         { label: "pier",             design: "driftwood-beacon",bg: "#182428", fg: "#dff9f6", accent: "#7ae5dc", frame: "#4a5c5e", font: "600 48px Georgia, serif",                shape: "plank",  emissive: 0.95, windows: true },
   "music-store":             { label: "music store",      design: "amp-faceplate",   bg: "#151518", fg: "#f5e9cc", accent: "#f2c14e", frame: "#8d929c", font: "700 44px 'Space Mono', monospace",       shape: "amp",    emissive: 0.9,  windows: true },
   "recording-studio":        { label: "recording studio", design: "on-air-lightbox", bg: "#1c1210", fg: "#fff2ea", accent: "#ff4f4f", frame: "#5e3d28", font: "700 40px 'Space Mono', monospace",       shape: "box",    emissive: 1.25, windows: false },
-  "music-hall":              { label: "music hall",       design: "walnut-chamber",  bg: "#231710", fg: "#f6dfba", accent: "#e8c080", frame: "#6b472b", font: "600 46px Georgia, serif",                shape: "arch",   emissive: 0.78, windows: true },
+  hall:                      { label: "hall",             design: "walnut-chamber",  bg: "#231710", fg: "#f6dfba", accent: "#e8c080", frame: "#6b472b", font: "600 46px Georgia, serif",                shape: "arch",   emissive: 0.78, windows: true },
   "coffee-shop":             { label: "coffee shop",      design: "ceramic-oak",     bg: "#2c221b", fg: "#f7ead8", accent: "#d8a472", frame: "#8a6242", font: "500 44px Georgia, serif",                shape: "plaque", emissive: 0.68, windows: true },
   gym:                       { label: "gym",              design: "iron-led-bar",    bg: "#10161e", fg: "#e6fcff", accent: "#4df0ff", frame: "#2d3846", font: "800 54px system-ui, sans-serif",         shape: "slim",   emissive: 1.3,  windows: true },
   library:                   { label: "library",          design: "green-bookplate", bg: "#14241c", fg: "#f0ddb0", accent: "#d4b06a", frame: "#856a38", font: "600 48px Georgia, serif",                shape: "plaque", emissive: 0.65, windows: true },
@@ -151,6 +151,15 @@ function makeWindowTexture(exterior, accent) {
   return tex;
 }
 
+/** Where a space's business sign hangs (x, z): just back from the entrance toward the facade. */
+export function signSpot(s) {
+  const [cx, cz] = s.center;
+  const [ex, ez] = s.entrance;
+  const len = Math.hypot(ex - cx, ez - cz) || 1;
+  const pull = s.outdoor ? 0.6 : 1.35;
+  return [ex - ((ex - cx) / len) * pull, ez - ((ez - cz) / len) * pull];
+}
+
 export function buildSignsAndWindows(glow = []) {
   const group = new THREE.Group();
   group.name = "space-signs-and-windows";
@@ -196,11 +205,10 @@ export function buildSignsAndWindows(glow = []) {
     const sign = new THREE.Mesh(signGeo, [trimMat, trimMat, trimMat, trimMat, faceMat, trimMat]);
     sign.scale.set(sx, sy, 1);
     sign.name = `sign-${s.slug}`;
-    const len = Math.hypot(outDx, outDz) || 1;
-    const signY = s.outdoor ? 3.6 : Math.min((SPACE_CEILINGS[s.slug] ?? 5.4) - 0.85, 4.35);
-    // Pull slightly back toward the facade edge from the street entrance spot
-    const pull = s.outdoor ? 0.6 : 1.35;
-    sign.position.set(ex - (outDx / len) * pull, signY, ez - (outDz / len) * pull);
+    // Roof places (the rooftop, the pool) hang their sign up at their own level.
+    const signY = (s.bounds?.minY ?? 0) + (s.outdoor ? 3.6 : Math.min((SPACE_CEILINGS[s.slug] ?? 5.4) - 0.85, 4.35));
+    const [sxw, szw] = signSpot(s);
+    sign.position.set(sxw, signY, szw);
     sign.rotation.y = outYaw;
     group.add(sign);
 

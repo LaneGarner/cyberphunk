@@ -39,28 +39,37 @@ export const CENTRAL_SQUARE = cells(2, 3, 2, 3);
 /** Record ring road around the vinyl (inner/outer radius). */
 export const RECORD_RING = [16.5, 21];
 
+// ---------- Outer-edge river: the west and south edges of the city are water ----------
+/** City-side bank of the west river (x) and of the south river (z). */
+export const RIVER_BANK_WEST = -139;
+export const RIVER_BANK_SOUTH = 139;
+/** City-side face of the boardwalk that runs along the south river. */
+export const BOARDWALK_NORTH = 128;
+
 // Streets run along `axis` at the fixed other coordinate `at`, from `from` to `to`
-// (centre line to centre line, so T-junction ends meet the cross street's middle).
+// (centre line to centre line, so T-junction ends meet the cross street's middle; streets
+// that reach the river or the boardwalk end at its edge). There is no north avenue and no
+// North street between the stages and the backstage.
 const R = RING_ROAD;
 const RING_SPAN = R + ROAD_HALF;
+const BW = RIVER_BANK_WEST;
+const BS = RIVER_BANK_SOUTH;
+const BN = BOARDWALK_NORTH;
 export const STREETS = [
-  { id: "south-avenue", axis: "z", at: 0, from: RECORD_RING[1], to: R },
-  { id: "north-avenue", axis: "z", at: 0, from: -48, to: -RECORD_RING[1] },
+  { id: "south-avenue", axis: "z", at: 0, from: RECORD_RING[1], to: BS },
   { id: "east-avenue", axis: "x", at: 0, from: RECORD_RING[1], to: R },
-  { id: "west-avenue", axis: "x", at: 0, from: -R, to: -RECORD_RING[1] },
-  { id: "north-street", axis: "x", at: -48, from: -R, to: R },
-  { id: "south-street", axis: "x", at: 48, from: -R, to: R },
-  { id: "west-street", axis: "z", at: -48, from: -R, to: 98 },
-  { id: "east-street", axis: "z", at: 48, from: -R, to: R },
-  { id: "far-north-street", axis: "x", at: -98, from: -R, to: R },
-  { id: "far-south-street", axis: "x", at: 98, from: -R, to: R },
-  { id: "far-west-street", axis: "z", at: -98, from: -R, to: 98 },
-  { id: "far-east-street", axis: "z", at: 98, from: -R, to: -48 },
-  { id: "far-east-street-south", axis: "z", at: 98, from: 0, to: R },
-  { id: "ring-north", axis: "x", at: -R, from: -RING_SPAN, to: RING_SPAN },
-  { id: "ring-south", axis: "x", at: R, from: -RING_SPAN, to: RING_SPAN },
-  { id: "ring-west", axis: "z", at: -R, from: -RING_SPAN, to: RING_SPAN },
-  { id: "ring-east", axis: "z", at: R, from: -RING_SPAN, to: RING_SPAN },
+  { id: "west-avenue", axis: "x", at: 0, from: BW, to: -RECORD_RING[1] },
+  { id: "north-street-west", axis: "x", at: -48, from: BW, to: -48 },
+  { id: "north-street-east", axis: "x", at: -48, from: 48, to: R },
+  { id: "south-street", axis: "x", at: 48, from: BW, to: R },
+  { id: "west-street", axis: "z", at: -48, from: -R, to: BN },
+  { id: "east-street", axis: "z", at: 48, from: -R, to: BS },
+  { id: "far-north-street", axis: "x", at: -98, from: BW, to: R },
+  { id: "far-south-street", axis: "x", at: 98, from: BW, to: R },
+  { id: "far-west-street", axis: "z", at: -98, from: -R, to: BN },
+  { id: "far-east-street", axis: "z", at: 98, from: -R, to: BS },
+  { id: "ring-north", axis: "x", at: -R, from: BW, to: RING_SPAN },
+  { id: "ring-east", axis: "z", at: R, from: -RING_SPAN, to: BS },
 ];
 
 /** World rectangle of a street's road (pad widens it sideways). */
@@ -79,57 +88,101 @@ const grow = (b, m) => ({ minX: b.minX - m, maxX: b.maxX + m, minZ: b.minZ - m, 
 const rect = ({ minX, maxX, minZ, maxZ }) => ({ minX, maxX, minZ, maxZ });
 
 // ---------- Blocks ----------
-// Merged blocks span a street that stops short (T-junctions): the backstage lot behind the
-// stages and the commons beyond it (the north avenue ends at the square), the long block
-// under the elevated line, and the River Walk strip along the south-west.
+// Merged blocks span a street that was taken out: the backstage lot behind the stages
+// (no North street between it and the square) and the my space grounds across the top
+// (no north avenue). Blocks on the west column stop at the river bank, the bottom row at
+// the boardwalk (west of the South avenue) or at the river bank (east of it).
 const MERGED = [
   { id: "backstage", span: [2, 3, 1, 1] },
-  { id: "north-commons", span: [2, 3, 0, 0] },
-  { id: "station-block", span: [4, 5, 2, 2] },
-  { id: "river-walk", span: [0, 2, 5, 5] },
+  { id: "my-space-center", span: [2, 3, 0, 0] },
 ];
 
-/** Every city block { id, minX, maxX, minZ, maxZ }: each is bounded by streets on all sides. */
+const clipBlock = (b) => {
+  const out = { ...b };
+  if (out.minX < BW) out.minX = BW;
+  if (out.maxZ > BN && out.maxX <= -STREET_HALF + 1e-9) out.maxZ = BN;
+  else if (out.maxZ > BS) out.maxZ = BS;
+  return out;
+};
+
+/** Every city block { id, minX, maxX, minZ, maxZ }: each is bounded by streets, the river or the boardwalk. */
 export const BLOCKS = (() => {
   const taken = new Set(["2,2", "3,2", "2,3", "3,3"]);
   const out = MERGED.map(({ id, span: [i0, i1, j0, j1] }) => {
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) taken.add(`${i},${j}`);
-    return { id, ...cells(i0, i1, j0, j1) };
+    return clipBlock({ id, ...cells(i0, i1, j0, j1) });
   });
   for (let j = 0; j < BANDS.length; j++) {
-    for (let i = 0; i < BANDS.length; i++) if (!taken.has(`${i},${j}`)) out.push({ id: `block-${i}-${j}`, ...cells(i, i, j, j) });
+    for (let i = 0; i < BANDS.length; i++) if (!taken.has(`${i},${j}`)) out.push(clipBlock({ id: `block-${i}-${j}`, ...cells(i, i, j, j) }));
   }
+  // The backstage lot runs straight on into the stage square (no street between them).
+  const back = out.find((b) => b.id === "backstage");
+  back.maxZ = CENTRAL_SQUARE.minZ;
   return out;
 })();
 
 export const blockById = (id) => BLOCKS.find((b) => b.id === id) ?? null;
 
-// ---------- Parks and reserved sites ----------
-/** Two block-sized parks just south of the square, behind the start, either side of the South avenue. */
+// ---------- Zones: stage, backstage, my space, the town square and the audience ----------
+/** Public park in the front row of the town square (trees, paths, benches, open lawn). */
 export const PARK_WEST = { id: "park-west", ...rect(blockById("block-2-4")) };
-export const PARK_EAST = { id: "park-east", ...rect(blockById("block-3-4")) };
-export const PARKS = [PARK_WEST, PARK_EAST];
-export const BASKETBALL_COURT = { minX: 10, maxX: 38, minZ: 58, maxZ: 72 };
-export const VEGETABLE_GARDEN = { minX: -39, maxX: -28, minZ: 57, maxZ: 70.5 };
-export const MARKET = rect(blockById("block-3-5"));
+export const PARKS = [PARK_WEST];
+/** My space (private, top row): basketball court in the middle, garden west, gym east. */
+export const BASKETBALL_COURT = { minX: -30, maxX: -2, minZ: -136, maxZ: -114 };
+export const VEGETABLE_GARDEN = { minX: -119.5, maxX: -108.5, minZ: -123.75, maxZ: -110.25 };
+export const GYM_LOT = { minX: 62, maxX: 90, minZ: -140, maxZ: -110 };
+export const ROOFTOP_POOL_LOT = { minX: 66, maxX: 86, minZ: -136, maxZ: -114 };
+/** Audience (public, bottom row): the farmers market plaza by the South avenue. */
+export const MARKET = { minX: 7, maxX: 41, minZ: 105, maxZ: 138 };
+/** The old rooftop lot beside the square, left empty on purpose. */
+export const EMPTY_LOT = { minX: -89, maxX: -58, minZ: 9, maxZ: 39 };
+/** Pizzeria roof height: the rooftop deck sits on it. */
+export const PIZZERIA_ROOF_Y = 10.2;
+/** Back ramp up the west side of the pizzeria to the rooftop on its roof (rises toward -z). */
+export const ROOFTOP_RAMP = { minX: -91, maxX: -87, minZ: -33, maxZ: -14, topY: PIZZERIA_ROOF_Y };
+/** Height of the back ramp's surface at z (0 at its foot, the roof height at its top). */
+export const rampHeightAt = (z) => (ROOFTOP_RAMP.topY * (ROOFTOP_RAMP.maxZ - z)) / (ROOFTOP_RAMP.maxZ - ROOFTOP_RAMP.minZ);
 
-// ---------- Waterways: Greenbelt (upstream, top edge) -> creek (west edge) -> River Walk ----------
-const RW = blockById("river-walk");
-const WEST_FACE = BANDS[0][0];
-const NORTH_FACE = BANDS[0][0];
-const EAST_FACE = BANDS[BANDS.length - 1][1];
-/** Greenbelt: a wooded strip with its own creek along the whole top (-z) edge, behind the backstage. */
-export const GREENBELT = { minX: WEST_FACE, maxX: EAST_FACE, minZ: NORTH_FACE, maxZ: NORTH_FACE + 20 };
-/** River Walk: the river and its promenade on the west side toward +z, right beside the west park. */
-export const RIVER_WALK = rect(RW);
-/** Narrow creek up the west edge linking the River Walk water to the Greenbelt creek (paddleboard route). */
-// Its ends run into the Greenbelt water and the River Walk water so the route is continuous.
-export const CREEK = { minX: WEST_FACE, maxX: WEST_FACE + 6, minZ: NORTH_FACE + 6, maxZ: RW.minZ + 10 };
+/** Backstage (private): behind keys and bass, walled off east, west and north, curtains to the stage. */
+export const BACKSTAGE = { minX: -41, maxX: 41, minZ: -91, maxZ: -34 };
+
+// ---------- Waterways: river on the west and south edges, Greenbelt creek flowing into it ----------
+/** River along the whole west edge of the city. */
+export const RIVER_WEST = { minX: -159, maxX: BW, minZ: -159, maxZ: 159 };
+/** River along the whole south edge of the city. */
+export const RIVER_SOUTH = { minX: -159, maxX: 159, minZ: BS, maxZ: 159 };
+/** Boardwalk on the city side of the south river. */
+export const BOARDWALK = { minX: BW, maxX: -STREET_HALF, minZ: BN, maxZ: BS };
+/** Pier reaching south over the river from the boardwalk. */
+export const PIER_LOT = { minX: -124, maxX: -114, minZ: BS, maxZ: 153 };
+/** Greenbelt: a wooded strip with its creek on the lower-left edge of the city. */
+export const GREENBELT = { minX: BW, maxX: -105, minZ: 50, maxZ: BN };
+/** Greenbelt creek: runs down the Greenbelt's river side and flows straight into the river. */
+export const CREEK = { minX: BW, maxX: BW + 6, minZ: 44, maxZ: BS };
+/** Swimming hole: a wide limestone pool opening off the creek inside the Greenbelt woods. */
+export const GREENBELT_POOL = { minX: CREEK.maxX, maxX: -124, minZ: 84, maxZ: 98 };
+/** Streets crossing `r` (with their sidewalks), as [lo, hi] cuts along z. */
+export function streetCutsZ(r) {
+  return STREETS.filter((s) => s.axis === "x" && overlaps(r, streetRect(s, WALK))).map((s) => [s.at - STREET_HALF, s.at + STREET_HALF]).sort((a, b) => a[0] - b[0]);
+}
+/** `r` split along z round the street crossings (bridges): the open runs between them. */
+export function runsBetweenStreets(r) {
+  const out = [];
+  let z = r.minZ;
+  for (const [a, b] of streetCutsZ(r)) {
+    if (a > z + 0.1) out.push({ ...r, minZ: z, maxZ: Math.min(a, r.maxZ) });
+    z = Math.max(z, b);
+  }
+  if (r.maxZ > z + 0.1) out.push({ ...r, minZ: z });
+  return out;
+}
+/** The south river plus its boardwalk (kept as the "river-walk" corridor). */
+export const RIVER_WALK = { minX: -159, maxX: 159, minZ: BN, maxZ: 159 };
 // Streets a waterway corridor passes under (road bridges): grid streets it crosses.
 const bridgesOver = (r) =>
-  STREETS.filter((s) => !s.id.startsWith("ring") && overlaps(r, streetRect(s, WALK))).map((s) => s.id);
+  STREETS.filter((s) => !s.id.startsWith("ring") && overlaps(r, streetRect(s))).map((s) => s.id);
 /** Waterway corridors in upstream-to-downstream order. */
-export const WATERWAYS = [GREENBELT, CREEK, RIVER_WALK];
+export const WATERWAYS = [GREENBELT, CREEK, RIVER_WEST, RIVER_SOUTH];
 
 /**
  * Sites kept free of decorative towers and props so later phases drop straight in.
@@ -137,26 +190,28 @@ export const WATERWAYS = [GREENBELT, CREEK, RIVER_WALK];
  * may pass under street bridges (`bridges` lists the streets they cross).
  */
 export const RESERVED_SITES = [
-  { id: "park-west", kind: "park", rect: rect(PARK_WEST), holds: ["vegetable-garden"] },
-  { id: "park-east", kind: "park", rect: rect(PARK_EAST), holds: ["basketball-court"] },
-  { id: "basketball-court", kind: "court", rect: BASKETBALL_COURT, within: "park-east" },
-  { id: "vegetable-garden", kind: "garden", rect: VEGETABLE_GARDEN, within: "park-west" },
-  { id: "backstage", kind: "backstage", rect: rect(blockById("backstage")), note: "behind the stages, where the train station stood" },
-  { id: "coffee-shop", kind: "tower", rect: { minX: 55, maxX: 67, minZ: 7, maxZ: 22 }, note: "ground floor of a skyscraper, corner of the East avenue" },
-  { id: "farmers-market", kind: "plaza", rect: MARKET, note: "outdoor market square beside the east park" },
-  { id: "gym", kind: "block", rect: rect(blockById("block-4-4")), note: "clean street block beside the east park" },
-  { id: "rooftop-pool", kind: "tower", rect: { minX: 105, maxX: 125, minZ: 55, maxZ: 75 }, note: "tall building, ground-floor elevator lobby" },
+  { id: "park-west", kind: "park", rect: rect(PARK_WEST), note: "public park in the town square's front row" },
+  { id: "basketball-court", kind: "court", rect: BASKETBALL_COURT, note: "my space, middle of the top row" },
+  { id: "vegetable-garden", kind: "garden", rect: { ...VEGETABLE_GARDEN, maxZ: -105 }, note: "my space, west of the top row, its gate open to the street" },
+  { id: "backstage", kind: "backstage", rect: BACKSTAGE, note: "behind keys and bass, open to the stage" },
+  { id: "coffee-shop", kind: "tower", rect: { minX: 58, maxX: 88, minZ: 10, maxZ: 38 }, note: "town square, east side" },
+  { id: "farmers-market", kind: "plaza", rect: MARKET, note: "audience row, beside the South avenue" },
+  { id: "gym", kind: "block", rect: GYM_LOT, holds: ["gym", "rooftop-pool"], note: "my space, east of the top row" },
+  { id: "rooftop-pool", kind: "roof", rect: ROOFTOP_POOL_LOT, holds: ["gym"], note: "on the gym roof" },
+  { id: "empty-lot", kind: "lot", rect: EMPTY_LOT, note: "left empty" },
+  { id: "rooftop-ramp", kind: "lot", rect: ROOFTOP_RAMP, note: "back ramp up to the pizzeria roof" },
   {
     id: "greenbelt",
     kind: "waterway",
     rect: GREENBELT,
     bridges: bridgesOver(GREENBELT),
+    holds: ["pier-lighthouse"],
     parts: {
-      woods: { ...GREENBELT, maxZ: GREENBELT.minZ + 6 },
-      water: { ...GREENBELT, minZ: GREENBELT.minZ + 6, maxZ: GREENBELT.minZ + 13 },
-      trail: { ...GREENBELT, minZ: GREENBELT.minZ + 13 },
+      water: GREENBELT_POOL,
+      woods: { ...GREENBELT, minX: CREEK.maxX, maxX: -117 },
+      trail: { ...GREENBELT, minX: -117 },
     },
-    note: "upstream: wooded creek along the whole top edge, behind the backstage",
+    note: "wooded creek on the lower-left edge, flowing into the river",
   },
   {
     id: "creek",
@@ -164,32 +219,41 @@ export const RESERVED_SITES = [
     rect: CREEK,
     bridges: bridgesOver(CREEK),
     parts: { water: CREEK },
-    links: ["greenbelt", "river-walk"],
-    note: "narrow paddleboard creek up the west edge from the River Walk to the Greenbelt",
+    links: ["greenbelt", "river-west", "river-walk"],
+    note: "greenbelt creek, joined to the river along its whole length",
+  },
+  {
+    id: "river-west",
+    kind: "waterway",
+    rect: RIVER_WEST,
+    bridges: [],
+    parts: { water: RIVER_WEST },
+    note: "river along the west edge of the city",
   },
   {
     id: "river-walk",
     kind: "waterway",
-    rect: RIVER_WALK,
+    // The water strip itself; the boardwalk on its city side is its walk part.
+    rect: RIVER_SOUTH,
     bridges: [],
-    parts: {
-      walk: { ...RIVER_WALK, maxZ: RW.minZ + 8 },
-      water: { ...RIVER_WALK, minZ: RW.minZ + 8, maxZ: RW.minZ + 28 },
-      bank: { ...RIVER_WALK, minZ: RW.minZ + 28 },
-    },
-    note: "downstream: river and promenade on the west side toward +z, beside the west park",
+    holds: ["pier-lighthouse"],
+    parts: { walk: BOARDWALK, water: RIVER_SOUTH },
+    note: "river along the south edge with the boardwalk on its city side",
   },
-  { id: "library", kind: "block", rect: { ...rect(blockById("north-commons")), minZ: GREENBELT.maxZ } },
-  { id: "juice-bar", kind: "storefront", rect: { minX: -67, maxX: -55, minZ: 55, maxZ: 67 }, note: "corner facing the west park" },
+  { id: "pier", kind: "pier", rect: PIER_LOT,
+    holds: ["pier-lighthouse"], note: "reaches south over the river from the boardwalk" },
+  { id: "library", kind: "storefront", rect: { minX: -39, maxX: -9, minZ: 108, maxZ: 126 } },
+  { id: "juice-bar", kind: "storefront", rect: { minX: -89, maxX: -73, minZ: 106, maxZ: 122 }, note: "near the boardwalk" },
+  { id: "guitar-plaza", kind: "plaza", rect: { minX: -70, maxX: -56, minZ: 106, maxZ: 125 }, note: "guitar fountain beside the juice bar" },
 ];
 
 export const reservedSite = (id) => RESERVED_SITES.find((s) => s.id === id) ?? null;
 
 /** Paddleboard route through the water parts, upstream to downstream. */
-export const PADDLE_ROUTE = ["greenbelt", "creek", "river-walk"].map((id) => reservedSite(id).parts.water);
+export const PADDLE_ROUTE = [reservedSite("creek").parts.water, GREENBELT_POOL, RIVER_WEST, RIVER_SOUTH];
 
 /** Blocks that get no generated buildings at all (whole-block reserved sites and parks). */
-const OPEN_BLOCKS = new Set(["backstage", "north-commons", "river-walk", "block-2-4", "block-3-4", "block-3-5", "block-4-4"]);
+const OPEN_BLOCKS = new Set(["backstage", "my-space-center", "block-2-4", "block-3-5", "block-0-4", "block-0-5"]);
 
 // ---------- Sidewalks, lane markings, crosswalks ----------
 // Intervals along `s` where a perpendicular street cuts through the sidewalk on `side`.
@@ -241,33 +305,64 @@ export function laneDashes() {
 
 
 
-// ---------- Fountains: one in the west park, two stone fountains out in the streets ----------
+// ---------- Fountains: all off the roads, in the park, the my space grounds and a plaza ----------
 /** Basin wall height: just over the step height, so basins are solid but low. */
 export const FOUNTAIN_WALL = 0.95;
 /**
- * Octagonal basins { id, kind, x, z, radius (apothem), tiers, height (top of the spray
- * column) }. The park fountain sits in a round paved plaza (`plaza` radius); the street
- * fountains stand on islands: one in the South street / South avenue junction between
- * the parks, one in the Far North street in front of the north commons.
+ * Basins { id, kind, x, z, radius (apothem), tiers, height (top of the spray column) }.
+ * Octagonal basins by default; `shape: "guitar"` is the guitar-shaped basin (body round
+ * (x, z), neck toward `neck` [dx, dz] unit, `length` from the body centre to the tip of
+ * the head). The park fountain sits in a round paved plaza (`plaza` radius).
  */
 export const FOUNTAINS = [
   { id: "park-fountain", kind: "park", x: -19.5, z: 74, radius: 2.9, tiers: 2, height: 3.4, plaza: 5.6 },
-  { id: "south-junction-fountain", kind: "street", x: 0, z: 48, radius: 2.7, tiers: 2, height: 3.6 },
-  { id: "north-commons-fountain", kind: "street", x: 0, z: -98, radius: 2.3, tiers: 1, height: 2.5 },
+  { id: "commons-fountain", kind: "plaza", x: 22, z: -125, radius: 2.7, tiers: 2, height: 3.6, plaza: 5.4 },
+  { id: "guitar-fountain", kind: "plaza", shape: "guitar", x: -63, z: 119, radius: 2.6, tiers: 1, height: 2.6, neck: [0, -1], length: 11.5 },
 ];
 
-/** Solid boxes of a fountain: three overlapping boxes hugging the octagon, plus the column. */
-export function fountainBoxes(f) {
+/** Guitar basin parts { lower, upper (bout circles), waist, neck, head } in world space. */
+export function guitarParts(f) {
+  const [nx, nz] = f.neck;
+  const at = (d) => [f.x + nx * d, f.z + nz * d];
   const r = f.radius;
-  const boxes = [[r, r * 0.42], [r * 0.42, r], [r * 0.78, r * 0.78]].map(([hx, hz]) => ({
-    minX: f.x - hx,
-    maxX: f.x + hx,
-    minZ: f.z - hz,
-    maxZ: f.z + hz,
+  return {
+    lower: { c: at(0), r },
+    upper: { c: at(r * 1.25), r: r * 0.78 },
+    neck: { from: at(r * 1.9), to: at(f.length - 1.6), half: 0.55 },
+    head: { from: at(f.length - 1.6), to: at(f.length), half: 0.85 },
+  };
+}
+
+const segBox = ({ from: [ax, az], to: [bx, bz], half }, height) => ({
+  minX: Math.min(ax, bx) - half,
+  maxX: Math.max(ax, bx) + half,
+  minZ: Math.min(az, bz) - half,
+  maxZ: Math.max(az, bz) + half,
+  height,
+});
+
+/** Solid boxes of a fountain: boxes hugging the basin outline, plus the column. */
+export function fountainBoxes(f) {
+  const octa = (x, z, r) => [[r, r * 0.42], [r * 0.42, r], [r * 0.78, r * 0.78]].map(([hx, hz]) => ({
+    minX: x - hx,
+    maxX: x + hx,
+    minZ: z - hz,
+    maxZ: z + hz,
     height: FOUNTAIN_WALL,
   }));
+  const boxes = [];
+  if (f.shape === "guitar") {
+    const g = guitarParts(f);
+    boxes.push(...octa(...g.lower.c, g.lower.r), ...octa(...g.upper.c, g.upper.r), segBox(g.neck, FOUNTAIN_WALL), segBox(g.head, FOUNTAIN_WALL));
+  } else boxes.push(...octa(f.x, f.z, f.radius));
   boxes.push({ minX: f.x - 0.45, maxX: f.x + 0.45, minZ: f.z - 0.45, maxZ: f.z + 0.45, height: f.height });
   return boxes;
+}
+
+/** Axis-aligned footprint of a fountain's basin (all of it, for keep-outs and road checks). */
+export function fountainFootprint(f) {
+  const bs = fountainBoxes(f);
+  return { minX: Math.min(...bs.map((b) => b.minX)), maxX: Math.max(...bs.map((b) => b.maxX)), minZ: Math.min(...bs.map((b) => b.minZ)), maxZ: Math.max(...bs.map((b) => b.maxZ)) };
 }
 
 /** Quiet water ambience near the fountains: full level inside `near`, silent past `far`. */
@@ -287,8 +382,6 @@ export const PARK_PATH_LINES = [
   { park: "park-west", pts: [[-21, 79.3], [-23.5, 82.5], [-24.5, 86.5], [-22.5, 91]] },
   { park: "park-west", pts: [[-14.5, 76.5], [-11.5, 80], [-10, 84.5], [-7, 88]] },
   { park: "park-west", pts: [[-21, 68.6], [-23.8, 63.5], [-25.3, 58.5], [-25.6, 55]] },
-  { park: "park-east", pts: [[7, 80], [12, 78.5], [18, 75.5], [24, 74.6], [30, 75.5], [35.5, 78.5], [41, 81]] },
-  { park: "park-east", pts: [[24.2, 75], [22.6, 80], [24.6, 85.5], [22.6, 91]] },
 ];
 
 // Centripetal-free uniform Catmull-Rom through the control points (ends clamped).
@@ -333,14 +426,17 @@ export function parkPathDistance(x, z, skip = -1) {
 /** Railed reflecting pool in the west park: the collider is the railing, 1.05 high. */
 export const POOL = { minX: -37, maxX: -29, minZ: 79.5, maxZ: 87.5, rail: 1.05, coping: 0.6 };
 
-// ---------- Basketball half court in the east park (for the Phase 12 shooting game) ----------
+// ---------- Basketball half court in my space, middle of the top row ----------
 // Regulation proportions scaled by CK across the ground (a 14 wide court fits the reserved
 // lot); heights are real (the pill figure stands 1.74 tall). The hoop is on the east
 // baseline and faces west (-x), across the court.
 const CK = 0.93;
+// The court was laid out at (21..38, 58..72); COURT_SHIFT moves it onto its lot.
+const COURT_SHIFT = [-45.5, -190];
 export const COURT = (() => {
-  const baselineX = 37.5;
-  const cz = 65;
+  const [sx, sz] = COURT_SHIFT;
+  const baselineX = 37.5 + sx;
+  const cz = 65 + sz;
   const lines = { minX: baselineX - 14 * CK, maxX: baselineX, minZ: cz - 6.5, maxZ: cz + 6.5 };
   const backboardX = baselineX - 1.22 * CK;
   const rimRadius = 0.2286;
@@ -349,14 +445,14 @@ export const COURT = (() => {
   const threeR = 6.75 * CK;
   const cornerOffset = 0.9 * CK;
   const cornerDz = lines.maxZ - cornerOffset - cz;
-  const fenceZ = 57.4;
-  const fenceX = 38.6;
+  const fenceZ = 57.4 + sz;
+  const fenceX = 38.6 + sx;
   const fenceH = 3.0;
-  const gap = { minX: 24.5, maxX: 28.5, z: fenceZ };
+  const gap = { minX: 24.5 + sx, maxX: 28.5 + sx, z: fenceZ };
   const T = 0.05;
   return {
     /** Painted asphalt pad (world rect). */
-    surface: { minX: 21, maxX: 38, minZ: 58, maxZ: 72 },
+    surface: { minX: 21 + sx, maxX: 38 + sx, minZ: 58 + sz, maxZ: 72 + sz },
     /** Outer court lines: baseline at maxX, half-court line at minX, sidelines at minZ / maxZ. */
     lines,
     lineWidth: 0.1,
@@ -379,14 +475,14 @@ export const COURT = (() => {
     rim,
     /** Backboard: front face on the plane x = backboard.x, facing -x. */
     backboard: { x: backboardX, thickness: 0.05, minZ: cz - 0.915 * CK, maxZ: cz + 0.915 * CK, minY: rim.y - 0.15, maxY: rim.y - 0.15 + 1.05, normal: [-1, 0, 0] },
-    pole: { x: 38.15, z: cz, half: 0.15, height: rim.y + 1.0 },
-    /** Chain-link fence behind the hoop (east) and along the street side (north), with a walk-in gap. */
+    pole: { x: 38.15 + sx, z: cz, half: 0.15, height: rim.y + 1.0 },
+    /** Chain-link fence behind the hoop (east) and along the north side, with a walk-in gap. */
     fence: {
       height: fenceH,
       segments: [
-        { minX: 21, maxX: gap.minX, minZ: fenceZ - T, maxZ: fenceZ + T, height: fenceH },
+        { minX: 21 + sx, maxX: gap.minX, minZ: fenceZ - T, maxZ: fenceZ + T, height: fenceH },
         { minX: gap.maxX, maxX: fenceX + T, minZ: fenceZ - T, maxZ: fenceZ + T, height: fenceH },
-        { minX: fenceX - T, maxX: fenceX + T, minZ: fenceZ - T, maxZ: 72, height: fenceH },
+        { minX: fenceX - T, maxX: fenceX + T, minZ: fenceZ - T, maxZ: 72 + sz, height: fenceH },
       ],
     },
     gap,
@@ -399,26 +495,30 @@ export const courtColliders = [
   ...COURT.fence.segments.map((s) => ({ ...s })),
 ];
 
-// ---------- Festival backstage behind the stages (scenery only) ----------
-/** The backstage block, across the North street behind the stage risers. */
-export const BACKSTAGE = rect(blockById("backstage"));
+// ---------- Private backstage behind keys and bass ----------
 const BZ = BACKSTAGE.maxZ;
-/** Crowd barricades along the front (stage side) with a walk-in gap on the North avenue line. */
+/** Pass-through curtains across the open south side, toward the stage (not solid). */
+export const BACKSTAGE_CURTAIN = { minX: BACKSTAGE.minX + 0.3, maxX: BACKSTAGE.maxX - 0.3, z: BZ, height: 4.2 };
+/** Where map jumps land: just inside the curtains, facing the backstage. */
 export const BACKSTAGE_GAP = { minX: -3.2, maxX: 3.2, z: BZ - 2.6 };
+const BW_T = 0.3;
+const BW_H = 3.4;
 /**
- * Solid backstage pieces { kind, minX, maxX, minZ, maxZ, height } (world space). The
- * cable runs between them lie flat on the ground and are not solid.
+ * Solid backstage pieces { kind, minX, maxX, minZ, maxZ, height } (world space): the
+ * walls that close it off east, west and north, then the gear. The cable runs between
+ * them lie flat on the ground and are not solid.
  */
 export const BACKSTAGE_PIECES = [
-  { kind: "barricade", minX: -38, maxX: BACKSTAGE_GAP.minX, minZ: BZ - 2.9, maxZ: BZ - 2.3, height: 1.15 },
-  { kind: "barricade", minX: BACKSTAGE_GAP.maxX, maxX: 38, minZ: BZ - 2.9, maxZ: BZ - 2.3, height: 1.15 },
-  { kind: "trailer", minX: -37, maxX: -25, minZ: -89, maxZ: -85.2, height: 3.6 },
-  { kind: "generator", minX: -21, maxX: -17, minZ: -89.2, maxZ: -87.2, height: 1.7 },
-  { kind: "tent-back", minX: 20, maxX: 32, minZ: -89, maxZ: -88.8, height: 3.4 },
-  { kind: "tent-side", minX: 20, maxX: 20.2, minZ: -88.8, maxZ: -80, height: 3.4 },
-  { kind: "tent-side", minX: 31.8, maxX: 32, minZ: -88.8, maxZ: -80, height: 3.4 },
-  { kind: "lounge", minX: 23.5, maxX: 28.5, minZ: -86.5, maxZ: -84, height: 1.0 },
-  { kind: "lounge", minX: -30.5, maxX: -26.5, minZ: -82, maxZ: -79.5, height: 1.0 },
+  { kind: "wall", minX: BACKSTAGE.minX, maxX: BACKSTAGE.minX + BW_T, minZ: BACKSTAGE.minZ, maxZ: BZ, height: BW_H },
+  { kind: "wall", minX: BACKSTAGE.maxX - BW_T, maxX: BACKSTAGE.maxX, minZ: BACKSTAGE.minZ, maxZ: BZ, height: BW_H },
+  { kind: "wall", minX: BACKSTAGE.minX, maxX: BACKSTAGE.maxX, minZ: BACKSTAGE.minZ, maxZ: BACKSTAGE.minZ + BW_T, height: BW_H },
+  { kind: "trailer", minX: -37, maxX: -25, minZ: -87.0, maxZ: -83.2, height: 3.6 },
+  { kind: "generator", minX: -21, maxX: -17, minZ: -87.2, maxZ: -85.2, height: 1.7 },
+  { kind: "tent-back", minX: 20, maxX: 32, minZ: -87.0, maxZ: -86.8, height: 3.4 },
+  { kind: "tent-side", minX: 20, maxX: 20.2, minZ: -86.8, maxZ: -80, height: 3.4 },
+  { kind: "tent-side", minX: 31.8, maxX: 32, minZ: -86.8, maxZ: -80, height: 3.4 },
+  { kind: "lounge", minX: 23.5, maxX: 28.5, minZ: -84.5, maxZ: -82.0, height: 1.0 },
+  { kind: "lounge", minX: -30.5, maxX: -26.5, minZ: -80.8, maxZ: -78.3, height: 1.0 },
   { kind: "truss-tower", minX: -12.35, maxX: -11.65, minZ: -64.35, maxZ: -63.65, height: 6.6 },
   { kind: "truss-tower", minX: 11.65, maxX: 12.35, minZ: -64.35, maxZ: -63.65, height: 6.6 },
   { kind: "cases", minX: -15, maxX: -9, minZ: -80, maxZ: -77.6, height: 1.5, seed: 1 },
@@ -426,18 +526,18 @@ export const BACKSTAGE_PIECES = [
   { kind: "cases", minX: 6, maxX: 11, minZ: -82, maxZ: -79.6, height: 1.6, seed: 3 },
   { kind: "cases", minX: 14.6, maxX: 18.6, minZ: -67, maxZ: -65, height: 1.1, seed: 4 },
   { kind: "cases", minX: 28, maxX: 34, minZ: -70, maxZ: -67.6, height: 1.3, seed: 5 },
-  ...[[-37, -61], [37, -61], [-6, -88], [37.5, -84]].map(([x, z]) => ({ kind: "work-light", minX: x - 0.45, maxX: x + 0.45, minZ: z - 0.45, maxZ: z + 0.45, height: 4.6 })),
+  ...[[-37, -61], [37, -61], [-6, -86], [37.5, -82]].map(([x, z]) => ({ kind: "work-light", minX: x - 0.45, maxX: x + 0.45, minZ: z - 0.45, maxZ: z + 0.45, height: 4.6 })),
 ];
 /** Ground cable runs (polylines [x, z]) linking the generator to the truss, tent, trailer and lights. */
 export const BACKSTAGE_CABLES = [
-  [[-17, -88.2], [-10, -86], [-4, -80], [-2, -72], [-6, -66.5], [-12, -64]],
+  [[-17, -86.2], [-10, -84.0], [-4, -80], [-2, -72], [-6, -66.5], [-12, -64]],
   [[-4, -80], [6, -77.5], [14, -76], [19, -79], [21, -82]],
   [[-2, -72], [5, -69], [12, -64]],
-  [[-21, -88.2], [-24.5, -87.5]],
-  [[-17.5, -87.2], [-12, -84], [-6, -88]],
+  [[-21, -86.2], [-24.5, -85.5]],
+  [[-17.5, -85.2], [-12, -82.0], [-6, -86.0]],
   [[-12, -64], [-22, -62], [-32, -61.5], [-37, -61]],
   [[12, -64], [24, -63], [32, -61.5], [37, -61]],
-  [[21, -82], [30, -78.5], [36, -80], [37.5, -84]],
+  [[21, -82], [30, -78.5], [36, -80], [37.5, -82.0]],
 ];
 export const backstageColliders = BACKSTAGE_PIECES.map(({ minX, maxX, minZ, maxZ, height }) => ({ minX, maxX, minZ, maxZ, height }));
 
@@ -451,7 +551,7 @@ export const MARKET_STALLS = [[-12.5, -4, 1], [-12.5, 4, 1], [12.5, -4, -1], [12
   const [x, z] = [MC[0] + dx, MC[1] + dz];
   return { x, z, face, minX: x - 1.4, maxX: x + 1.4, minZ: z - 1.8, maxZ: z + 1.8, height: 2.7 };
 });
-export const MARKET_POLES = [[-14, -17], [14, -17], [-14, 17], [14, 17]].map(([dx, dz]) => [MC[0] + dx, MC[1] + dz]);
+export const MARKET_POLES = [[-14, -15], [14, -15], [-14, 15], [14, 15]].map(([dx, dz]) => [MC[0] + dx, MC[1] + dz]);
 export const POLE_HEIGHT = 5.2;
 
 const PARK_FOUNTAIN = FOUNTAINS.find((f) => f.kind === "park");
@@ -461,11 +561,10 @@ const plazaBench = (deg) => {
   const [x, z] = [PARK_FOUNTAIN.x + Math.cos(a) * (PARK_FOUNTAIN.plaza + 0.9), PARK_FOUNTAIN.z + Math.sin(a) * (PARK_FOUNTAIN.plaza + 0.9)];
   return [x, z, Math.atan2(PARK_FOUNTAIN.x - x, PARK_FOUNTAIN.z - z)];
 };
-/** Park benches [x, z, rotY] along the winding paths, round the fountain and facing the court. */
+/** Park benches [x, z, rotY] along the winding paths and round the fountain. */
 export const PARK_BENCHES = [
   plazaBench(-150), plazaBench(-18), plazaBench(66), plazaBench(135),
   [-33, 73.6, 0], [-12.8, 84.5, Math.PI / 2], [-21.8, 61, -Math.PI / 2],
-  [27, 73.0, Math.PI], [33, 73.0, Math.PI], [20.3, 84, Math.PI / 2], [27.1, 87, -Math.PI / 2], [12, 82.2, Math.PI],
 ];
 export const MARKET_BENCHES = [[MC[0], MC[1] - 7, 0], [MC[0], MC[1] + 7, Math.PI], [MC[0] - 7, MC[1], Math.PI / 2], [MC[0] + 7, MC[1], -Math.PI / 2]];
 /** Phase 11: Outdoor retro-cyberpunk food truck parked at the north end of the Farmer's Market plaza. */
@@ -533,8 +632,9 @@ export const PARK_TREES = (() => {
   return out;
 })();
 
-/** Extra walkable ground in the district (the spire's stepped plinth). */
+/** Extra walkable ground in the district (the spire's stepped plinth, the pizzeria's back ramp). */
 export function districtGround(x, z) {
+  if (inBox(ROOFTOP_RAMP, x, z)) return rampHeightAt(z);
   let y = null;
   for (const t of MARKET_SPIRE.tiers) {
     if (Math.abs(x - MARKET_SPIRE.x) <= t.half && Math.abs(z - MARKET_SPIRE.z) <= t.half) y = t.y;
@@ -648,6 +748,32 @@ export function lampSpots(avoid = []) {
   return out;
 }
 
+// ---------- Elevated loop train: one closed loop round the outer corridor ----------
+/** Height of the loop's rails: level with the train stop's platform deck. */
+export const LOOP_TRACK_Y = 4.45;
+/**
+ * Corners of the elevated loop (clockwise seen from above): along the north edge, down the
+ * east edge, in through the train stop on the east side of the square, south past the
+ * square's east blocks, back west over the south river past the pier and up the west river.
+ */
+export const LOOP_PATH = [
+  [-146, -144],
+  [144, -144],
+  [144, -13.95],
+  [55.5, -13.95],
+  [55.5, 157],
+  [-146, 157],
+];
+/** Keep-out strips round the viaduct so no building pokes through it. */
+export const LOOP_CORRIDOR = LOOP_PATH.map(([ax, az], i) => {
+  const [bx, bz] = LOOP_PATH[(i + 1) % LOOP_PATH.length];
+  const h = 3.2;
+  return { minX: Math.min(ax, bx) - h, maxX: Math.max(ax, bx) + h, minZ: Math.min(az, bz) - h, maxZ: Math.max(az, bz) + h };
+});
+
+/** Reserved-site kinds that keep generated buildings an alley away. */
+const KEEP_KINDS = new Set(["tower", "storefront", "plaza", "lot", "pier", "court", "garden", "block"]);
+
 // ---------- Buildings on the blocks: lots split by alleys, low buildings and skyscrapers ----------
 /** `rect` minus every keep-out box: the free rectangles left over, at least `minSize` across. */
 export function freeRects(area, keepouts, minSize = 7) {
@@ -684,7 +810,7 @@ function lotsIn(area, r) {
   for (const [s0, s1] of rows) {
     let a = 0;
     while (a < len - 0.01) {
-      let l = 9 + r() * 7;
+      let l = 8 + r() * 6;
       if (len - (a + l) < 8) l = len - a;
       out.push(
         longX
@@ -706,8 +832,9 @@ export function blockBuildings(spaceBoxes = []) {
   // Towers keep an alley clear of space buildings and reserved lots; the waterway banks
   // only need the narrowest walkable gap.
   const keep = [
-    ...[...spaceBoxes, ...RESERVED_SITES.filter((s) => s.kind === "tower" || s.kind === "storefront").map((s) => s.rect)].map((b) => grow(b, ALLEY)),
-    ...WATERWAYS.map((w) => grow(w, MIN_ALLEY)),
+    ...[...spaceBoxes, ...RESERVED_SITES.filter((s) => KEEP_KINDS.has(s.kind)).map((s) => s.rect)].map((b) => grow(b, ALLEY)),
+    ...[...WATERWAYS, BOARDWALK].map((w) => grow(w, MIN_ALLEY)),
+    ...LOOP_CORRIDOR,
   ];
   const out = [];
   BLOCKS.forEach((block, bi) => {
@@ -718,7 +845,7 @@ export function blockBuildings(spaceBoxes = []) {
       for (const lot of lotsIn(area, r)) {
         const w = lot.maxX - lot.minX;
         const d = lot.maxZ - lot.minZ;
-        const tall = w * d >= 110 && Math.min(w, d) >= 8 && r() < 0.5;
+        const tall = w * d >= 110 && Math.min(w, d) >= 8 && r() < 0.4;
         const h = tall ? 28 + r() * 42 : 6 + r() * 9;
         const setback = tall && h > 34 && r() < 0.5 ? { w: 0.7 + r() * 0.14, d: 0.7 + r() * 0.14, h: 5 + r() * 9 } : null;
         const topY = setback ? h + setback.h : h;

@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { palette, originMonument } from "../config.js";
+import { palette } from "../config.js";
+import { PIZZERIA_ROOF_Y } from "./cityLayout.js";
 import { woodTexture, brickTexture, cobbleTexture, sleeveAtlasTexture, glowTexture } from "./textures.js";
 import { getInstrumentMaterials, buildStratStyleGuitar, buildPBassStyleBass, buildComboAmp } from "./instruments.js";
 import { buildPhase2Spaces, phase2Colliders, phase2Ground } from "./spaces-phase2.js";
@@ -14,8 +15,9 @@ export { COFFEE, GYM } from "./spaces-new.js";
 
 export const ROOFTOP = {
   deck: { minX: 20, maxX: 36, minZ: 15, maxZ: 29, y: 4 },
-  ramp: { minX: 6, maxX: 20, minZ: 20, maxZ: 24 },
 };
+/** Origin monument on the rooftop deck (design coordinates; config.js has its world spot). */
+const ORIGIN_MONUMENT_DESIGN = [34.4, 27.6];
 
 // Pizzeria in the old noodle-alley building: the dining room fills the front, a closed
 // back-of-house (kitchen, storage) sits behind the oven wall. Shell walls, doorway and
@@ -24,7 +26,7 @@ export const PIZZERIA = {
   shell: { minX: -41, maxX: -15, minZ: 4.6, maxZ: 32.4 },
   room: { minX: -40.6, maxX: -15.4, minZ: 5, maxZ: 22 },
   wall: 0.4,
-  height: 10.2,
+  height: PIZZERIA_ROOF_Y,
   doorMinX: -30,
   doorMaxX: -26,
   doorHeight: 3.6,
@@ -65,7 +67,6 @@ const T = SHOP.wall;
 // Solid boxes per space, in design coordinates.
 export const spaceColliders = {
   rooftop: [
-    aabb(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ, ROOFTOP.deck.y),
     // Lounge benches on the rooftop deck (b1, b2, b3) + potted agave & palms
     { minX: 22.9, maxX: 26.1, minZ: 27.0, maxZ: 27.8, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 0.85 },
     { minX: 34.2, maxX: 35.0, minZ: 18.9, maxZ: 22.1, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 0.85 },
@@ -112,8 +113,6 @@ export const spaceGround = {
   rooftop(x, z) {
     const d = ROOFTOP.deck;
     if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) return d.y;
-    const r = ROOFTOP.ramp;
-    if (x >= r.minX && x < r.maxX && z >= r.minZ && z <= r.maxZ) return ((x - r.minX) / (r.maxX - r.minX)) * d.y;
     return null;
   },
   pizzeria(x, z, fromY = 0) {
@@ -255,34 +254,15 @@ function buildRooftop(M) {
   const grp = new THREE.Group();
   grp.name = "space-rooftop";
   const d = ROOFTOP.deck;
-  const r = ROOFTOP.ramp;
 
-  const brick = new THREE.MeshStandardMaterial({ map: brickTexture({ base: "#8a4a34", repeat: [5, 1.4] }), roughness: 0.82 });
-  boxBetween(grp, brick, d.minX, d.maxX, 0, d.y - 0.2, d.minZ, d.maxZ);
-  // Warm lit ground-floor windows on the street faces
-  const win = glowMat(palette.apricot, 0.85);
-  for (let i = 0; i < 5; i++) {
-    addMesh(grp, new THREE.PlaneGeometry(1.8, 1.6), win, [d.minX + 2 + i * 3, 2, d.maxZ + 0.02], [0, 0, 0], false);
-    addMesh(grp, new THREE.PlaneGeometry(1.6, 1.6), win, [d.maxX + 0.02, 2, d.minZ + 2 + i * 2.6], [0, Math.PI / 2, 0], false);
-  }
-
+  // The deck sits on the pizzeria roof; you step up onto it from the back ramp side.
   const planks = new THREE.MeshStandardMaterial({
     map: woodTexture({ light: "#b98154", dark: "#6b4127", lines: 60, seed: 61, vertical: true, repeat: [6, 1] }),
     roughness: 0.55,
   });
   boxBetween(grp, planks, d.minX, d.maxX, d.y - 0.2, d.y, d.minZ, d.maxZ, false);
 
-  // Wide ramp up from the street
-  const run = r.maxX - r.minX;
-  const len = Math.hypot(run, d.y);
-  const ang = Math.atan2(d.y, run);
-  const rampMesh = addMesh(grp, new THREE.BoxGeometry(len, 0.2, r.maxZ - r.minZ), planks, [(r.minX + r.maxX) / 2, d.y / 2 - 0.1, (r.minZ + r.maxZ) / 2], [0, 0, ang]);
-  rampMesh.receiveShadow = true;
   const steel = new THREE.MeshStandardMaterial({ color: "#3a3134", metalness: 0.8, roughness: 0.35 });
-  for (let x = r.minX + 3; x < r.maxX; x += 3.5) {
-    const h = ((x - r.minX) / run) * d.y;
-    for (const z of [r.minZ + 0.3, r.maxZ - 0.3]) addMesh(grp, new THREE.BoxGeometry(0.2, h, 0.2), steel, [x, h / 2, z]);
-  }
 
   // Glass-and-steel railings (deck edges + ramp sides)
   const glass = glassMat("#f0d2b4", 0.18);
@@ -305,10 +285,6 @@ function buildRooftop(M) {
   railRun(d.minX, d.minZ, d.maxX, d.minZ, y, y);
   railRun(d.minX, d.maxZ, d.maxX, d.maxZ, y, y);
   railRun(d.maxX, d.minZ, d.maxX, d.maxZ, y, y);
-  railRun(d.minX, d.minZ, d.minX, r.minZ, y, y);
-  railRun(d.minX, r.maxZ, d.minX, d.maxZ, y, y);
-  railRun(r.minX, r.minZ, r.maxX, r.minZ, 0, y);
-  railRun(r.minX, r.maxZ, r.maxX, r.maxZ, 0, y);
 
   // Edison string lights between four steel posts
   const posts = [
@@ -374,7 +350,7 @@ function buildRooftop(M) {
   grp.add(amp);
 
   // Origin monument: a small hovering coral cube over a soft glowing tile, no text.
-  const [mx, mz] = originMonument.position;
+  const [mx, mz] = ORIGIN_MONUMENT_DESIGN;
   const monument = new THREE.Group();
   monument.name = "origin-monument";
   monument.position.set(mx, y, mz);

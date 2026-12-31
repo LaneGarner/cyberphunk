@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { palette } from "../config.js";
 import { woodTexture, concreteTexture, glowTexture, rng } from "./textures.js";
 import { getInstrumentMaterials, buildDrumKit, buildElectricPiano } from "./instruments.js";
-import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool } from "./rooftopPool.js";
+import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool, GYM_ROOF_Y } from "./rooftopPool.js";
 import { GREENBELT, RIVER_WALK } from "./cityLayout.js";
 import { RIVER_WALK_COLLIDERS, GREENBELT_COLLIDERS, greenbeltGround, buildRiverWalk, buildGreenbelt } from "./waterway.js";
 
@@ -64,14 +64,14 @@ function coffeeWalls() {
   ];
 }
 
-// ---------- Gym: brick warehouse on the clean block beside the east park ----------
+// ---------- Gym: brick warehouse in my space (top row, east); the rooftop pool sits on its roof ----------
 export const GYM = {
   minX: 62,
   maxX: 84,
   minZ: 75,
-  maxZ: 91,
+  maxZ: 97,
   wall: 0.4,
-  height: 7,
+  height: GYM_ROOF_Y,
   doorMinX: 71,
   doorMaxX: 75,
   doorHeight: 3.8,
@@ -86,9 +86,9 @@ const GYM_EQUIPMENT = {
   bench: aabb(65.4, 66.4, 82.0, 83.6, 1.1),
   rowerA: aabb(81.2, GI.maxX, 80.0, 80.7, 1.0),
   rowerB: aabb(81.2, GI.maxX, 82.7, 83.4, 1.0),
-  bikeA: aabb(77.5, 78.2, 89.2, GI.maxZ, 1.4),
-  bikeB: aabb(80.2, 80.9, 89.2, GI.maxZ, 1.4),
-  cooler: aabb(GI.minX, 63.2, 89.8, GI.maxZ, 1.3),
+  bikeA: aabb(77.5, 78.2, 89.2, 90.6, 1.4),
+  bikeB: aabb(80.2, 80.9, 89.2, 90.6, 1.4),
+  cooler: aabb(GI.minX, 63.2, 89.8, 90.6, 1.3),
 };
 
 // ---------- helpers ----------
@@ -792,7 +792,7 @@ function addBox(B, mat, x0, x1, y0, y1, z0, z1) {
 
 // ---------- 3. Library (civic stone building on north-commons, z = -123..-106) ----------
 export const LIBRARY = {
-  minX: -40, maxX: -4, minZ: -123, maxZ: -106,
+  minX: -40, maxX: -10, minZ: -123, maxZ: -106,
   height: 7.4, wall: 0.4,
   doorMinZ: -117.7, doorMaxZ: -111.3, doorHeight: 3.8,
 };
@@ -801,13 +801,13 @@ const LI = {
   minZ: LIBRARY.minZ + LIBRARY.wall, maxZ: LIBRARY.maxZ - LIBRARY.wall,
 };
 export const LIBRARY_FURNITURE = {
-  northWallShelf: aabb(-36.5, -7.5, LI.minZ, LI.minZ + 1.0, 4.2),
-  southWallShelf: aabb(-36.5, -7.5, LI.maxZ - 1.0, LI.maxZ, 4.2),
+  northWallShelf: aabb(-36.5, -13.5, LI.minZ, LI.minZ + 1.0, 4.2),
+  southWallShelf: aabb(-36.5, -13.5, LI.maxZ - 1.0, LI.maxZ, 4.2),
   eastWallShelf: aabb(LI.maxX - 1.0, LI.maxX, -121.0, -108.0, 4.2),
   tableN: aabb(-28.0, -20.0, -118.2, -116.2, 1.44),
   tableS: aabb(-28.0, -20.0, -112.8, -110.8, 1.44),
-  armchairN: aabb(-14.6, -13.0, -118.2, -116.6, 1.2),
-  armchairS: aabb(-14.6, -13.0, -112.4, -110.8, 1.2),
+  armchairN: aabb(-16.4, -14.8, -118.2, -116.6, 1.2),
+  armchairS: aabb(-16.4, -14.8, -112.4, -110.8, 1.2),
 };
 
 function buildLibrary() {
@@ -828,7 +828,7 @@ function buildLibrary() {
 
   // Warm wood floor + central runner rug
   addBox(B, floorMat, LI.minX, LI.maxX, 0, 0.04, LI.minZ, LI.maxZ);
-  addBox(B, rugMat, -38.5, -6.5, 0.04, 0.06, -116.2, -112.8);
+  addBox(B, rugMat, -38.5, -12.5, 0.04, 0.06, -116.2, -112.8);
 
   // Tall wall bookshelves (west & east) with colorful book spines
   const addShelfUnit = (b, rows = 5) => {
@@ -888,7 +888,7 @@ function buildLibrary() {
   }
 
   // Warm arched-look window glow strips on north wall
-  for (const wx of [-33, -25, -17, -9]) {
+  for (const wx of [-33, -25, -17]) {
     addBox(B, winGlow, wx - 1.6, wx + 1.6, 1.6, 5.6, LI.minZ + 0.02, LI.minZ + 0.08);
   }
 
@@ -1033,14 +1033,14 @@ function buildJuiceBar() {
 }
 
 // ---------- 5. Farmer's Market (outdoor plaza beside east park, x=7..41, z=105..145) ----------
-export const MARKET_BOUNDS = { minX: 8, maxX: 40, minZ: 106, maxZ: 144 };
+export const MARKET_BOUNDS = { minX: 8, maxX: 40, minZ: 106, maxZ: 138 };
 export const MARKET_STALLS = {
   stallNW: aabb(10, 16, 112, 120, 3.8),
   stallSW: aabb(10, 16, 128, 136, 3.8),
   stallNE: aabb(32, 38, 112, 120, 3.8),
   stallSE: aabb(32, 38, 128, 136, 3.8),
-  benchW: aabb(19, 22, 139, 140.4, 1.0),
-  benchE: aabb(26, 29, 139, 140.4, 1.0),
+  benchW: aabb(19, 22, 135, 136.4, 1.0),
+  benchE: aabb(26, 29, 135, 136.4, 1.0),
 };
 
 function buildFarmersMarket() {
@@ -1067,7 +1067,7 @@ function buildFarmersMarket() {
   const wireMat = std({ color: "#2b2826", roughness: 0.8 });
 
   // Warm paved market square
-  addBox(B, plazaMat, 7.5, 40.5, 0, 0.04, 105.5, 144.5);
+  addBox(B, plazaMat, 7.5, 40.5, 0, 0.04, 105.5, 138.5);
 
   // 4 canopy stalls with wooden counters & produce crates
   const stallList = [MARKET_STALLS.stallNW, MARKET_STALLS.stallSW, MARKET_STALLS.stallNE, MARKET_STALLS.stallSE];
@@ -1497,7 +1497,7 @@ function buildMusicHall() {
 
 // ---------- registry ----------
 export const NEW_SPACES = {
-  "music-hall": {
+  hall: {
     interior: MI,
     ceiling: MUSIC_HALL.height,
     extents: [box(MUSIC_HALL.minX, MUSIC_HALL.maxX, MUSIC_HALL.minZ, MUSIC_HALL.maxZ)],

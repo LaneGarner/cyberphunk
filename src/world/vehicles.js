@@ -3,8 +3,9 @@ import * as THREE from "three";
 // Code-built scooter, e-bike, and Tesla Supercharger-styled charging posts (no logos).
 
 export const CHARGER_POSTS = [
-  { id: "scooter-charger", forRide: "scooter-ne", x: 137.4, z: -98, yaw: -Math.PI / 2 },
-  { id: "ebike-charger", forRide: "ebike-sw", x: -99.4, z: 96, yaw: Math.PI / 2 },
+  // On the sidewalks, clear of the driving lanes.
+  { id: "scooter-charger", forRide: "scooter-ne", x: 137.4, z: -92.4, yaw: -Math.PI / 2 },
+  { id: "ebike-charger", forRide: "ebike-sw", x: -92.4, z: 89.4, yaw: Math.PI },
 ];
 
 /** Solid colliders for the charging posts. */

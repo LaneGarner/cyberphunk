@@ -5,7 +5,7 @@ import { createSpaceInteractions, RECORD_SHOP_VINYLS } from "./world/spaceIntera
 test("Phase 15 space interactions: record shop turntable, music store/hall/studio instruments, coffee pour", () => {
   const inter = createSpaceInteractions();
   assert.equal(inter.instrumentFor("music-store").id, "guitar");
-  assert.equal(inter.instrumentFor("music-hall").id, "keys");
+  assert.equal(inter.instrumentFor("hall").id, "keys");
   assert.equal(inter.instrumentFor("recording-studio").id, "keys");
   assert.equal(inter.promptFor("record-shop"), "pick up a record");
   const r0 = inter.interact("record-shop");

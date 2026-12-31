@@ -110,6 +110,7 @@ function wrapAngle(a) {
  */
 export function usePlayerRig({
   start,
+  startFacing = Math.PI,
   startDistance = cameraConfig.initialDistance,
   startYaw = cameraConfig.initialYaw,
   startPitch = cameraConfig.initialPitch,
@@ -157,7 +158,7 @@ export function usePlayerRig({
     return {
       pos: new THREE.Vector3(start[0], y, start[1]),
       groundY: y,
-      facing: Math.PI,
+      facing: startFacing,
       yaw,
       pitch,
       dist,

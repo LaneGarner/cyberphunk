@@ -72,8 +72,8 @@ test("reduced motion: a short fade, camera already on the final view", () => {
 });
 
 // Samples the flown camera like the rig does and checks it never clips into a building.
-function checkPath(start, final) {
-  const headY = groundHeightAt(start[0], start[1]) + 1.2 * playerConfig.scale;
+function checkPath(start, final, level = null) {
+  const headY = groundHeightAt(start[0], start[1], level == null ? Infinity : level + 1) + 1.2 * playerConfig.scale;
   let prevCam = null;
   for (let i = 0; i <= 400; i++) {
     const f = flightCamera(i / 400, final);
@@ -89,7 +89,7 @@ function checkPath(start, final) {
     if (prevCam) {
       const jump = Math.hypot(cam[0] - prevCam[0], cam[1] - prevCam[1], cam[2] - prevCam[2]);
       // ~9 ms per sample; anything larger than a few units would read as a cut.
-      assert.ok(jump < 6, `jump of ${jump.toFixed(2)} at t=${i / 400}`);
+      assert.ok(jump < 6, `jump of ${jump.toFixed(2)} at t=${i / 400} from ${start}`);
     }
     prevCam = cam;
   }
@@ -101,6 +101,6 @@ test("fresh Launch path from the stars to the closest zoom stays clear of buildi
 
 test("?place= fly-in paths into each built space stay clear of buildings", () => {
   for (const space of builtSpaces) {
-    checkPath(space.spawn, placeStartView(space.slug));
+    checkPath(space.spawn, placeStartView(space.slug), space.bounds.minY ?? 0);
   }
 });

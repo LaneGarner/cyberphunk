@@ -29,7 +29,7 @@ const EXPECTED_17_SPACES = [
   "the-boardwalk",
   "greenbelt",
   "recording-studio",
-  "music-hall",
+  "hall",
 ];
 
 test("exactly 17 spaces exist, each with deep link and map target", () => {
@@ -51,11 +51,11 @@ test("paddleboard mounts at River Walk dock, travels up the west creek to Greenb
   assert.equal(mounted.kind, "paddleboard");
   assert.ok(isInPaddleWater(...mounted.pos));
 
-  for (const [x, z] of [[-142, 120], [-142, 50], [-142, 0], [-142, -80], [-142, -135], [-80, -135], [-21, -135]]) {
+  for (const [x, z] of [[-100, 145], [-149, 145], [-149, 100], [-149, 0], [-149, -80], [-136, 120], [-136, 60], [-128, 91]]) {
     assert.ok(isInPaddleWater(x, z, 0.5), `water gap at ${x},${z}`);
   }
-  assert.equal(placeAt(-120, 120, spaces), "the-boardwalk");
-  assert.equal(placeAt(-21, -135, spaces), "greenbelt");
+  assert.equal(placeAt(-60, 133, spaces), "the-boardwalk");
+  assert.equal(placeAt(-110, 70, spaces), "greenbelt");
 
   const [cx, cz] = clampToPaddleWater(-100, 90, 0.7);
   assert.ok(isInPaddleWater(cx, cz, 0.69));
@@ -63,7 +63,7 @@ test("paddleboard mounts at River Walk dock, travels up the west creek to Greenb
   assert.equal(paddleDismountPoint(-76, 123), null);
   assert.equal(rides.toggle(-76, 123, 0), null);
   assert.equal(rides.activeKind, "paddleboard");
-  assert.equal(paddleDismountPoint(-142, 0), null);
+  assert.equal(paddleDismountPoint(-150, -60), null);
 
   const gbDock = WATER_DOCKS.find((d) => d.id === "gb-dock");
   assert.equal(rides.promptAt(...gbDock.water), "Dismount Paddleboard");

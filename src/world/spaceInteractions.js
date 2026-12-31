@@ -1,7 +1,7 @@
 // Space interactions: instruments (P key) and room interactions (E key).
 export const SPACE_PLAY_INSTRUMENTS = {
   "music-store": { id: "guitar", name: "music store guitar", prompt: "play guitar" },
-  "music-hall": { id: "keys", name: "concert grand piano", prompt: "play grand piano" },
+  hall: { id: "keys", name: "concert grand piano", prompt: "play grand piano" },
   "recording-studio": { id: "keys", name: "studio keys", prompt: "play studio keys" },
 };
 

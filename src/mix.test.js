@@ -16,6 +16,8 @@ import { builtSpaces, drone, shimmer, vinylPortal, masterBus, hiddenZones, stage
 
 const base = { spaces: builtSpaces, drone, shimmer, portal: vinylPortal, master: masterBus.gain, stages, band: stageBand };
 const city = (x, z, extra = {}) => computeCityMix({ ...base, x, z, ...extra });
+// Stacked places (a rooftop over a room) are heard on their own level.
+const on = (s) => ({ y: s.bounds.minY != null ? s.bounds.minY + 0.5 : 0 });
 
 test("open street between spaces plays the drone alone", () => {
   const m = city(0, 28);
@@ -27,7 +29,7 @@ test("open street between spaces plays the drone alone", () => {
 
 for (const s of builtSpaces) {
   test(`standing in ${s.slug} follows Round 4 place music rules`, () => {
-    const m = city(s.center[0], s.center[1]);
+    const m = city(s.center[0], s.center[1], on(s));
     assert.equal(m.activeSpace, s.slug);
     if (SILENT_SPACE_SLUGS.has(s.slug)) {
       assert.equal(m.levels[s.slug], 0, `${s.slug} is silent until a record plays`);
@@ -66,7 +68,7 @@ test("walking out of each song space through its doorway keeps normalized energy
     const ux = (s.entrance[0] - s.center[0]) / len;
     const uz = (s.entrance[1] - s.center[1]) / len;
     for (let d = 0; d <= s.outerRadius; d += 0.5) {
-      const m = city(s.center[0] + ux * d, s.center[1] + uz * d);
+      const m = city(s.center[0] + ux * d, s.center[1] + uz * d, on(s));
       const energy = (m.droneLevel / drone.volume) ** 2 + (m.levels[s.slug] / s.volume) ** 2;
       assert.ok(Math.abs(energy - 1) < 1e-9, `${s.slug} at +${d}: energy ${energy}`);
     }
@@ -89,7 +91,7 @@ test("summed layers (drone + stage band + space loop + shimmer) stay within 6 dB
 
 test("every space centre gives full presence to itself and keeps headroom", () => {
   for (const s of builtSpaces) {
-    const m = city(s.center[0], s.center[1]);
+    const m = city(s.center[0], s.center[1], on(s));
     assert.ok(m.presence > 0.999, `${s.slug} presence ${m.presence}`);
     assert.ok(summedLevel(m) < streetSum * HEADROOM_RATIO, `${s.slug} sum ${summedLevel(m)}`);
   }
@@ -101,16 +103,19 @@ test("master gain stays in a sane range for the calibrated levels", () => {
 });
 
 test("no two spaces are ever both at high presence", () => {
+  const levels = [...new Set(builtSpaces.map((s) => on(s).y))];
   for (let x = -100; x <= 100; x += 1) {
     for (let z = -100; z <= 40; z += 1) {
-      const strong = builtSpaces.filter((s) => spacePresence(x, z, s) > 0.5);
-      assert.ok(strong.length <= 1, `${strong.map((s) => s.slug)} overlap at ${x},${z}`);
+      for (const y of levels) {
+        const strong = builtSpaces.filter((s) => spacePresence(x, z, s, y) > 0.5);
+        assert.ok(strong.length <= 1, `${strong.map((s) => s.slug)} overlap at ${x},${z}`);
+      }
     }
   }
   for (const a of builtSpaces) {
     for (const b of builtSpaces) {
       if (a === b) continue;
-      assert.equal(spacePresence(b.center[0], b.center[1], a), 0, `${a.slug} leaks into ${b.slug}'s centre`);
+      assert.equal(spacePresence(b.center[0], b.center[1], a, on(b).y), 0, `${a.slug} leaks into ${b.slug}'s centre`);
     }
   }
 });
@@ -156,17 +161,19 @@ test("hidden world keeps its quiet ambient bed and silences the stage band", () 
 
 test("Phase 13 strict space audio: zero bleed outside doorways, beside walls, on rooftops, or far away", () => {
   for (const s of builtSpaces) {
-    const outDoor = city(s.entrance[0], s.entrance[1]);
+    const outDoor = city(s.entrance[0], s.entrance[1], on(s));
     for (const other of builtSpaces) {
       assert.equal(outDoor.levels[other.slug], 0, other.slug + " leaked at " + s.slug + " entrance");
     }
     assert.ok(outDoor.droneLevel > 0, "street drone silent at " + s.slug + " entrance");
-    const wall = city(s.bounds.minX - 0.5, s.center[1]);
+    const wall = city(s.bounds.minX - 0.5, s.center[1], on(s));
     assert.equal(wall.levels[s.slug], 0, s.slug + " leaked through exterior wall");
     const roof = city(s.center[0], s.center[1], { y: 12, ceilings: { [s.slug]: 6 } });
     assert.equal(roof.levels[s.slug], 0, s.slug + " leaked onto rooftop");
-    assert.equal(roof.activeSpace, null, s.slug + " activeSpace on rooftop");
-    const inside = city(s.spawn[0], s.spawn[1]);
+    // A roof that is its own place (the rooftop over the pizzeria) takes over up there.
+    const above = builtSpaces.find((o) => o !== s && o.bounds.minY != null && o.bounds.minY <= 12 && s.center[0] >= o.bounds.minX && s.center[0] <= o.bounds.maxX && s.center[1] >= o.bounds.minZ && s.center[1] <= o.bounds.maxZ);
+    assert.equal(roof.activeSpace, above?.slug ?? null, s.slug + " activeSpace on rooftop");
+    const inside = city(s.spawn[0], s.spawn[1], on(s));
     if (SILENT_SPACE_SLUGS.has(s.slug)) {
       assert.equal(inside.levels[s.slug], 0, s.slug + " stays silent at spawn");
       assert.equal(inside.droneLevel, 0, "street drone silent inside " + s.slug);
@@ -236,12 +243,12 @@ test("out on the record the drone plays alone, and the band bed comes in near th
 test("inside every space the stage band is silent and song spaces mute the drone", () => {
   for (const s of builtSpaces) {
     for (const [x, z] of [s.center, s.spawn]) {
-      const m = city(x, z);
+      const m = city(x, z, on(s));
       if (m.presence < 0.999) continue;
       for (const st of stages) assert.ok(m.stageLevels[st.id] < 1e-9, `${st.id} heard in ${s.slug}`);
       if (!DRONE_OUTDOOR_PLACES.has(s.slug)) assert.ok(m.droneLevel < 1e-9);
     }
-    const m = city(...s.center);
+    const m = city(...s.center, on(s));
     assert.ok(m.presence > 0.999, `${s.slug} centre presence`);
   }
 });

@@ -84,9 +84,9 @@ export const CITY_SHOTS = {
   "juice-bar": placedShot("juice-bar", { player: [-58.5, 61], facing: -Math.PI / 2, cam: { pos: [-51, 8, 61], target: [-62, 1.4, 61], fov: 50 } }),
   "farmers-market": placedShot("farmers-market", { player: [24, 114], facing: 0, cam: { pos: [24, 14, 102], target: [24, 1.4, 126], fov: 52 } }),
   "vegetable-garden": placedShot("vegetable-garden", { player: [-33.5, 63.75], facing: -Math.PI / 2, cam: { pos: [-22, 11, 64], target: [-34, 1.0, 64], fov: 50 } }),
-  "rooftop-pool": placedShot("rooftop-pool", { player: [115, 69.2], facing: Math.PI, cam: { pos: [115, 34, 78], target: [115, 27.2, 62], fov: 52 } }),
-  "the-boardwalk": placedShot("the-boardwalk", { player: [-129, 109], facing: 0, cam: { pos: [-136, 12, 102], target: [-110, 1.0, 122], fov: 52 } }),
-  greenbelt: placedShot("greenbelt", { player: [0, -128.5], facing: Math.PI, cam: { pos: [8, 12, -120], target: [-4, 1.2, -138], fov: 52 } }),
+  "rooftop-pool": placedShot("rooftop-pool", { player: [76, -120.8], facing: Math.PI, cam: { pos: [76, 14, -110], target: [76, 7.5, -127], fov: 52 } }),
+  "the-boardwalk": placedShot("the-boardwalk", { player: [-60, 133], facing: Math.PI / 2, cam: { pos: [-70, 10, 124], target: [-45, 1.0, 136], fov: 52 } }),
+  greenbelt: placedShot("greenbelt", { player: [-110, 70], facing: 0, cam: { pos: [-104, 12, 60], target: [-122, 1.2, 90], fov: 52 } }),
   "record-shop": placedShot("record-shop", { player: [26, -19.5], facing: Math.PI, cam: { pos: [26, 13, -8], target: [26, 0.5, -25], fov: 50 } }),
   turntable: { player: [13.5, -10.5], facing: 2.2, cam: { pos: [9, 6.5, -3.5], target: [17, 1.2, -13], fov: 44 } },
   guitar: { player: [33, 30], facing: Math.PI, cam: { pos: [24, 9, 36], target: [25.4, 3, 20.8], fov: 42 } },
@@ -101,17 +101,16 @@ export const CITY_SHOTS = {
   "stages-top": { player: [0, 11.5], facing: Math.PI, cam: { pos: [0, 88, 0.01], target: [0, 0, 0], fov: 52 } },
   "stages-eye": { player: [0, 8], facing: 0, cam: { pos: [0, 5.2, 6], target: [16, 2.5, -14], fov: 56 } },
   "park-west": { player: [-24, 68], facing: 0, cam: { pos: [-34, 14, 58], target: [-19.5, 1.5, 74], fov: 52 } },
-  "park-east": { player: [20, 74], facing: 0, cam: { pos: [12, 15, 86], target: [27, 1.5, 66], fov: 52 } },
-  "fountain-south": { player: [0, 42], facing: 0, cam: { pos: [10, 7, 39], target: [0, 1.8, 48], fov: 50 } },
-  court: { player: [24, 66], facing: Math.PI / 2, cam: { pos: [16, 11, 74], target: [30, 1.8, 64], fov: 50 } },
+  "fountain-guitar": { player: [-63, 130], facing: Math.PI, cam: { pos: [-55, 7, 134], target: [-63, 1.8, 118], fov: 50 } },
+  court: { player: [-16, -120], facing: Math.PI, cam: { pos: [-8, 11, -110], target: [-20, 1.8, -127], fov: 50 } },
   backstage: { player: [0, -57.6], facing: Math.PI, cam: { pos: [0, 12, -50], target: [0, 1.8, -80], fov: 54 } },
-  creek: { player: [-136, 0], facing: -Math.PI / 2, cam: { pos: [-126, 12, 14], target: [-142, 0.8, -4], fov: 52 } },
-  paddleboard: { player: [-134, -128], facing: Math.PI, cam: { pos: [-124, 9, -122], target: [-138, 0.8, -135], fov: 50 } },
-  scooter: { player: [134, -98], facing: Math.PI / 2, cam: { pos: [127, 5, -92], target: [137.4, 1.0, -98], fov: 46 } },
-  ebike: { player: [-96, 96], facing: -Math.PI / 2, cam: { pos: [-89, 5, 90], target: [-99.4, 1.0, 96], fov: 46 } },
-  elevator: { player: [115, 82], facing: Math.PI, cam: { pos: [122, 6, 86], target: [115, 2.2, 76], fov: 50 } },
-  "train-street": { player: [84, 24], facing: Math.PI / 2, cam: { pos: [80, 6, 26], target: [100, 8.5, 6], fov: 52 } },
-  "train-aboard": { player: [100, 2], facing: 0, cam: { pos: [100, 9.8, -8], target: [100, 8.5, 18], fov: 58 } },
+  creek: { player: [-128, 70], facing: -Math.PI / 2, cam: { pos: [-120, 12, 80], target: [-136, 0.8, 62], fov: 52 } },
+  paddleboard: { player: [-100, 136.6], facing: 0, cam: { pos: [-92, 9, 130], target: [-100, 0.8, 142], fov: 50 } },
+  scooter: { player: [133, -92.4], facing: Math.PI / 2, cam: { pos: [127, 5, -88], target: [137.4, 1.0, -92.4], fov: 46 } },
+  ebike: { player: [-92.4, 85], facing: 0, cam: { pos: [-86, 5, 82], target: [-92.4, 1.0, 89.4], fov: 46 } },
+  elevator: { player: [72.5, -125], facing: -Math.PI / 2, cam: { pos: [77, 5, -121], target: [68.8, 2.2, -125], fov: 50 } },
+  "train-street": { player: [50, 60], facing: Math.PI / 2, cam: { pos: [45, 6, 68], target: [55.5, 5, 46], fov: 52 } },
+  "train-aboard": { player: [100, -13.95], facing: -Math.PI / 2, cam: { pos: [112, 9.8, -13.95], target: [86, 5.5, -13.95], fov: 58 } },
   "figure-front": figureCam(0),
   "figure-side": figureCam(Math.PI / 2),
   "figure-threequarter": figureCam(Math.PI / 4),
@@ -522,13 +521,16 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     };
   }, [world]);
 
-  const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces), [spawn.position]);
+  // A stacked place (the pizzeria under the rooftop) spawns on its own level.
+  const spawnFromY = spawn.level != null ? spawn.level + 1 : Infinity;
+  const spawnY = useMemo(() => groundHeightAt(spawn.position[0], spawn.position[1], spawnFromY), [spawn.position, spawnFromY]);
+  const initialPlace = useMemo(() => placeAt(spawn.position[0], spawn.position[1], spaces, spawnY), [spawn.position, spawnY]);
 
   // The one stable place (doorway hysteresis + cooldown). Roofs, the ?place= URL, camera
   // memory / room-entry zoom and the space audio all follow it.
   const placeTracker = useMemo(() => {
     const t = createPlaceTracker(spaces);
-    t.sync(spawn.position[0], spawn.position[1], -Infinity);
+    t.sync(spawn.position[0], spawn.position[1], -Infinity, spawnY);
     return t;
     // A new spawn remounts the scene; teleports go through syncPlace.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -536,7 +538,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
 
   // Ground lookups know the player's current level (street vs. elevated deck).
   // While teleporting (or before the rig exists) the upper level wins.
-  const level = useRef(null);
+  const level = useRef(spawn.level != null ? { groundY: spawnFromY } : null);
   const groundAt = useMemo(() => (x, z) => {
     const fy = level.current ? level.current.groundY : Infinity;
     const hrY = world.hiddenRooms?.groundHeightAt(x, z, fy);
@@ -628,6 +630,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     active,
     rides: cityRides,
     start: spawn.position,
+    // Deep links and landmark links land facing in from the entrance.
+    startFacing: spawn.facing ?? spaces.find((sp) => sp.slug === initialPlace && sp.spawn === spawn.position)?.facing ?? Math.PI,
     startDistance: startView.dist,
     startYaw: startView.yaw,
     startPitch: startView.pitch,
@@ -874,15 +878,15 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   // the stable place at once (no doorway bounce on landing).
   const exposedApi = useMemo(() => {
     const syncPlace = (x, z) => {
-      const place = placeTracker.sync(x, z, anim.current.time);
+      const place = placeTracker.sync(x, z, anim.current.time, groundAt(x, z));
       applyPlace(place, { instant: true });
       return place;
     };
     return {
       ...rig.api,
       syncPlace,
-      teleport(x, z) {
-        level.current = null;
+      teleport(x, z, landLevel) {
+        level.current = typeof landLevel === "number" ? { groundY: landLevel + 1 } : null;
         rig.api.teleport(x, z);
         level.current = rig.state;
         syncPlace(rig.state.pos.x, rig.state.pos.z);
@@ -895,7 +899,8 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const resumed = active && !wasActive.current;
     wasActive.current = active;
     if (!resumed || !spawn?.position) return;
-    exposedApi.teleport(spawn.position[0], spawn.position[1]);
+    exposedApi.teleport(spawn.position[0], spawn.position[1], spawn.level);
+    if (typeof spawn.facing === "number") rig.state.facing = spawn.facing;
     if (spawn.dist) exposedApi.setView?.({ dist: spawn.dist, yaw: spawn.yaw, pitch: spawn.pitch });
   }, [active, spawn, exposedApi]);
 
@@ -1176,7 +1181,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
 
     // The stable place: changes at most once per doorway crossing.
     if (a.place === undefined) applyPlace(placeTracker.place, null);
-    else if (placeTracker.update(p.x, p.z, a.time)) {
+    else if (placeTracker.update(p.x, p.z, a.time, p.y)) {
       const place = placeTracker.place;
       applyPlace(place, { enterDist: place ? placeEntryDistance(place) : undefined });
     }
@@ -1241,7 +1246,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
 
     // Phase-2 ambient motion (reduced motion: beam slows, everything else holds still)
     world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);
-    world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
+    if (world.trainGroup) world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
     if (!reducedMotion && world.rainLines) {
       const rain = world.rainLines;
       const { base, height, speed } = rain.userData;

@@ -6,9 +6,9 @@ import * as THREE from "three";
 export const HIDDEN_ROOMS = [
   {
     id: "secret-echo-vault",
-    x: -112.0,
+    x: -113.0,
     y: 0.05,
-    z: -118.5,
+    z: 116.0,
     radius: 5.5,
     tone: [196.0, 293.66, 392.0], // G3 - D4 - G4 open fifth resonance
     color: "#6ad8e8",
@@ -50,7 +50,7 @@ export function buildHiddenRooms() {
 
   const animated = [];
 
-  // 1. Secret Echo Vault (tucked behind the library's northwest stone garden)
+  // 1. Secret Echo Vault (tucked down the greenbelt trail, near the river)
   {
     const r = HIDDEN_ROOMS[0];
     const g = new THREE.Group();
