@@ -1,16 +1,22 @@
 import { useState } from "react";
 
 // Touch & click pad strip shown ONLY while play mode is active.
-export default function PlayPads({ playState, onTrigger, onExit }) {
-  const [flash, setFlash] = useState(null);
+export default function PlayPads({ playState, onTrigger, onRelease, onExit }) {
+  const [activeIds, setActiveIds] = useState(() => new Set());
   if (!playState) return null;
 
   const { stageName, pads } = playState;
-  const hit = (group, idx) => {
+  const down = (e, group, idx) => {
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
     const id = `${group}-${idx}`;
-    setFlash(id);
+    setActiveIds((prev) => { const next = new Set(prev); next.add(id); return next; });
     onTrigger(group, idx);
-    window.setTimeout(() => setFlash((cur) => (cur === id ? null : cur)), 140);
+  };
+  const up = (group, idx) => {
+    const id = `${group}-${idx}`;
+    setActiveIds((prev) => { if (!prev.has(id)) return prev; const next = new Set(prev); next.delete(id); return next; });
+    onRelease?.(group, idx);
   };
 
   return (
@@ -57,15 +63,14 @@ export default function PlayPads({ playState, onTrigger, onExit }) {
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: "6px" }}>
         {pads.chords.map((p, i) => {
-          const active = flash === `chords-${i}`;
+          const active = activeIds.has(`chords-${i}`);
           return (
             <button
               key={`c-${p.key}`}
               type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                hit("chords", i);
-              }}
+              onPointerDown={(e) => down(e, "chords", i)}
+              onPointerUp={() => up("chords", i)}
+              onPointerCancel={() => up("chords", i)}
               style={{
                 padding: "7px 4px",
                 borderRadius: "9px",
@@ -88,15 +93,14 @@ export default function PlayPads({ playState, onTrigger, onExit }) {
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: "6px" }}>
         {pads.notes.map((p, i) => {
-          const active = flash === `notes-${i}`;
+          const active = activeIds.has(`notes-${i}`);
           return (
             <button
               key={`n-${p.key}`}
               type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                hit("notes", i);
-              }}
+              onPointerDown={(e) => down(e, "notes", i)}
+              onPointerUp={() => up("notes", i)}
+              onPointerCancel={() => up("notes", i)}
               style={{
                 padding: "9px 4px",
                 borderRadius: "9px",

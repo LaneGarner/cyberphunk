@@ -994,13 +994,13 @@ let playRack = null;
 function ensurePlayRack() {
   if (!engine) return null;
   if (playRack) return playRack;
-  const guitar = new Tone.PolySynth(Tone.Synth, { maxPolyphony: 10, oscillator: { type: "triangle" }, envelope: { attack: 0.003, decay: 0.28, sustain: 0.14, release: 0.4 } });
+  const guitar = new Tone.PolySynth(Tone.Synth, { maxPolyphony: 12, oscillator: { type: "triangle" }, envelope: { attack: 0.003, decay: 0.18, sustain: 0.62, release: 0.18 } });
   guitar.volume.value = -9;
   guitar.connect(engine.master);
-  const keys = new Tone.PolySynth(Tone.FMSynth, { maxPolyphony: 12, harmonicity: 2, modulationIndex: 1.8, envelope: { attack: 0.003, decay: 0.32, sustain: 0.2, release: 0.5 } });
+  const keys = new Tone.PolySynth(Tone.FMSynth, { maxPolyphony: 16, harmonicity: 2, modulationIndex: 1.8, envelope: { attack: 0.003, decay: 0.22, sustain: 0.72, release: 0.24 } });
   keys.volume.value = -10;
   keys.connect(engine.master);
-  const bass = new Tone.MonoSynth({ oscillator: { type: "triangle" }, filter: { Q: 1.5, type: "lowpass", rolloff: -24 }, envelope: { attack: 0.003, decay: 0.22, sustain: 0.28, release: 0.22 }, filterEnvelope: { attack: 0.003, decay: 0.18, sustain: 0.2, baseFrequency: 110, octaves: 2.2 } });
+  const bass = new Tone.PolySynth(Tone.MonoSynth, { maxPolyphony: 6, oscillator: { type: "triangle" }, filter: { Q: 1.5, type: "lowpass", rolloff: -24 }, envelope: { attack: 0.003, decay: 0.16, sustain: 0.74, release: 0.16 }, filterEnvelope: { attack: 0.003, decay: 0.18, sustain: 0.35, baseFrequency: 110, octaves: 2.2 } });
   bass.volume.value = -7;
   bass.connect(engine.master);
   const kick = new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.002, decay: 0.26, sustain: 0, release: 0.1 } });
@@ -1019,11 +1019,9 @@ function ensurePlayRack() {
 export function preloadPlayRack() {
   return ensurePlayRack();
 }
-export function triggerPlayHit(stageId, pad) {
+export function triggerPlayDown(stageId, pad) {
   const rack = ensurePlayRack();
   if (!rack || !pad) return;
-  // Use Tone.immediate() (raw AudioContext.currentTime, 0ms lookAhead) and zero quantization
-  // so live instrument hits respond instantly instead of waiting ~100-145ms.
   const t = liveTriggerTime(Tone.immediate());
   if (stageId === "drums" && pad.kit) {
     for (const piece of pad.kit) {
@@ -1037,16 +1035,27 @@ export function triggerPlayHit(stageId, pad) {
     }
     return;
   }
-  if (stageId === "bass" && pad.notes?.length) {
-    rack.bass.triggerAttackRelease(pad.notes[0], "8n", t);
-    if (pad.notes[1]) rack.bass.triggerAttackRelease(pad.notes[1], "16n", t + 0.09);
-    return;
-  }
-  if (stageId === "guitar" && pad.notes?.length) {
-    rack.guitar.triggerAttackRelease(pad.notes, pad.kind === "chord" ? "4n" : "8n", t);
-    return;
-  }
-  if (pad.notes?.length) {
-    rack.keys.triggerAttackRelease(pad.notes, pad.kind === "chord" ? "2n" : "8n", t);
-  }
+  if (!pad.notes?.length) return;
+  if (stageId === "bass") rack.bass.triggerAttack(pad.notes, t);
+  else if (stageId === "guitar") rack.guitar.triggerAttack(pad.notes, t);
+  else rack.keys.triggerAttack(pad.notes, t);
 }
+
+export function triggerPlayUp(stageId, pad) {
+  const rack = ensurePlayRack();
+  if (!rack || !pad || stageId === "drums" || !pad.notes?.length) return;
+  const t = liveTriggerTime(Tone.immediate());
+  if (stageId === "bass") rack.bass.triggerRelease(pad.notes, t);
+  else if (stageId === "guitar") rack.guitar.triggerRelease(pad.notes, t);
+  else rack.keys.triggerRelease(pad.notes, t);
+}
+
+export function releaseAllPlayNotes() {
+  if (!playRack) return;
+  const t = liveTriggerTime(Tone.immediate());
+  playRack.guitar.releaseAll(t);
+  playRack.keys.releaseAll(t);
+  playRack.bass.releaseAll(t);
+}
+
+export const triggerPlayHit = triggerPlayDown;

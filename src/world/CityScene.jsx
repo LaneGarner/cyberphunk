@@ -21,7 +21,7 @@ import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
-import { triggerPlayHit } from "../audio/engine.js";
+import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes } from "../audio/engine.js";
 import { setPlayKeyIntercept, resetInput, registerEscape } from "./input.js";
 import { registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
@@ -298,7 +298,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const bballVis = useMemo(() => buildBasketballVisuals(), []);
   const lastBallHeldRef = useRef(false);
   const lastPlayPromptRef = useRef(null);
-  const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayHit(id, pad), onStateChange: (st) => onPlayState?.(st) }), []);
+  const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayDown(id, pad), onRelease: (id, pad) => triggerPlayUp(id, pad), onReleaseAll: () => releaseAllPlayNotes(), onStateChange: (st) => onPlayState?.(st) }), []);
   const fadeElRef = useRef(null);
   useEffect(() => {
     const el = document.createElement("div");
@@ -561,11 +561,19 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     };
     window.__cyberphunkEnterPlay = enterNearby;
     window.__cyberphunkExitPlay = exitPlay;
-    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPad(group, idx);
+    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPadDown(group, idx);
+    window.__cyberphunkTriggerPadUp = (group, idx) => playMode.triggerPadUp(group, idx);
+    const onPlayKeyUp = (e) => {
+      if (playMode.isActive() || playMode.heldCount() > 0) playMode.handleKeyUp(e.code);
+    };
+    const onPlayBlur = () => playMode.releaseAll();
+    const onPlayVis = () => { if (document.hidden) playMode.releaseAll(); };
+    window.addEventListener("keyup", onPlayKeyUp);
+    window.addEventListener("blur", onPlayBlur);
+    document.addEventListener("visibilitychange", onPlayVis);
     setPlayKeyIntercept((e) => {
       if (!playMode.isActive()) return false;
-      if (e.repeat) return true;
-      const res = playMode.handleKeyDown(e.code);
+      const res = playMode.handleKeyDown(e.code, { repeat: Boolean(e.repeat) });
       if (res.exited) resetInput();
       return res.handled;
     });
@@ -590,7 +598,12 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       unregEsc();
       delete window.__cyberphunkEnterPlay;
       delete window.__cyberphunkExitPlay;
+      window.removeEventListener("keyup", onPlayKeyUp);
+      window.removeEventListener("blur", onPlayBlur);
+      document.removeEventListener("visibilitychange", onPlayVis);
+      playMode.releaseAll();
       delete window.__cyberphunkTriggerPad;
+      delete window.__cyberphunkTriggerPadUp;
     };
   }, [rig, playMode]);
 

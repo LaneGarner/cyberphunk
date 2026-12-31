@@ -157,9 +157,10 @@ export function limitPeakDb(hitCount, perHitGain = 0.35, limiterDb = -1.5) {
   return Math.min(limiterDb, rawDb);
 }
 
-export function createPlayModeController({ onTrigger, onStateChange } = {}) {
+export function createPlayModeController({ onTrigger, onRelease, onReleaseAll, onStateChange } = {}) {
   let stage = null;
   const hitBoost = { guitar: 0, drums: 0, keys: 0, bass: 0 };
+  const held = new Map(); // id -> { stageId, pad }
 
   function notify() {
     onStateChange?.(stage ? { stageId: stage.id, stageName: stage.name, pads: getInstrumentPads(stage.id) } : null);
@@ -172,36 +173,72 @@ export function createPlayModeController({ onTrigger, onStateChange } = {}) {
     return true;
   }
 
+  function releaseAll() {
+    if (held.size > 0) {
+      for (const { stageId, pad } of held.values()) {
+        if (stageId !== "drums") onRelease?.(stageId, pad);
+      }
+      held.clear();
+    }
+    onReleaseAll?.();
+  }
+
   function exit() {
     if (!stage) return false;
+    releaseAll();
     stage = null;
     notify();
     return true;
   }
 
-  function triggerPad(group, index) {
+  function padKey(group, index) {
+    return group + "-" + index;
+  }
+
+  function triggerPadDown(group, index) {
     if (!stage) return null;
     const pads = getInstrumentPads(stage.id);
     const list = group === "chords" ? pads.chords : pads.notes;
     const pad = list[index];
     if (!pad) return null;
+    const id = padKey(group, index);
+    if (stage.id !== "drums" && held.has(id)) return null;
+    if (stage.id !== "drums") held.set(id, { stageId: stage.id, pad });
     hitBoost[stage.id] = Math.min(0.55, (hitBoost[stage.id] || 0) + 0.35);
     onTrigger?.(stage.id, pad);
     return { stageId: stage.id, pad, boost: hitBoost[stage.id] };
   }
 
-  function handleKeyDown(code) {
+  function triggerPadUp(group, index) {
+    const id = padKey(group, index);
+    const entry = held.get(id);
+    if (!entry) return false;
+    held.delete(id);
+    if (entry.stageId !== "drums") onRelease?.(entry.stageId, entry.pad);
+    return true;
+  }
+
+  function handleKeyDown(code, { repeat = false } = {}) {
     if (!stage) return { handled: false };
     if (PLAY_EXIT_KEYS.includes(code)) {
       exit();
       return { handled: true, exited: true };
     }
+    if (repeat) return { handled: true, ignored: true };
     const ni = NOTE_KEYS.indexOf(code);
-    if (ni >= 0) return { handled: true, hit: triggerPad("notes", ni) };
+    if (ni >= 0) return { handled: true, hit: triggerPadDown("notes", ni) };
     const ci = CHORD_KEYS.indexOf(code);
-    if (ci >= 0) return { handled: true, hit: triggerPad("chords", ci) };
-    // Swallow all other keys while in play mode so movement & shortcuts never fire.
+    if (ci >= 0) return { handled: true, hit: triggerPadDown("chords", ci) };
     return { handled: true };
+  }
+
+  function handleKeyUp(code) {
+    if (!stage && held.size === 0) return { handled: false };
+    const ni = NOTE_KEYS.indexOf(code);
+    if (ni >= 0) return { handled: true, released: triggerPadUp("notes", ni) };
+    const ci = CHORD_KEYS.indexOf(code);
+    if (ci >= 0) return { handled: true, released: triggerPadUp("chords", ci) };
+    return { handled: false };
   }
 
   function step(dt) {
@@ -221,12 +258,17 @@ export function createPlayModeController({ onTrigger, onStateChange } = {}) {
   return {
     enter,
     exit,
-    triggerPad,
+    triggerPad: triggerPadDown,
+    triggerPadDown,
+    triggerPadUp,
+    releaseAll,
     handleKeyDown,
+    handleKeyUp,
     step,
     applyGlowBoost,
     isActive: () => Boolean(stage),
     activeStage: () => stage,
+    heldCount: () => held.size,
     getBoost: (id) => hitBoost[id] || 0,
   };
 }
