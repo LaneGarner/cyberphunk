@@ -31,6 +31,7 @@ import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, regis
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { buildStarGlobe } from "./starGlobe.js";
+import { detectHiddenRoom } from "./hiddenRooms.js";
 import { projectHintPosition } from "./actionHint.js";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
@@ -534,7 +535,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   // Ground lookups know the player's current level (street vs. elevated deck).
   // While teleporting (or before the rig exists) the upper level wins.
   const level = useRef(null);
-  const groundAt = useMemo(() => (x, z) => groundHeightAt(x, z, level.current ? level.current.groundY : Infinity), []);
+  const groundAt = useMemo(() => (x, z) => {
+    const fy = level.current ? level.current.groundY : Infinity;
+    const hrY = world.hiddenRooms?.groundHeightAt(x, z, fy);
+    if (hrY != null) return hrY;
+    return groundHeightAt(x, z, fy);
+  }, [world]);
 
   // A ?place= deep link spawns at the space's own spawn and starts the camera inside.
   const startView = useMemo(() => {
@@ -968,6 +974,14 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     const skyScale = Math.max(1, camDistNow / 240);
     world.skyRig.scale.setScalar(skyScale);
     starGlobe.update(camDistNow, a.time, gl.getPixelRatio(), reducedMotion);
+    world.hiddenRooms?.update(a.time, reducedMotion);
+    const hr = detectHiddenRoom(p.x, p.y, p.z);
+    if (hr && a.lastHiddenRoom !== hr.id) {
+      a.lastHiddenRoom = hr.id;
+      playChord?.(hr.tone, 1.4);
+    } else if (!hr && a.lastHiddenRoom) {
+      a.lastHiddenRoom = null;
+    }
     const pa = world.spaces?.pizzeria?.pizzeriaAnim;
     if (pa) {
       const wasActive = pa.active;

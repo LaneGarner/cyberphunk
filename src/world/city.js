@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FOOD_TRUCK } from "./cityLayout.js";
+import { buildHiddenRooms } from "./hiddenRooms.js";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
 import { computeStageLevels, equalPower, stageProximity } from "../mix.js";
 import { siteBox, siteToLocal } from "../sites.js";
@@ -887,8 +888,12 @@ export function buildCityWorld() {
   const loopTrain = buildLoopTrain(glow);
   root.add(loopTrain.group);
   root.add(buildChargerPosts());
+  const hiddenRooms = buildHiddenRooms();
+  root.add(hiddenRooms.group);
+
   return {
     root,
+    hiddenRooms,
     skyRig: sky.group,
     stars: sky.stars,
     /** Applies a skyClock state to the sky dome, stars and every night light. */
