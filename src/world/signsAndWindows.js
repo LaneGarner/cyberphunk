@@ -103,54 +103,6 @@ function makeSignTexture(spec) {
   return tex;
 }
 
-function makeWindowTexture(exterior, accent) {
-  if (typeof document === "undefined") return null;
-  const c = document.createElement("canvas");
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext("2d");
-  if (!ctx) return null;
-  const g = ctx.createLinearGradient(0, 0, 0, 128);
-  if (exterior) {
-    g.addColorStop(0, "#3a291f");
-    g.addColorStop(0.55, "#c98b52");
-    g.addColorStop(1, "#ffcb8a");
-  } else {
-    g.addColorStop(0, "#101628");
-    g.addColorStop(0.62, "#243050");
-    g.addColorStop(1, "#4e3958");
-  }
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  // Subtle silhouettes (warm interior shapes outside; distant city lights inside)
-  if (exterior) {
-    ctx.fillStyle = "rgba(28, 18, 14, 0.42)";
-    ctx.fillRect(16, 78, 28, 50);
-    ctx.fillRect(72, 66, 36, 62);
-  } else {
-    ctx.fillStyle = accent || "#ffd59a";
-    for (const [x, y, w, h] of [[18, 92, 12, 36], [42, 74, 16, 54], [74, 84, 18, 44], [100, 96, 12, 32]]) {
-      ctx.fillStyle = "#14192b";
-      ctx.fillRect(x, y, w, h);
-      ctx.fillStyle = "#ffd99a";
-      ctx.fillRect(x + 3, y + 6, 3, 3);
-      ctx.fillRect(x + 8, y + 14, 3, 3);
-    }
-  }
-  // Crisp mullion frame
-  ctx.strokeStyle = "#1c1c22";
-  ctx.lineWidth = 7;
-  ctx.strokeRect(3, 3, 122, 122);
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(64, 0); ctx.lineTo(64, 128);
-  ctx.moveTo(0, 64); ctx.lineTo(128, 64);
-  ctx.stroke();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /** Where a space's business sign hangs (x, z): just back from the entrance toward the facade. */
 export function signSpot(s) {
   const [cx, cz] = s.center;
@@ -160,26 +112,22 @@ export function signSpot(s) {
   return [ex - ((ex - cx) / len) * pull, ez - ((ez - cz) / len) * pull];
 }
 
+/** Structural mount spec for a space sign so no sign ever floats. */
+export function signMountSpec(s) {
+  const baseY = s.bounds?.minY ?? 0;
+  const signY = baseY + (s.outdoor ? 3.6 : Math.min((SPACE_CEILINGS[s.slug] ?? 5.4) - 0.85, 4.35));
+  if (s.outdoor) {
+    return { kind: "posts", baseY, topY: signY - 0.42, touchesGround: true };
+  }
+  return { kind: "wall-brackets", baseY: signY, topY: signY, touchesWall: true };
+}
+
 export function buildSignsAndWindows(glow = []) {
   const group = new THREE.Group();
   group.name = "space-signs-and-windows";
-  const extWinTex = makeWindowTexture(true, "#ffcb8a");
-  const intWinTex = makeWindowTexture(false, "#ffd99a");
-  const extWinMat = new THREE.MeshStandardMaterial({
-    map: extWinTex, emissiveMap: extWinTex, emissive: new THREE.Color("#ffbe78"),
-    emissiveIntensity: 0.9, roughness: 0.22, metalness: 0.1,
-  });
-  const intWinMat = new THREE.MeshStandardMaterial({
-    map: intWinTex, emissiveMap: intWinTex, emissive: new THREE.Color("#6f8cd8"),
-    emissiveIntensity: 0.75, roughness: 0.25, metalness: 0.1,
-  });
-  glow.push((g) => {
-    extWinMat.emissiveIntensity = 0.35 + g * 1.15;
-    intWinMat.emissiveIntensity = 0.35 + g * 0.95;
-  });
-  const winGeo = new THREE.PlaneGeometry(2.1, 2.2);
   const signGeo = new THREE.BoxGeometry(3.8, 0.92, 0.14);
-  const frameMat = new THREE.MeshStandardMaterial({ color: "#1d1d24", roughness: 0.65, metalness: 0.4 });
+  const postMat = new THREE.MeshStandardMaterial({ color: "#262830", roughness: 0.55, metalness: 0.55 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: "#44464e", roughness: 0.8, metalness: 0.15 });
 
   for (const s of spaces) {
     const spec = SPACE_SIGN_SPECS[s.slug];
@@ -189,7 +137,6 @@ export function buildSignsAndWindows(glow = []) {
     const outDx = ex - cx;
     const outDz = ez - cz;
     const outYaw = Math.atan2(outDx, outDz);
-    // Place lit business sign right above the entrance facing the street
     const tex = makeSignTexture(spec);
     const baseEm = spec.emissive ?? 0.85;
     const faceMat = new THREE.MeshStandardMaterial({
@@ -202,47 +149,49 @@ export function buildSignsAndWindows(glow = []) {
     });
     const sx = spec.shape === "wide" ? 1.14 : spec.shape === "slim" ? 0.92 : 1.0;
     const sy = spec.shape === "slim" ? 0.78 : spec.shape === "arch" || spec.shape === "deco" ? 1.12 : 1.0;
-    const sign = new THREE.Mesh(signGeo, [trimMat, trimMat, trimMat, trimMat, faceMat, trimMat]);
-    sign.scale.set(sx, sy, 1);
-    sign.name = `sign-${s.slug}`;
-    // Roof places (the rooftop, the pool) hang their sign up at their own level.
+    const mount = signMountSpec(s);
     const signY = (s.bounds?.minY ?? 0) + (s.outdoor ? 3.6 : Math.min((SPACE_CEILINGS[s.slug] ?? 5.4) - 0.85, 4.35));
     const [sxw, szw] = signSpot(s);
-    sign.position.set(sxw, signY, szw);
-    sign.rotation.y = outYaw;
-    group.add(sign);
 
-    // Add cheap emissive-card mullioned exterior + matching interior windows on windowed buildings
-    const box = SPACE_INTERIORS[s.slug];
-    const ceil = SPACE_CEILINGS[s.slug];
-    if (!spec.windows || !box || !ceil || s.outdoor) continue;
-    const winY = Math.min(2.65, ceil - 1.6);
-    const wallThick = 0.45;
-    const addRow = (axis, fixed, from, to, normalSign) => {
-      const span = to - from;
-      const count = Math.max(1, Math.min(5, Math.floor(span / 4.2)));
-      for (let i = 0; i < count; i++) {
-        const u = from + ((i + 0.5) / count) * span;
-        // Skip doorway zone near entrance
-        const [wx, wz] = siteToWorld(s.site, axis === "x" ? u : fixed, axis === "x" ? fixed : u);
-        if (Math.hypot(wx - ex, wz - ez) < 4.2) continue;
-        const ext = new THREE.Mesh(winGeo, extWinMat);
-        const intm = new THREE.Mesh(winGeo, intWinMat);
-        const [ox, oz] = siteToWorld(s.site, axis === "x" ? u : fixed + normalSign * (wallThick + 0.04), axis === "x" ? fixed + normalSign * (wallThick + 0.04) : u);
-        const [ix, iz] = siteToWorld(s.site, axis === "x" ? u : fixed - normalSign * 0.04, axis === "x" ? fixed - normalSign * 0.04 : u);
-        const baseYaw = axis === "x" ? (normalSign > 0 ? 0 : Math.PI) : (normalSign > 0 ? Math.PI / 2 : -Math.PI / 2);
-        const wy = siteYaw(s.site, baseYaw);
-        ext.position.set(ox, winY, oz);
-        ext.rotation.y = wy;
-        intm.position.set(ix, winY, iz);
-        intm.rotation.y = wy + Math.PI;
-        group.add(ext, intm);
+    const holder = new THREE.Group();
+    holder.name = "sign-" + s.slug;
+    holder.position.set(sxw, 0, szw);
+    holder.rotation.y = outYaw;
+
+    const sign = new THREE.Mesh(signGeo, [trimMat, trimMat, trimMat, trimMat, faceMat, trimMat]);
+    sign.scale.set(sx, sy, 1);
+    sign.position.set(0, signY, 0);
+    holder.add(sign);
+
+    const halfSpan = Math.max(1.2, 1.55 * sx);
+    if (mount.kind === "posts") {
+      const postH = Math.max(0.5, mount.topY - mount.baseY);
+      const postGeo = new THREE.CylinderGeometry(0.065, 0.08, postH, 8);
+      const plinthGeo = new THREE.BoxGeometry(0.32, 0.16, 0.32);
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(side * halfSpan, mount.baseY + postH * 0.5, 0);
+        holder.add(post);
+        const plinth = new THREE.Mesh(plinthGeo, plinthMat);
+        plinth.position.set(side * halfSpan, mount.baseY + 0.08, 0);
+        holder.add(plinth);
       }
-    };
-    addRow("x", box.minZ, box.minX + 1.5, box.maxX - 1.5, -1);
-    addRow("x", box.maxZ, box.minX + 1.5, box.maxX - 1.5, 1);
-    addRow("z", box.minX, box.minZ + 1.5, box.maxZ - 1.5, -1);
-    addRow("z", box.maxX, box.minZ + 1.5, box.maxZ - 1.5, 1);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(halfSpan * 2 + 0.2, 0.08, 0.1), postMat);
+      bar.position.set(0, mount.topY, 0);
+      holder.add(bar);
+    } else {
+      const strutGeo = new THREE.BoxGeometry(0.09, 0.1, 0.95);
+      const plateGeo = new THREE.BoxGeometry(0.24, 0.28, 0.06);
+      for (const side of [-1, 1]) {
+        const strut = new THREE.Mesh(strutGeo, postMat);
+        strut.position.set(side * halfSpan * 0.75, signY, -0.48);
+        holder.add(strut);
+        const plate = new THREE.Mesh(plateGeo, postMat);
+        plate.position.set(side * halfSpan * 0.75, signY, -0.92);
+        holder.add(plate);
+      }
+    }
+    group.add(holder);
   }
   return group;
 }

@@ -637,6 +637,25 @@ export const benchBox = ([x, z, rot]) => {
 
 export const TREE_TRUNK = 0.35;
 export const TREE_HEIGHT = 3.2;
+
+/** Solid, landable canopy collider for a tree [x, z, scale] (cameraPass keeps camera smooth). */
+export function treeCanopyBox([x, z, s = 1]) {
+  const r = 1.5 * s;
+  return {
+    shape: "cylinder",
+    kind: "tree-canopy",
+    x,
+    z,
+    radius: r,
+    minX: x - r,
+    maxX: x + r,
+    minZ: z - r,
+    maxZ: z + r,
+    minY: 2.2 * s,
+    height: 4.8 * s,
+    cameraPass: true,
+  };
+}
 const treeBox = ([x, z]) => ({ minX: x - TREE_TRUNK, maxX: x + TREE_TRUNK, minZ: z - TREE_TRUNK, maxZ: z + TREE_TRUNK, height: TREE_HEIGHT });
 
 /**
@@ -767,6 +786,9 @@ export function streetFurniture(avoid = [], open = []) {
 /** Solid boxes of the street trees and benches. */
 export function furnitureColliders({ trees, benches }) {
   return [...trees.map(treeBox), ...benches.map(benchBox)];
+}
+export function treeCanopyColliders({ trees }) {
+  return trees.map(treeCanopyBox);
 }
 
 /** Lamp posts [x, z, armX, armZ] along every sidewalk and the park paths. */
@@ -1055,3 +1077,5 @@ export const EDGE_GLSL = `
     return 1.0 - smoothstep(${VOID_LOW.toFixed(1)}, ${VOID_HIGH.toFixed(1)}, h);
   }
 `;
+
+export const parkTreeCanopyColliders = PARK_TREES.map(treeCanopyBox);

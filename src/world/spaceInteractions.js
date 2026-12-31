@@ -158,3 +158,26 @@ export function leaveAreaActivities({ place, interactions, basketball = null, x 
   if (basketball?.leaveCourtIfAway?.(x, z)) cancelled.push("basketball");
   return cancelled;
 }
+
+/**
+ * Proximity + facing + grounded gate for space interaction hints (Items 18 & 75).
+ */
+export const INTERACTION_ENTER_DIST = 3.2;
+export const INTERACTION_EXIT_DIST = 3.9;
+export const INTERACTION_MAX_DY = 1.8;
+
+export function isNearInteractionSpot({ pos, facing = 0, spot, airborne = false, wasActive = false }) {
+  if (airborne || !pos || !spot) return false;
+  const sy = spot.y ?? 0;
+  if (Math.abs((pos.y ?? 0) - sy) > INTERACTION_MAX_DY) return false;
+  const dx = spot.x - pos.x;
+  const dz = spot.z - pos.z;
+  const dist = Math.hypot(dx, dz);
+  const limit = wasActive ? (spot.exitRadius ?? INTERACTION_EXIT_DIST) : (spot.radius ?? INTERACTION_ENTER_DIST);
+  if (dist > limit) return false;
+  if (dist <= 1.25) return true;
+  const fx = Math.sin(facing);
+  const fz = Math.cos(facing);
+  const dot = (dx * fx + dz * fz) / dist;
+  return dot >= (wasActive ? -0.35 : -0.15);
+}

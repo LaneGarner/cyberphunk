@@ -39,6 +39,8 @@ import {
   lampSpots,
   streetFurniture,
   furnitureColliders,
+  treeCanopyColliders,
+  parkTreeCanopyColliders,
   blockBuildings,
   districtGround,
   districtColliders,
@@ -271,7 +273,8 @@ for (const p of STATION_PLATFORMS) {
 
 export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS, ...poleAndTrunkCylinders];
 /** Player collision includes walkable roof slabs and loop-train support columns. Camera list stays unchanged. */
-export const playerColliders = [...buildingAABBs, ...roofSlabs, ...LOOP_TRAIN_COLLIDERS];
+export const treeCanopies = [...treeCanopyColliders(streetProps), ...parkTreeCanopyColliders];
+export const playerColliders = [...buildingAABBs, ...roofSlabs, ...LOOP_TRAIN_COLLIDERS, ...treeCanopies];
 
 /** Camera clamping keeps small stage gear colliders separate so props do not snap the camera. */
 export const cameraAABBs = baseAABBs;

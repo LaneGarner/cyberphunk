@@ -898,8 +898,12 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       priority: CONTEXT_PRIORITY.play,
       available: () => {
         if (playMode.isActive()) return false;
+        if (rig.state.jump.air) return false;
         if (findInstrumentTarget()) return true;
         const pl = isNearTacoTruck() ? "taco-truck" : anim.current.place;
+        if (!pl) return false;
+        const sp = spaces.find((s) => s.slug === pl);
+        if (sp && Math.abs(rig.state.pos.y - (sp.bounds?.minY ?? 0)) > 2.2) return false;
         return Boolean(spaceInteractions.promptFor(pl, { inListeningRoom: isInListeningRoom() }));
       },
       run: () => enterNearby(),
@@ -1469,16 +1473,23 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     }
     const promptObj = playMode.isActive()
       ? null
-      : nearStage
-        ? { text: `play ${nearStage.name.toLowerCase()}`, key: "e" }
-        : nearSpaceInst
-          ? { text: nearSpaceInst.prompt.toLowerCase(), key: "e" }
-          : (() => {
-              const inLR = a.place === "record-shop" && inListeningBooth(...spaceLocal("record-shop", p.x, p.z));
-              const effPl = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4 ? "taco-truck" : a.place;
-              const t = spaceInteractions.promptFor(effPl, { inListeningRoom: inLR });
-              return t ? { text: t.toLowerCase(), key: "e" } : null;
-            })();
+      : rig.state.jump.air
+        ? null
+        : nearStage
+          ? { text: `play ${nearStage.name.toLowerCase()}`, key: "e" }
+          : nearSpaceInst
+            ? { text: nearSpaceInst.prompt.toLowerCase(), key: "e" }
+            : (() => {
+                const inLR = a.place === "record-shop" && inListeningBooth(...spaceLocal("record-shop", p.x, p.z));
+                const effPl = Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4 ? "taco-truck" : a.place;
+                if (!effPl) return null;
+                const sp = spaces.find((s) => s.slug === effPl);
+                if (sp && Math.abs(p.y - (sp.bounds?.minY ?? 0)) > 2.2) return null;
+                const spot = sp ? { x: sp.center[0], z: sp.center[1], y: sp.bounds?.minY ?? 0, radius: 5.5, exitRadius: 6.4 } : null;
+                if (spot && !inLR && !isNearInteractionSpot({ pos: p, facing: rig.state.facing, spot, airborne: rig.state.jump.air, wasActive: Boolean(lastPlayPromptRef.current) })) return null;
+                const t = spaceInteractions.promptFor(effPl, { inListeningRoom: inLR });
+                return t ? { text: t.toLowerCase(), key: "e" } : null;
+              })();
     const promptKey = promptObj ? `${promptObj.text}:${promptObj.key}` : null;
     if (promptKey !== lastPlayPromptRef.current) { lastPlayPromptRef.current = promptKey; onPlayPrompt?.(promptObj); }
     if (hintAnchorRef?.current) {
