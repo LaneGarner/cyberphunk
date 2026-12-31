@@ -4,6 +4,15 @@
 import { ZOOM } from "./motion.js";
 
 const STORAGE_KEY = "cyberphunk:view";
+const FOLLOW_STORAGE_KEY = "cyberphunk:followCamera";
+
+function loadFollowCamera() {
+  try {
+    return globalThis.localStorage?.getItem(FOLLOW_STORAGE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 function loadFirstPerson() {
   try {
@@ -13,7 +22,7 @@ function loadFirstPerson() {
   }
 }
 
-let snapshot = { firstPerson: loadFirstPerson(), canZoomIn: true, canZoomOut: true };
+let snapshot = { firstPerson: loadFirstPerson(), followCamera: loadFollowCamera(), canZoomIn: true, canZoomOut: true };
 const listeners = new Set();
 
 function update(patch) {
@@ -44,6 +53,20 @@ export function setFirstPerson(on) {
 
 export const toggleFirstPerson = () => setFirstPerson(!snapshot.firstPerson);
 
+export const prefersFollowCamera = () => snapshot.followCamera;
+
+export function setFollowCamera(on) {
+  const val = Boolean(on);
+  try {
+    globalThis.localStorage?.setItem(FOLLOW_STORAGE_KEY, val ? "on" : "off");
+  } catch {
+    // storage may be unavailable; the choice still holds for this visit
+  }
+  update({ followCamera: val });
+}
+
+export const toggleFollowCamera = () => setFollowCamera(!snapshot.followCamera);
+
 export function reportZoomLimits(canZoomIn, canZoomOut) {
   update({ canZoomIn, canZoomOut });
 }
@@ -62,7 +85,23 @@ export function zoomStep(dist, dir, minDistance, maxDistance, log = ZOOM.mouseSt
 
 /** Continuous zoom while a key or button is held, at ZOOM.holdRate per second. */
 export function zoomHold(dist, dir, dt, minDistance, maxDistance) {
-  return zoomStep(dist, dir, minDistance, maxDistance, ZOOM.holdRate * dt);
+  const rate = dist > 140 ? ZOOM.holdRate * 3.2 : ZOOM.holdRate;
+  return zoomStep(dist, dir, minDistance, maxDistance, rate * dt);
+}
+
+/** Loosens max pitch when zoomed far out so you can look straight down on the whole city island. */
+export function effectiveMaxPitch(dist, maxPitch) {
+  if (dist <= 125) return maxPitch;
+  const t = Math.min(1, (dist - 125) / 220);
+  const farMax = Math.max(maxPitch, 1.52);
+  return maxPitch + (farMax - maxPitch) * t;
+}
+
+/** Dynamic near/far planes to avoid z-fighting and clipping when zoomed thousands of units out. */
+export function cameraClipPlanes(dist, baseFar = 14000) {
+  const near = dist > 250 ? Math.min(2.5, dist * 0.0025) : 0.1;
+  const far = Math.max(baseFar, dist * 6 + 2500);
+  return { near, far };
 }
 
 // ---------- Movement and the first-person eye ----------
@@ -83,6 +122,22 @@ export const lookDirection = (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) })
 
 /** Figure facing (atan2(x, z) convention) that matches a view heading. */
 export const facingForYaw = (yaw) => Math.atan2(Math.sin(yaw + Math.PI), Math.cos(yaw + Math.PI));
+
+/** Camera yaw that sits directly behind a figure facing `facing`. */
+export const yawForFacing = (facing) => Math.atan2(Math.sin(facing + Math.PI), Math.cos(facing + Math.PI));
+
+/**
+ * Smoothly swings camera yaw behind the figure when follow-from-behind is active.
+ * Pauses while dragging or walking straight backward so backing up never spins the camera.
+ */
+export function stepFollowYaw(yaw, facing, dt, { active = true, dragging = false, movingBack = false, reducedMotion = false, rate = 2.4 } = {}) {
+  if (!active || dragging || movingBack) return yaw;
+  const target = yawForFacing(facing);
+  const diff = Math.atan2(Math.sin(target - yaw), Math.cos(target - yaw));
+  if (Math.abs(diff) < 1e-4) return yaw;
+  if (reducedMotion) return yaw + diff;
+  return yaw + diff * (1 - Math.exp(-rate * dt));
+}
 
 // Eye height in figure units: level with the headphone cups on PlayerFigure.
 export const FIGURE_EYE_HEIGHT = 0.86;

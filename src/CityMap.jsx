@@ -1,5 +1,7 @@
 import React, { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { palette } from "./config.js";
+import { loadDestinationAudio, prefetchDestinationAudio } from "./audio/engine.js";
+import { LOOP_HALF_X, LOOP_HALF_Z, TRAIN_STATIONS } from "./world/loopTrain.js";
 import { buildingAABBs, spaceExtents } from "./world/city.js";
 import { SCENERY_COLLIDERS } from "./world/cityLayout.js";
 import { handleModalKey, input, registerCommand, registerEscape, resetInput, worldState } from "./world/input.js";
@@ -20,14 +22,58 @@ import {
   facingDegrees,
   mapPercent,
   mapTargets,
+  resolveMapLabels,
   towerFootprints,
 } from "./mapData.js";
 
 // Fountain basins, the court fence and backstage gear are scenery, not buildings.
 const towers = towerFootprints(buildingAABBs.filter((b) => !SCENERY_COLLIDERS.has(b)), Object.values(spaceExtents).flat());
-const spaceBuildings = Object.values(spaceExtents).flat();
 const spaceTargets = mapTargets.filter((t) => t.kind === "space");
 const stageTargets = mapTargets.filter((t) => t.kind === "stage");
+const spaceFootprints = spaceTargets.flatMap((t) => (spaceExtents[t.id] ?? [t.box]).map((box) => ({ id: t.id, color: t.color, box })));
+
+/** Minimal flat instrument glyphs for the four stages only (no logos). */
+function StageGlyph({ id, box }) {
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minZ + box.maxZ) / 2;
+  const s = Math.min(box.maxX - box.minX, box.maxZ - box.minZ) * 0.36;
+  return (
+    <g transform={`translate(${cx} ${cy}) scale(${s / 10})`} fill={palette.cream} stroke={palette.night} strokeWidth={0.9} strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+      {id === "guitar" && (
+        <>
+          <circle cx={-3} cy={3.5} r={4.2} />
+          <circle cx={-0.6} cy={0.8} r={2.8} />
+          <line x1={1.2} y1={-1.2} x2={7.5} y2={-7.5} stroke={palette.cream} strokeWidth={2.2} />
+          <rect x={6.4} y={-9.2} width={3.0} height={2.2} rx={0.6} transform="rotate(-45 7.9 -8.1)" />
+        </>
+      )}
+      {id === "drums" && (
+        <>
+          <circle cx={0} cy={1.8} r={4.6} />
+          <circle cx={-4.8} cy={-2.6} r={2.3} />
+          <circle cx={4.8} cy={-2.6} r={2.3} />
+          <line x1={-6} y1={-7.5} x2={2.5} y2={-1.5} stroke={palette.cream} strokeWidth={1.6} />
+          <line x1={6} y1={-7.5} x2={-2.5} y2={-1.5} stroke={palette.cream} strokeWidth={1.6} />
+        </>
+      )}
+      {id === "keys" && (
+        <>
+          <rect x={-7.5} y={-4.5} width={15} height={9} rx={1.2} />
+          <rect x={-5.2} y={-4.5} width={2.1} height={5.2} fill={palette.night} stroke="none" />
+          <rect x={-1.0} y={-4.5} width={2.1} height={5.2} fill={palette.night} stroke="none" />
+          <rect x={3.2} y={-4.5} width={2.1} height={5.2} fill={palette.night} stroke="none" />
+        </>
+      )}
+      {id === "bass" && (
+        <>
+          <ellipse cx={-3.2} cy={3.4} rx={4.0} ry={3.2} transform="rotate(-35 -3.2 3.4)" />
+          <line x1={-0.6} y1={0.6} x2={8.2} y2={-8.2} stroke={palette.cream} strokeWidth={2.0} />
+          <rect x={7.0} y={-9.6} width={3.2} height={1.9} rx={0.5} transform="rotate(-45 8.6 -8.6)" />
+        </>
+      )}
+    </g>
+  );
+}
 
 const FIGURE_INTERVAL_MS = 90;
 const FADE_IN_MS = 160;
@@ -39,7 +85,7 @@ function rectOf(b) {
 }
 
 // Static city drawing, rendered once per map (mini or detailed) and never re-rendered.
-const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
+const CitySketch = memo(function CitySketch({ detail, zoomed = false, figureRef, clipId }) {
   const pad = detail ? 0 : 4 * INK;
   const view = `${-MAP_RADIUS - pad} ${-MAP_RADIUS - pad} ${2 * (MAP_RADIUS + pad)} ${2 * (MAP_RADIUS + pad)}`;
   const figureScale = (detail ? 1.25 : 2.4) * INK;
@@ -97,11 +143,25 @@ const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
           ))}
         </g>
         {detail &&
-          spaceBuildings.map((b, i) => <rect key={i} {...rectOf(b)} fill={palette.night} stroke={palette.dustyRose} strokeOpacity={0.55} strokeWidth={0.8 * INK} />)}
+          spaceFootprints.map((fp, i) => (
+            <rect
+              key={`${fp.id}-${i}`}
+              {...rectOf(fp.box)}
+              fill={fp.color}
+              fillOpacity={zoomed ? 0.34 : 0.22}
+              stroke={fp.color}
+              strokeOpacity={zoomed ? 0.98 : 0.78}
+              strokeWidth={(zoomed ? 1.35 : 0.95) * INK}
+              rx={1.2}
+            />
+          ))}
         <circle r={RECORD_RADIUS} fill="#2a1c22" stroke={palette.cream} strokeOpacity={0.7} strokeWidth={(detail ? 1 : 2) * INK} />
         <circle r={2.5 * INK} fill={palette.coral} />
         {stageTargets.map((t) => (
-          <rect key={t.id} {...rectOf(t.box)} fill={t.color} opacity={0.85} rx={1.5} />
+          <g key={t.id}>
+            <rect {...rectOf(t.box)} fill={t.color} opacity={0.88} rx={1.5} />
+            {detail && <StageGlyph id={t.id} box={t.box} />}
+          </g>
         ))}
         {!detail &&
           spaceTargets.map((t) => (
@@ -109,6 +169,12 @@ const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
           ))}
       </g>
       <circle r={MAP_RADIUS} fill="none" stroke={palette.cream} strokeOpacity={detail ? 0.3 : 0.5} strokeWidth={(detail ? 1 : 3) * INK} />
+      <g className="map-train-loop">
+        <rect x={-LOOP_HALF_X} y={-LOOP_HALF_Z} width={LOOP_HALF_X * 2} height={LOOP_HALF_Z * 2} fill="none" stroke="rgba(243,201,139,0.65)" strokeWidth="1.6" strokeDasharray="5 4" />
+        {TRAIN_STATIONS.map((st) => (
+          <circle key={st.id} cx={st.x} cy={st.z} r="3.4" fill="#f3c98b" stroke="#141722" strokeWidth="1.2" />
+        ))}
+      </g>
       <g ref={figureRef}>
         <g transform={`scale(${figureScale})`}>
           <path d="M0 7 L-4.6 -3.2 L0 -1.2 L4.6 -3.2 Z" fill={palette.cream} stroke={palette.night} strokeWidth={1.2} strokeLinejoin="round" />
@@ -118,8 +184,23 @@ const CitySketch = memo(function CitySketch({ detail, figureRef, clipId }) {
   );
 });
 
-function PlaceButton({ target, current, onPick }) {
+function PlaceButton({ target, current, layout, onPick }) {
   const [left, top] = mapPercent(target.at[0], target.at[1]);
+  const prefetchTimer = useRef(null);
+  const cancelPrefetch = () => {
+    clearTimeout(prefetchTimer.current);
+    prefetchTimer.current = null;
+  };
+  useEffect(() => () => clearTimeout(prefetchTimer.current), []);
+  const schedulePrefetch = () => {
+    cancelPrefetch();
+    // Wait briefly so sweeping across the map does not download every song.
+    prefetchTimer.current = setTimeout(() => {
+      prefetchDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
+    }, 150);
+  };
+  const side = layout?.side ?? target.side;
+  const hidden = Boolean(layout?.hidden);
   const style = { left: `${left}%`, top: `${top}%` };
   if (target.kind === "stage") {
     const b = target.box;
@@ -132,13 +213,22 @@ function PlaceButton({ target, current, onPick }) {
     <li>
       <button
         type="button"
-        className={`map-place map-place--${target.kind} map-place--${target.side}`}
+        className={`map-place map-place--${target.kind} map-place--${side}${hidden ? " map-place--label-hidden" : ""}`}
         style={style}
         aria-label={`Go to ${target.name}`}
         aria-current={current ? "location" : undefined}
-        onClick={() => onPick(target)}
+        onClick={() => {
+          cancelPrefetch();
+          onPick(target);
+        }}
+        onPointerEnter={(e) => {
+          if (e.pointerType !== "touch") schedulePrefetch();
+        }}
+        onPointerLeave={cancelPrefetch}
+        onFocus={schedulePrefetch}
+        onBlur={cancelPrefetch}
       >
-        {target.kind === "space" && <span className="map-place-dot" style={{ background: target.color }} aria-hidden="true" />}
+        {(target.kind === "space" || target.kind === "landmark") && <span className="map-place-dot" style={{ background: target.color }} aria-hidden="true" />}
         <span className="map-place-label" aria-hidden="true">
           {target.label ?? target.name}
         </span>
@@ -153,6 +243,7 @@ function PlaceButton({ target, current, onPick }) {
  */
 export function CityMap({ rigRef, reducedMotion, onJump }) {
   const [open, setOpen] = useState(false);
+  const [mapZoom, setMapZoom] = useState(1);
   const [currentId, setCurrentId] = useState(null);
   const [fading, setFading] = useState(false);
   const buttonRef = useRef(null);
@@ -201,6 +292,7 @@ export function CityMap({ rigRef, reducedMotion, onJump }) {
     resetInput();
     const s = rigRef.current?.state;
     setCurrentId(s ? currentTargetId(s.pos.x, s.pos.z, worldState.place) : null);
+    setMapZoom(1);
     setOpen(true);
   }, [rigRef]);
 
@@ -225,6 +317,8 @@ export function CityMap({ rigRef, reducedMotion, onJump }) {
     (target) => {
       closeMap();
       if (!input.enabled) return;
+      // Start loading during the map's fade, before the figure and camera move.
+      loadDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
       if (reducedMotion) {
         onJump(target);
         return;
@@ -288,13 +382,24 @@ export function CityMap({ rigRef, reducedMotion, onJump }) {
               </svg>
             </button>
           </header>
-          <div className="map-board">
-            <CitySketch detail figureRef={bigFigure} clipId={`map-big-clip-${uid}`} />
-            <ul className="map-places" aria-label="Places">
-              {mapTargets.map((t) => (
-                <PlaceButton key={t.id} target={t} current={currentId === t.id} onPick={pick} />
-              ))}
-            </ul>
+          <div
+            className="map-board"
+            onWheel={(e) => {
+              e.preventDefault();
+              setMapZoom((z) => Math.max(1, Math.min(2.6, Number((z + (e.deltaY < 0 ? 0.25 : -0.25)).toFixed(2)))));
+            }}
+          >
+            <div className="map-board__zoom" style={{ transform: `scale(${mapZoom})` }}>
+              <CitySketch detail zoomed={mapZoom >= 1.5} figureRef={bigFigure} clipId={`map-big-clip-${uid}`} />
+              <ul className="map-places" aria-label="Places">
+                {(() => {
+                  const layouts = resolveMapLabels(mapTargets, { zoom: mapZoom, currentId });
+                  return mapTargets.map((t) => (
+                    <PlaceButton key={t.id} target={t} current={currentId === t.id} layout={layouts[t.id]} onPick={pick} />
+                  ));
+                })()}
+              </ul>
+            </div>
           </div>
         </div>
       </dialog>

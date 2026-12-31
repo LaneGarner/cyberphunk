@@ -47,7 +47,7 @@ const PIZZERIA_FURNITURE = {
   fridge: { minX: -16.2, maxX: PR.maxX, minZ: 19, maxZ: PR.maxZ, height: 2.1 },
 };
 
-export const SHOP = { minX: 18.5, maxX: 33.5, minZ: -33, maxZ: -17, wall: 0.4, height: 5, doorMinX: 23, doorMaxX: 29 };
+export const SHOP = { minX: 18.5, maxX: 33.5, minZ: -33, maxZ: -17, wall: 0.4, height: 6.2, doorMinX: 23, doorMaxX: 29 };
 
 const BOOTH = { minX: 28.5, maxX: 33.1, minZ: -32.6, maxZ: -28.5, doorMinX: 29, doorMaxX: 30.6 };
 
@@ -58,7 +58,16 @@ function aabb(minX, maxX, minZ, maxZ, height) {
 const T = SHOP.wall;
 // Solid boxes per space, in design coordinates.
 export const spaceColliders = {
-  rooftop: [aabb(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ, ROOFTOP.deck.y)],
+  rooftop: [
+    aabb(ROOFTOP.deck.minX, ROOFTOP.deck.maxX, ROOFTOP.deck.minZ, ROOFTOP.deck.maxZ, ROOFTOP.deck.y),
+    // Lounge benches on the rooftop deck (b1, b2, b3) + potted agave & palms
+    { minX: 22.9, maxX: 26.1, minZ: 27.0, maxZ: 27.8, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 0.85 },
+    { minX: 34.2, maxX: 35.0, minZ: 18.9, maxZ: 22.1, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 0.85 },
+    { minX: 27.7, maxX: 30.3, minZ: 15.8, maxZ: 16.6, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 0.85 },
+    ...[
+      [21.2, 16.2], [21.2, 27.8], [32, 16.2], [35, 16.2], [30.8, 27.9],
+    ].map(([px, pz]) => ({ minX: px - 0.55, maxX: px + 0.55, minZ: pz - 0.55, maxZ: pz + 0.55, minY: ROOFTOP.deck.y, height: ROOFTOP.deck.y + 1.3 })),
+  ],
   // Pizzeria booths, tables, counter, brick oven, prep table, firewood, palm, drinks fridge
   pizzeria: Object.values(PIZZERIA_FURNITURE),
   // Record shop shell (wide entrance gap), bins, booth glass, counter
@@ -74,6 +83,9 @@ export const spaceColliders = {
     aabb(BOOTH.minX, BOOTH.doorMinX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
     aabb(BOOTH.doorMaxX, BOOTH.maxX, BOOTH.maxZ - 0.1, BOOTH.maxZ, 3),
     aabb(30.2, 33, -21.2, -19.9, 1.1),
+    // Listening booth turntable desk and stool
+    aabb(30.6, 32.6, -32.2, -31.1, 0.95),
+    aabb(31.2, 32.0, -30.5, -29.7, 0.65),
   ],
   ...phase2Colliders,
   ...newColliders,

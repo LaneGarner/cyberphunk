@@ -7,6 +7,7 @@ import {
   isNoteInScale,
   getInstrumentPads,
   quantizeTime,
+  liveTriggerTime,
   findNearbyStage,
   limitPeakDb,
   createPlayModeController,
@@ -96,3 +97,58 @@ test("Phase 15: findNearbyStage detects stages and shortcutSections includes Pla
   assert.ok(sections.some((s) => s.title === "Play mode"), "Play mode section must appear in shortcutSections");
 });
 
+test("Phase 15 latency fix: live play uses immediate zero-quantize trigger (no Tone.now lookAhead)", async () => {
+  const fs = await import("node:fs");
+  assert.equal(liveTriggerTime(12.345), 12.345, "liveTriggerTime adds zero delay");
+  const engineSrc = fs.readFileSync(new URL("./audio/engine.js", import.meta.url), "utf8");
+  const fnBody = engineSrc.slice(engineSrc.indexOf("export function triggerPlayDown"));
+  assert.ok(fnBody.includes("Tone.immediate()"), "triggerPlayHit must schedule with Tone.immediate()");
+  assert.ok(!fnBody.includes("quantizeTime("), "triggerPlayHit must not quantize live hits");
+  assert.ok(!fnBody.includes("Tone.now()"), "triggerPlayHit must not add Tone.now() lookAhead");
+});
+
+
+test("playable instruments: tap vs hold sustain, key repeat ignored, drums stay one-shot, release on blur/exit", () => {
+  const attacks = [];
+  const releases = [];
+  let releaseAllCount = 0;
+  const ctrl = createPlayModeController({
+    onTrigger: (id, pad) => attacks.push({ id, key: pad.key }),
+    onRelease: (id, pad) => releases.push({ id, key: pad.key }),
+    onReleaseAll: () => { releaseAllCount++; },
+  });
+  // Melodic instrument (keys): attack on down, ignore key repeat, sustain until keyup
+  ctrl.enter({ id: "keys", name: "Keys" });
+  const d1 = ctrl.handleKeyDown("KeyA", { repeat: false });
+  assert.equal(d1.handled, true);
+  assert.equal(attacks.length, 1);
+  assert.equal(ctrl.heldCount(), 1);
+  const rep = ctrl.handleKeyDown("KeyA", { repeat: true });
+  assert.equal(rep.ignored, true);
+  assert.equal(attacks.length, 1, "key repeat must not re-trigger");
+  // Overlapping chord held while KeyA is still down (polyphonic)
+  ctrl.handleKeyDown("Digit1", { repeat: false });
+  assert.equal(ctrl.heldCount(), 2);
+  // Quick release of KeyA -> staccato; Digit1 stays held
+  ctrl.handleKeyUp("KeyA");
+  assert.equal(releases.length, 1);
+  assert.equal(ctrl.heldCount(), 1);
+  // Blur / releaseAll clears remaining held notes cleanly
+  ctrl.releaseAll();
+  assert.equal(ctrl.heldCount(), 0);
+  assert.equal(releases.length, 2);
+  assert.ok(releaseAllCount >= 1);
+  // Exiting play mode while holding a note releases it with no stuck notes
+  ctrl.handleKeyDown("KeyS", { repeat: false });
+  assert.equal(ctrl.heldCount(), 1);
+  ctrl.exit();
+  assert.equal(ctrl.heldCount(), 0);
+  assert.equal(releases.length, 3);
+  // Drums stay one-shot (no held note tracking, no release call)
+  ctrl.enter({ id: "drums", name: "Drums" });
+  const prevRel = releases.length;
+  ctrl.handleKeyDown("KeyA", { repeat: false });
+  assert.equal(ctrl.heldCount(), 0, "drums should remain one-shot");
+  ctrl.handleKeyUp("KeyA");
+  assert.equal(releases.length, prevRel);
+});

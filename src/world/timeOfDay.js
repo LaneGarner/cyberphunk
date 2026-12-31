@@ -79,19 +79,32 @@ export function buildSkyStars({ count = 5000, radius = STAR_RADIUS, seed = 2022 
   const pos = new Float32Array(count * 3);
   const size = new Float32Array(count);
   const color = new Float32Array(count * 3);
+  const phase = new Float32Array(count);
+  const speed = new Float32Array(count);
+  const core = new Float32Array(count);
+  const layers = [0.78, 1.0, 1.28];
   const c = new THREE.Color();
   for (let i = 0; i < count; i++) {
     const y = r();
     const theta = r() * Math.PI * 2;
     const ring = Math.sqrt(1 - y * y);
-    pos[i * 3] = Math.cos(theta) * ring * radius;
-    pos[i * 3 + 1] = y * radius;
-    pos[i * 3 + 2] = Math.sin(theta) * ring * radius;
-    // drei: (0.5 + 0.5 * rand) * factor, scaled by 30 / depth for a 100..150 shell.
-    size[i] = (0.5 + 0.5 * r()) * 4 * (30 / (100 + 50 * r()));
-    const l = 0.78 + r() * 0.17;
-    const tint = (r() - 0.5) * 0.05;
-    c.setRGB(l + tint, l, l - tint, THREE.SRGBColorSpace);
+    // 3 depth layers for subtle parallax at the black edge
+    const layerR = radius * layers[i % 3];
+    pos[i * 3] = Math.cos(theta) * ring * layerR;
+    pos[i * 3 + 1] = y * layerR;
+    pos[i * 3 + 2] = Math.sin(theta) * ring * layerR;
+    // Few bright glowing core stars (~3.5%) over a dim field
+    const isCore = r() < 0.035 ? 1 : 0;
+    core[i] = isCore;
+    size[i] = (isCore ? 1.45 + 0.65 * r() : 0.45 + 0.55 * r()) * 4 * (30 / (100 + 50 * r()));
+    phase[i] = r() * Math.PI * 2;
+    speed[i] = 0.6 + r() * 1.9;
+    // Mostly blue-white, with faint amber and cyan accents
+    const roll = r();
+    const lum = isCore ? 0.96 : 0.68 + r() * 0.24;
+    if (roll < 0.14) c.setRGB(lum, lum * 0.89, lum * 0.74, THREE.SRGBColorSpace); // faint amber
+    else if (roll < 0.26) c.setRGB(lum * 0.8, lum * 0.96, lum, THREE.SRGBColorSpace); // faint cyan
+    else c.setRGB(lum * 0.88, lum * 0.93, lum, THREE.SRGBColorSpace); // blue-white
     color[i * 3] = c.r;
     color[i * 3 + 1] = c.g;
     color[i * 3 + 2] = c.b;
@@ -100,36 +113,66 @@ export function buildSkyStars({ count = 5000, radius = STAR_RADIUS, seed = 2022 
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   geo.setAttribute("size", new THREE.BufferAttribute(size, 1));
   geo.setAttribute("starColor", new THREE.BufferAttribute(color, 3));
+  geo.setAttribute("aPhase", new THREE.BufferAttribute(phase, 1));
+  geo.setAttribute("aSpeed", new THREE.BufferAttribute(speed, 1));
+  geo.setAttribute("aCore", new THREE.BufferAttribute(core, 1));
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     fog: false,
-    uniforms: { uTime: { value: 0 }, uOpacity: { value: 1 } },
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uDroneBreath: { value: 0 },
+      uStageGlow: { value: 0 },
+      uReducedMotion: { value: 0 },
+    },
     vertexShader: `
       attribute float size;
       attribute vec3 starColor;
+      attribute float aPhase;
+      attribute float aSpeed;
+      attribute float aCore;
       uniform float uTime;
+      uniform float uDroneBreath;
+      uniform float uStageGlow;
+      uniform float uReducedMotion;
       varying vec3 vColor;
       varying float vFade;
+      varying float vCore;
+      varying float vTwinkle;
       ${EDGE_GLSL}
       void main() {
+        float motion = 1.0 - uReducedMotion;
+        // Slow celestial drift
+        float drift = uTime * 0.004 * motion;
+        float cd = cos(drift);
+        float sd = sin(drift);
+        vec3 p = vec3(position.x * cd - position.z * sd, position.y, position.x * sd + position.z * cd);
         vColor = starColor;
-        // Night stars belong to the sky overhead; the void below it has its own 2022 stars.
-        vFade = smoothstep(0.0, 0.07, normalize(position).y) * (1.0 - skyVoid(cameraPosition, normalize(position)));
-        gl_PointSize = size * (3.0 + sin(uTime + 100.0));
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vCore = aCore;
+        float tw = 0.78 + 0.22 * sin(uTime * aSpeed * motion + aPhase);
+        float shimmer = 1.0 + motion * (uDroneBreath * 0.12 + uStageGlow * 0.18 * (0.4 + 0.6 * aCore));
+        vTwinkle = tw * shimmer;
+        vFade = smoothstep(0.0, 0.07, normalize(p).y) * (1.0 - skyVoid(cameraPosition, normalize(p)));
+        gl_PointSize = size * (2.6 + 0.7 * tw + aCore * 1.1) * (1.0 + uStageGlow * 0.1 * motion);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
       }
     `,
     fragmentShader: `
       uniform float uOpacity;
       varying vec3 vColor;
       varying float vFade;
+      varying float vCore;
+      varying float vTwinkle;
       void main() {
         float d = distance(gl_PointCoord, vec2(0.5));
-        float a = (1.0 / (1.0 + exp(16.0 * (d - 0.25)))) * uOpacity * vFade;
+        float soft = 1.0 / (1.0 + exp(16.0 * (d - 0.25)));
+        float hotCore = vCore * smoothstep(0.22, 0.0, d) * 0.65;
+        float a = (soft + hotCore) * uOpacity * vFade * vTwinkle;
         if (a < 0.003) discard;
-        gl_FragColor = vec4(vColor, a);
+        gl_FragColor = vec4(vColor + vec3(hotCore * 0.25), min(1.0, a));
       }
     `,
   });

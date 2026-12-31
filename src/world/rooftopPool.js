@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { createWaterMaterial } from "./waterShader.js";
+import { sharedWaterUniforms } from "./waterway.js";
 
 // Rooftop pool: tall tower on the reserved "rooftop-pool" site (105..125, 55..75)
 // with a ground-floor elevator lobby on the south street and a lit open-air pool deck at y = 26.
@@ -49,8 +51,7 @@ export const ROOFTOP_POOL_COLLIDERS = [
   aabb(105, 125, 74.6, 75, POOL_ROOF_Y + 1.4, POOL_ROOF_Y - 0.5),
   aabb(105, 105.4, 55.4, 74.6, POOL_ROOF_Y + 1.4, POOL_ROOF_Y - 0.5),
   aabb(124.6, 125, 55.4, 74.6, POOL_ROOF_Y + 1.4, POOL_ROOF_Y - 0.5),
-  // Deep water boundary (keeps the figure out of the deep pool)
-  aabb(POOL_WATER.minX, POOL_WATER.maxX, POOL_WATER.minZ, POOL_WATER.maxZ, POOL_ROOF_Y + 1.4, POOL_ROOF_Y - 0.5),
+  // Phase 4: rooftop pool is enterable for swimming (glass safety rails still keep you on the deck)
   // Poolside loungers (west & east deck strips, flush against railings so no sliver)
   aabb(105.4, 107.0, 58.6, 65.8, POOL_ROOF_Y + 1.2, POOL_ROOF_Y - 0.5),
   aabb(123.0, 124.6, 58.6, 65.8, POOL_ROOF_Y + 1.2, POOL_ROOF_Y - 0.5),
@@ -152,15 +153,7 @@ export function buildRooftopPool() {
   const deckMat = std({ color: "#c9baa6", roughness: 0.78 });
   const copingMat = std({ color: "#ebe4d8", roughness: 0.52 });
   const poolBasin = std({ color: "#125c78", roughness: 0.35, emissive: "#1ba8c8", emissiveIntensity: 0.65 });
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: "#38d0e8",
-    emissive: "#1cb6d4",
-    emissiveIntensity: 0.55,
-    roughness: 0.14,
-    metalness: 0.25,
-    transparent: true,
-    opacity: 0.82,
-  });
+  const waterMat = createWaterMaterial("pool", sharedWaterUniforms);
   const glassRail = new THREE.MeshStandardMaterial({
     color: "#b8dce8",
     roughness: 0.1,

@@ -20,11 +20,17 @@ function isMarkedNonSolid(obj) {
   return false;
 }
 
+import { OBSTACLE_STEP } from "./collision.js";
+
 export function isBoxCovered(box3, colliders, tol = 0.75) {
   const cx = (box3.min.x + box3.max.x) / 2;
   const cz = (box3.min.z + box3.max.z) / 2;
+  const baseY = box3.min.y > 2.2 ? Math.floor(box3.min.y) : 0;
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
+    // Collider must actually block walking at this floor height (not be stepped over).
+    if (c.height <= baseY + OBSTACLE_STEP) continue;
+    if (c.minY != null && baseY + OBSTACLE_STEP < c.minY) continue;
     if (c.shape === "cylinder") {
       if (Math.hypot(cx - c.x, cz - c.z) <= c.radius + tol) return true;
     } else if (cx >= c.minX - tol && cx <= c.maxX + tol && cz >= c.minZ - tol && cz <= c.maxZ + tol) {

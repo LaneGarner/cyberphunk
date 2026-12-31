@@ -10,7 +10,7 @@ const publicDir = fileURLToPath(new URL("../public", import.meta.url));
 const preloadOpts = { spaces: builtSpaces, zones: hiddenZones, cityMargin: masterBus.spacePreloadMargin, hiddenMargin: masterBus.hiddenPreloadMargin };
 
 test("all 17 spaces reuse the three demo songs, chosen by bpm", () => {
-  assert.equal(builtSpaces.length, 17);
+  assert.equal(builtSpaces.length, 18);
   for (const s of builtSpaces) assert.equal(s.file, songs[s.bpm], `${s.slug} at ${s.bpm} BPM`);
   assert.deepEqual([...new Set(builtSpaces.map((s) => s.file))].sort(), Object.values(songs).sort());
   for (const bpm of [98, 108, 120]) assert.ok(builtSpaces.filter((s) => s.bpm === bpm).length >= 1);

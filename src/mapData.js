@@ -3,7 +3,7 @@
 // default camera, which looks from +z toward -z.
 
 import { cameraConfig, playerConfig, spaces, stages } from "./config.js";
-import { BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
+import { BACKSTAGE, BACKSTAGE_GAP, BLOCKS, COURT, FOUNTAINS, PADDLE_ROUTE, PARKS, RECORD_RING, RESERVED_SITES, STREETS, streetRect } from "./world/cityLayout.js";
 
 // The map covers every block of the walkable city out to the ring road's outer sidewalk
 // (past it the ground fades to black).
@@ -32,9 +32,10 @@ const SPACE_LABELS = {
   "record-shop": { name: "Record Shop", side: "right" },
   "underground-club": { name: "Club", side: "above" },
   "elevated-train-platform": { name: "Train", side: "above" },
-  "rain-soaked-plaza": { name: "Rain Plaza", side: "below" },
   "pier-lighthouse": { name: "Pier", side: "below" },
-  "pawn-shop": { name: "Pawn Shop", side: "left" },
+  "music-store": { name: "Music Store", side: "left" },
+  "recording-studio": { name: "Recording Studio", side: "right" },
+  "music-hall": { name: "Music Hall", side: "left" },
   "coffee-shop": { name: "Coffee Shop", side: "right" },
   gym: { name: "Gym", side: "below" },
   library: { name: "Library", side: "below" },
@@ -51,9 +52,9 @@ const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfi
 // Per-stage clear landing offsets (local to stage center) on the record-facing side,
 // facing the instruments with matching camera yaw.
 const STAGE_LANDING = {
-  guitar: { dx: -5.2, dz: -4.2, lookX: 2.6, lookZ: 2.0 },
-  bass:   { dx: -4.4, dz: 4.0,  lookX: 3.0, lookZ: -2.6 },
-  drums:  { dx: 5.4,  dz: -4.4, lookX: -2.4, lookZ: 3.6 },
+  guitar: { dx: -5.2, dz: -4.2, lookX: 2.6,  lookZ: 2.0 },
+  bass:   { dx: -4.4, dz: 4.0,  lookX: 3.0,  lookZ: -2.6 },
+  drums:  { dx: 5.2,  dz: -4.2, lookX: -1.2, lookZ: 1.4 },
   keys:   { dx: 4.4,  dz: 4.4,  lookX: -2.0, lookZ: -3.2 },
 };
 
@@ -115,6 +116,21 @@ const record = {
   view: RECORD_VIEW,
 };
 
+const backstage = {
+  id: "backstage",
+  kind: "landmark",
+  name: "Backstage",
+  color: "#ffd166",
+  at: [0, (BACKSTAGE.minZ + BACKSTAGE.maxZ) / 2],
+  box: BACKSTAGE,
+  side: "above",
+  land: [0, BACKSTAGE_GAP.z],
+  facing: Math.PI,
+  place: null,
+  memoryKey: "city",
+  view: { dist: 24, yaw: 0, pitch: 0.36 },
+};
+
 // Reading order top to bottom, then left to right, so Tab follows the map.
 function byReadingOrder(a, b) {
   return a.at[1] - b.at[1] || a.at[0] - b.at[0];
@@ -122,6 +138,7 @@ function byReadingOrder(a, b) {
 
 export const mapTargets = [
   record,
+  backstage,
   ...stages.map(stageTarget).sort(byReadingOrder),
   ...spaces.filter((s) => s.status === "built").map(spaceTarget).sort(byReadingOrder),
 ];
@@ -133,7 +150,7 @@ function inBox(b, x, z) {
 /** Which map place the figure is at right now (or null on the open street). */
 export function currentTargetId(x, z, place) {
   if (place) return mapTargets.find((t) => t.place === place)?.id ?? null;
-  for (const t of mapTargets) if (t.kind === "stage" && inBox(t.box, x, z)) return t.id;
+  for (const t of mapTargets) if ((t.kind === "stage" || t.kind === "landmark") && t.box && inBox(t.box, x, z)) return t.id;
   if (Math.hypot(x, z) < RECORD_RADIUS) return record.id;
   return null;
 }
@@ -158,6 +175,55 @@ export function mapPercent(x, z) {
 }
 
 /** SVG rotation (degrees) for an arrow drawn pointing toward +z, given the rig's facing. */
+/**
+ * Greedy priority-ordered 2D map label placement (Phase 15b):
+ * avoids overlapping labels by trying alternate sides and hiding lower-priority visual
+ * labels when zoomed out, revealing more as zoom increases. Every target remains in the
+ * DOM and keyboard/screen-reader jump list regardless of visual label visibility.
+ */
+export function resolveMapLabels(targets, { zoom = 1, currentId = null } = {}) {
+  const z = Math.max(0.75, zoom);
+  const priority = (t) => (t.id === currentId ? 0 : t.kind === "record" ? 1 : t.kind === "stage" ? 2 : 3);
+  const ordered = [...targets].sort((a, b) => priority(a) - priority(b));
+  const placed = [];
+  const result = {};
+  const pad = 0.5 / z;
+
+  const boxFor = (left, top, w, h, side) => {
+    const gap = 1.4 / z;
+    if (side === "left") return { x0: left - gap - w, x1: left - gap, y0: top - h / 2, y1: top + h / 2 };
+    if (side === "right") return { x0: left + gap, x1: left + gap + w, y0: top - h / 2, y1: top + h / 2 };
+    if (side === "top") return { x0: left - w / 2, x1: left + w / 2, y0: top - gap - h, y1: top - gap };
+    return { x0: left - w / 2, x1: left + w / 2, y0: top + gap, y1: top + gap + h };
+  };
+  const hits = (a, b) => a.x0 - pad < b.x1 && a.x1 + pad > b.x0 && a.y0 - pad < b.y1 && a.y1 + pad > b.y0;
+  const opp = { left: "right", right: "left", top: "bottom", bottom: "top" };
+
+  for (const t of ordered) {
+    const [left, top] = mapPercent(t.at[0], t.at[1]);
+    const text = t.label ?? t.name;
+    const w = Math.min(20, (text.length * 0.68 + 2.0) / z);
+    const h = 3.1 / z;
+    const sides = [t.side || "right", opp[t.side] || "left", "top", "bottom"];
+    let chosen = null;
+    for (const s of sides) {
+      const box = boxFor(left, top, w, h, s);
+      if (box.x0 < 1 || box.x1 > 99 || box.y0 < 1 || box.y1 > 99) continue;
+      if (!placed.some((p) => hits(box, p))) {
+        chosen = { side: s, box, hidden: false };
+        break;
+      }
+    }
+    if (chosen) {
+      placed.push(chosen.box);
+      result[t.id] = { side: chosen.side, hidden: false, box: chosen.box };
+    } else {
+      result[t.id] = { side: t.side || "right", hidden: true, box: null };
+    }
+  }
+  return result;
+}
+
 export function facingDegrees(facing) {
   return (-facing * 180) / Math.PI;
 }

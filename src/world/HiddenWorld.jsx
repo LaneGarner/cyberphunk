@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
+import { useRealmWarmup } from "./realmWarmup.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
-import { usePlayerRig } from "./rig.js";
+import * as THREE from "three";
+import { cameraMemory, usePlayerRig } from "./rig.js";
 import { buildStarField } from "./city.js";
 import { input, worldState } from "./input.js";
 import { hiddenZones, palette } from "../config.js";
@@ -37,7 +39,10 @@ function Zone({ zone }) {
   );
 }
 
-export default function HiddenWorld({ reducedMotion, shot, onReturn, rigRef }) {
+export default function HiddenWorld({ reducedMotion, shot, onReturn, rigRef, active = true }) {
+  const group = useRef();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const stars = useMemo(() => buildStarField({ count: 1500, radius: 90, minY: -1, seed: 1 }), []);
   useEffect(
     () => () => {
@@ -58,16 +63,29 @@ export default function HiddenWorld({ reducedMotion, shot, onReturn, rigRef }) {
     walkSpeed: 3,
     runSpeed: 7,
     maxDistance: 45,
+    active,
     wideLift: false,
     reducedMotion,
   });
 
+  const background = useMemo(() => new THREE.Color("#272727"), []);
+  useRealmWarmup(group, activeRef, () => {
+    rig.api.teleport(0, 8.5);
+    const saved = cameraMemory.get("hidden");
+    rig.api.setView({ ...(saved ?? { dist: 16, yaw: 0, pitch: 0.62 }), instant: true });
+    rig.state.speed = 0;
+    rig.state.facing = Math.PI;
+    portalTimer.current = 0;
+  }, active, background);
+
   useEffect(() => {
+    if (!active) return undefined;
     if (rigRef) rigRef.current = rig.api;
     return () => {
+      rig.api.saveView();
       if (rigRef && rigRef.current === rig.api) rigRef.current = null;
     };
-  }, [rig.api, rigRef]);
+  }, [rig.api, rigRef, active]);
 
   useEffect(() => {
     if (shot && HIDDEN_SHOTS[shot]) rig.api.setShot(HIDDEN_SHOTS[shot]);
@@ -78,6 +96,7 @@ export default function HiddenWorld({ reducedMotion, shot, onReturn, rigRef }) {
   onReturnRef.current = onReturn;
 
   useFrame((_, rawDelta) => {
+    if (!activeRef.current) return;
     const dt = Math.min(rawDelta, 0.05);
     const p = rig.state.pos;
     listener.mode = "hidden";
@@ -104,7 +123,8 @@ export default function HiddenWorld({ reducedMotion, shot, onReturn, rigRef }) {
 
   return (
     <>
-      <color attach="background" args={["#272727"]} />
+      {active && <primitive object={background} attach="background" />}
+      <group ref={group} visible={active}>
       <primitive object={stars} />
       <ambientLight intensity={0.6} />
       <directionalLight position={[10, 15, 10]} intensity={1.4} color="#ffe6cc" />
@@ -131,6 +151,7 @@ export default function HiddenWorld({ reducedMotion, shot, onReturn, rigRef }) {
         <ringGeometry args={[0.3, 0.42, 32]} />
         <meshBasicMaterial color="#ffffff" transparent opacity={0.7} />
       </mesh>
+      </group>
     </>
   );
 }

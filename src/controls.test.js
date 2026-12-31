@@ -28,6 +28,9 @@ import {
   tapTargetFraction,
   stepTapSpeed,
   clickWalkFraction,
+  createTurnState,
+  stepTurn,
+  TURN_TUNING,
   keySpeedFraction,
   moveWithSubsteps,
   hopPhysics,
@@ -226,38 +229,38 @@ test("hop: short arc, lands, no double hop", () => {
   assert.ok(startHop(hop, speed, 0, 0), "can hop again after landing");
 });
 
-test("wheel zoom: trackpad swipes cover widest to closest in one or two swipes", () => {
+test("wheel zoom: trackpad swipes cover city and full zoom-out range smoothly", () => {
   const { maxDistance, minDistance } = cameraConfig;
-  assert.equal(maxDistance, 125);
+  assert.ok(maxDistance >= 3000, `maxDistance ${maxDistance} allows zooming all the way out`);
   assert.equal(minDistance, 7.5);
   // A typical two-finger swipe: ~60 small pixel events of ~8px, clamped like the rig does.
   const swipe = (dist, sign) => {
     for (let i = 0; i < 60; i++) dist = Math.min(maxDistance, Math.max(minDistance, dist * Math.exp(wheelZoomLog({ deltaY: sign * 8.4, deltaMode: 0 }))));
     return dist;
   };
-  const span = Math.log(maxDistance / minDistance);
-  const perSwipe = -Math.log(swipe(maxDistance, -1) / maxDistance);
-  assert.ok(perSwipe >= span / 2, `one swipe covers ${((perSwipe / span) * 100).toFixed(0)}% of the range`);
+  const citySpan = Math.log(125 / minDistance);
+  const perSwipe = -Math.log(swipe(125, -1) / 125);
+  assert.ok(perSwipe >= citySpan / 2, `one swipe covers ${((perSwipe / citySpan) * 100).toFixed(0)}% of city range`);
 
   let dist = maxDistance;
   let swipes = 0;
-  while (dist > minDistance && swipes < 5) {
+  while (dist > minDistance && swipes < 6) {
     dist = swipe(dist, -1);
     swipes++;
   }
   assert.equal(dist, minDistance, "reaches the closest view");
-  assert.ok(swipes >= 1 && swipes <= 2, `zoom in took ${swipes} swipes`);
+  assert.ok(swipes >= 2 && swipes <= 4, `full zoom in took ${swipes} swipes`);
 
   swipes = 0;
-  while (dist < maxDistance && swipes < 5) {
+  while (dist < maxDistance && swipes < 6) {
     dist = swipe(dist, 1);
     swipes++;
   }
-  assert.ok(swipes >= 1 && swipes <= 2, `zoom out took ${swipes} swipes`);
+  assert.ok(swipes >= 2 && swipes <= 4, `full zoom out took ${swipes} swipes`);
 
-  // Mouse notches stay moderate: well over a dozen notches across the full range.
-  const notches = span / wheelZoomLog({ deltaY: 100, deltaMode: 0 });
-  assert.ok(notches >= 12 && notches <= 30, `notches ${notches}`);
+  // Mouse notches stay moderate across the full zoom range.
+  const notches = Math.log(maxDistance / minDistance) / wheelZoomLog({ deltaY: 100, deltaMode: 0 });
+  assert.ok(notches >= 12 && notches <= 50, `notches ${notches}`);
 });
 
 test("wheel zoom: discrete mouse notches stay moderate; modes are normalized", () => {
@@ -522,6 +525,36 @@ function sourceFiles(dir) {
     return /\.(js|jsx|mjs|ts|tsx)$/.test(d.name) && !/\.test\.js$/.test(d.name) ? [p] : [];
   });
 }
+
+test("smooth arrow turning: quick tap gives small precise turn, hold ramps smoothly, release eases out, frame-rate independent", () => {
+  // 1. Quick 60ms tap turns a small, precise angle (well under 10 degrees)
+  const tapTurn = createTurnState();
+  let tapAngle = 0;
+  for (let i = 0; i < 4; i++) tapAngle += stepTurn(tapTurn, 1, 1 / 60);
+  assert.ok(tapAngle > 0.01 && tapAngle < 0.14, `quick tap angle ${tapAngle.toFixed(3)} rad should be small and precise`);
+
+  // 2. Holding ramps angular velocity up smoothly over ~0.28s
+  const holdTurn = createTurnState();
+  const earlyStep = stepTurn(holdTurn, 1, 1 / 60);
+  for (let i = 0; i < 20; i++) stepTurn(holdTurn, 1, 1 / 60);
+  const fullStep = stepTurn(holdTurn, 1, 1 / 60);
+  assert.ok(fullStep > earlyStep * 2.5, `hold ramps up: early=${earlyStep.toFixed(4)} full=${fullStep.toFixed(4)}`);
+  assert.ok(Math.abs(holdTurn.vel) <= TURN_TUNING.maxRate + 1e-6);
+
+  // 3. Release eases smoothly back to 0 instead of snapping
+  const afterRelease = stepTurn(holdTurn, 0, 1 / 60);
+  assert.ok(afterRelease > 0 && Math.abs(holdTurn.vel) < TURN_TUNING.maxRate);
+  for (let i = 0; i < 60; i++) stepTurn(holdTurn, 0, 1 / 60);
+  assert.equal(holdTurn.vel, 0);
+
+  // 4. Frame-rate independence (60fps vs 120fps over 0.3s within ~6%)
+  const t60 = createTurnState();
+  const t120 = createTurnState();
+  let a60 = 0, a120 = 0;
+  for (let i = 0; i < 18; i++) a60 += stepTurn(t60, 1, 1 / 60);
+  for (let i = 0; i < 36; i++) a120 += stepTurn(t120, 1, 1 / 120);
+  assert.ok(Math.abs(a60 - a120) / a60 < 0.08, `60fps (${a60.toFixed(3)}) vs 120fps (${a120.toFixed(3)})`);
+});
 
 test("lint: no hardcoded key checks or unrouted key listeners outside src/world/keys.js", () => {
   const src = fileURLToPath(new URL(".", import.meta.url));

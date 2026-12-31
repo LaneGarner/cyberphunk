@@ -214,6 +214,43 @@ export function buildFountains(glow, uniforms = createFountainUniforms()) {
       sheet.renderOrder = 3;
     });
     add(g, new THREE.SphereGeometry(0.16, 12, 8), stone, 0, f.height - 0.12, 0);
+    // Phase 7: Kansas City "City of Fountains" ornate neon-lit showcase on the West Park fountain
+    if (f.id === "park-west") {
+      const kcBronze = new THREE.MeshStandardMaterial({ color: "#7a5b3c", metalness: 0.78, roughness: 0.32 });
+      const kcLimestone = new THREE.MeshStandardMaterial({ color: "#e6d8c3", roughness: 0.52 });
+      const kcCyan = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e8ff").multiplyScalar(1.9), toneMapped: false });
+      const kcGold = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffbe5c").multiplyScalar(1.8), toneMapped: false });
+      // Neon halo around basin inner lip and around each tiered bowl
+      add(g, new THREE.TorusGeometry(f.radius - 0.34, 0.045, 8, 32), kcCyan, 0, WATER_Y + 0.08, 0, { cast: false, rotX: Math.PI / 2 });
+      tiers.forEach((t, ti) => {
+        add(g, new THREE.TorusGeometry(t.r + 0.02, 0.032, 6, 32), ti % 2 === 0 ? kcGold : kcCyan, 0, t.y - 0.04, 0, { cast: false, rotX: Math.PI / 2 });
+      });
+      // Sculpted bronze finial crest & glowing crown
+      add(g, new THREE.CylinderGeometry(0.08, 0.24, 0.65, 12), kcBronze, 0, f.height + 0.18, 0);
+      add(g, new THREE.TorusGeometry(0.28, 0.035, 8, 20), kcGold, 0, f.height + 0.38, 0, { cast: false, rotX: Math.PI / 2 });
+      add(g, new THREE.SphereGeometry(0.18, 12, 10), kcBronze, 0, f.height + 0.62, 0);
+      // Four ornate cardinal pedestals on the rim with sculpted urns and arched glowing water jets
+      const jetCurve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(f.radius - 0.32, FOUNTAIN_WALL + 0.62, 0),
+        new THREE.Vector3(f.radius * 0.45, f.height * 0.88, 0),
+        new THREE.Vector3(0.42, tiers[tiers.length - 1].y + 0.1, 0),
+      );
+      const jetGeo = new THREE.TubeGeometry(jetCurve, 18, 0.038, 6, false);
+      const jetMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#7cf0ff").multiplyScalar(1.5), transparent: true, opacity: 0.72, toneMapped: false });
+      for (let k = 0; k < 4; k++) {
+        const ang = (k * Math.PI) / 2;
+        const px = Math.cos(ang) * (f.radius - 0.16);
+        const pz = Math.sin(ang) * (f.radius - 0.16);
+        add(g, new THREE.CylinderGeometry(0.24, 0.3, 0.42, 8), kcLimestone, px, FOUNTAIN_WALL + 0.21, pz);
+        add(g, new THREE.CylinderGeometry(0.2, 0.12, 0.34, 12), kcBronze, px, FOUNTAIN_WALL + 0.56, pz);
+        add(g, new THREE.TorusGeometry(0.21, 0.025, 6, 16), kcGold, px, FOUNTAIN_WALL + 0.72, pz, { cast: false, rotX: Math.PI / 2 });
+        const jet = add(g, jetGeo, jetMat, 0, 0, 0, { cast: false, rotY: -ang });
+        jet.renderOrder = 3;
+      }
+      const kcLight = new THREE.PointLight("#5ae6ff", 22, 16, 1.5);
+      kcLight.position.set(0, f.height + 0.4, 0);
+      g.add(kcLight);
+    }
     grp.add(g);
   }
   const spray = sprayPoints(uniforms);

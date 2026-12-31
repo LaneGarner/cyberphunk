@@ -64,7 +64,7 @@ export const PIER = {
   hall: { minX: -33, maxX: -15, minZ: 32.6, maxZ: 68.4, wall: 0.4 },
 };
 
-export const PAWN = { minX: 44, maxX: 60, minZ: -58, maxZ: -42, wall: 0.4, height: 5, doorMinX: 49, doorMaxX: 55 };
+export const PAWN = { minX: 44, maxX: 60, minZ: -58, maxZ: -42, wall: 0.4, height: 6.4, doorMinX: 49, doorMaxX: 55 };
 
 function aabb(minX, maxX, minZ, maxZ, height) {
   return { minX, maxX, minZ, maxZ, height };
@@ -104,6 +104,12 @@ export const phase2Colliders = {
     aabb(-48.6, -46.4, -57.55, -55.4, 3.8),
     aabb(CLUB.minX + CT, -58.3, -55.2, -43.8, 1.2),
     aabb(-45.7, CLUB.maxX - CT, -55.2, -43.8, 1.2),
+    // Six brass cocktail tables along the banquette booths
+    ...[-1, 1].flatMap((sg) => {
+      const wall = sg < 0 ? CLUB.minX + CT : CLUB.maxX - CT;
+      const tx = wall - sg * 1.75;
+      return [-53.23, -49.5, -45.77].map((z) => aabb(tx - 0.42, tx + 0.42, z - 0.42, z + 0.42, 0.72));
+    }),
   ],
 
   // Elevated platform: ticket hall under the north deck, deck + track piers (the hall
@@ -113,18 +119,13 @@ export const phase2Colliders = {
     ...DECK_BENTS.flatMap((z) => [column(53, z, 0.4, STATION.canopyY), column(59, z, 0.4, D.y), column(STATION.trackX, z, 0.5, 4.2)]),
     ...TRACK_BENTS.map((z) => column(STATION.trackX, z, 0.5, 4.2)),
     column(53, -15.4, 0.4, STATION.canopyY),
+    // Wooden station benches on the elevated deck
+    ...[-7.5, -3.5, 3.5, 7.5, 12.6].map((z) => ({
+      minX: 54.85, maxX: 55.55, minZ: z - 1.22, maxZ: z + 1.22, minY: D.y, height: D.y + 0.9,
+    })),
   ],
 
-  // Rain plaza: fountain basin, arcade pillars + back walls, wet stone benches, lamps
-  "rain-soaked-plaza": [
-    aabb(-PLAZA.basinR, PLAZA.basinR, PLAZA.fountain[1] - PLAZA.basinR, PLAZA.fountain[1] + PLAZA.basinR, 1.4),
-    ...[-1, 1].flatMap((sg) => [
-    ...ARCADE_Z.flatMap((z) => [column(sg * 11.2, z, 0.18, 3.8), column(sg * 13.8, z, 0.18, 3.8)]),
-    ...ARCADE_BENCH_Z.map((z) => aabb(Math.min(sg * 12.6, sg * 13.4), Math.max(sg * 12.6, sg * 13.4), z - 1.2, z + 1.2, 1.0)),
-    aabb(Math.min(sg * 14, sg * 14.4), Math.max(sg * 14, sg * 14.4), PLAZA.minZ, PLAZA.maxZ, 4.2),
-    ]),
-    ...PLAZA_LAMPS.map(([x, z]) => column(x, z, 0.22, 4.5)),
-  ],
+
 
   // Pier: basin wall either side of the pier entrance, pier side rails, end rail, lighthouse, benches
   "pier-lighthouse": [
@@ -134,12 +135,12 @@ export const phase2Colliders = {
     aabb(PIER.maxX, PIER.maxX + 0.6, PIER.minZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.minX - 0.6, PIER.maxX + 0.6, PIER.maxZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.lighthouse[0] - 2.6, PIER.lighthouse[0] + 2.6, PIER.lighthouse[1] - 2.6, PIER.lighthouse[1] + 2.6, 18),
-    aabb(PIER.cx - 4.95, PIER.cx - 4.05, 54.8, 57.2, 1.6),
-    aabb(PIER.cx + 4.05, PIER.cx + 4.95, 54.8, 57.2, 1.6),
+    { minX: PIER.cx - 4.95, maxX: PIER.cx - 4.05, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
+    { minX: PIER.cx + 4.05, maxX: PIER.cx + 4.95, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
   ],
 
   // Pawn shop shell (wide entrance), window displays, counter, amp stack, drum/piano corner, wall racks
-  "pawn-shop": [
+  "music-store": [
     aabb(PAWN.minX, PAWN.doorMinX, PAWN.maxZ - PT, PAWN.maxZ, PAWN.height),
     aabb(PAWN.doorMaxX, PAWN.maxX, PAWN.maxZ - PT, PAWN.maxZ, PAWN.height),
     aabb(PAWN.minX, PAWN.minX + PT, PAWN.minZ, PAWN.maxZ, PAWN.height),
@@ -773,8 +774,45 @@ function buildStation(K) {
     for (const sx of [-1.05, 1.05]) B.add(benchLeg, K.darkSteel, base, [sx, 0.22, 0]);
   }
 
-  const light = new THREE.PointLight("#ffc48c", 28, 20, 1.6);
-  light.position.set(56, 7.4, -2);
+  // Phase 7: Kansas City Union Station nod — Beaux-Arts limestone arches & iconic hanging grand clock
+  const limestone = std({ map: concreteTexture({ repeat: [3, 2], seed: 189 }), color: "#e0d2bc", roughness: 0.58 });
+  const brass = std({ color: "#c99b49", metalness: 0.82, roughness: 0.28 });
+  const clockFaceMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#fff3d6").multiplyScalar(1.35), toneMapped: false });
+  const clockHandMat = std({ color: "#1c1714", roughness: 0.4 });
+  const archSpan = 7.6;
+  const archGeo = new THREE.TorusGeometry(archSpan / 2, 0.28, 10, 28, Math.PI);
+  for (const az of [-15.4, -10, 0, 10, 15.4]) {
+    const arch = addMesh(canopy, archGeo, limestone, [56.8, S.canopyY - 0.15, az], [0, 0, 0]);
+    arch.castShadow = true;
+    // Brass keystone at the crown of each grand arch
+    addMesh(canopy, new THREE.BoxGeometry(0.42, 0.62, 0.68), brass, [56.8, S.canopyY + archSpan / 2 - 0.18, az]);
+  }
+  // Beaux-Arts cornice & arched header fascia along the west platform side
+  addMesh(canopy, new THREE.BoxGeometry(0.55, 0.48, D.maxZ - D.minZ + 0.4), limestone, [53.0, S.canopyY + 0.18, 0]);
+  addMesh(canopy, new THREE.BoxGeometry(0.62, 0.12, D.maxZ - D.minZ + 0.5), brass, [53.0, S.canopyY + 0.46, 0]);
+  // Iconic hanging Union Station grand clock centered under the main arch (z = 0, high overhead)
+  const clock = new THREE.Group();
+  clock.name = "union-station-clock";
+  clock.position.set(56.8, 7.55, 0);
+  addMesh(clock, new THREE.CylinderGeometry(0.95, 0.95, 0.26, 28), brass, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  for (const sg of [-1, 1]) {
+    addMesh(clock, new THREE.CircleGeometry(0.84, 28), clockFaceMat, [0, 0, sg * 0.138], [0, sg > 0 ? 0 : Math.PI, 0]);
+    // 12 brass hour ticks + hour/minute hands
+    for (let h = 0; h < 12; h++) {
+      const a = (h * Math.PI) / 6;
+      addMesh(clock, new THREE.BoxGeometry(0.04, h % 3 === 0 ? 0.14 : 0.08, 0.02), clockHandMat, [Math.sin(a) * 0.7, Math.cos(a) * 0.7, sg * 0.145], [0, 0, -a]);
+    }
+    addMesh(clock, new THREE.BoxGeometry(0.055, 0.44, 0.02), clockHandMat, [0.14, 0.14, sg * 0.152], [0, 0, -0.78]);
+    addMesh(clock, new THREE.BoxGeometry(0.038, 0.62, 0.02), clockHandMat, [-0.14, 0.24, sg * 0.156], [0, 0, 0.52]);
+  }
+  // Twin brass suspension rods from the central arch
+  for (const dx of [-0.42, 0.42]) {
+    addMesh(clock, new THREE.CylinderGeometry(0.03, 0.03, 2.4, 8), brass, [dx, 1.95, 0]);
+  }
+  grp.add(clock);
+
+  const light = new THREE.PointLight("#ffc48c", 32, 24, 1.5);
+  light.position.set(56.4, 7.6, 0);
   grp.add(light);
 
   const train = buildTrain(K);
@@ -1119,9 +1157,9 @@ function slatwallTexture() {
   }, [6, 5]);
 }
 
-function buildPawnShop(K, M) {
+function buildMusicStore(K, M) {
   const grp = new THREE.Group();
-  grp.name = "space-pawn-shop";
+  grp.name = "space-music-store";
   const S = PAWN;
   const T = S.wall;
   const H = S.height;
@@ -1167,7 +1205,7 @@ function buildPawnShop(K, M) {
 
   // Roof + hanging pendants hide together while inside
   const roof = new THREE.Group();
-  roof.name = "pawn-shop-roof";
+  roof.name = "music-store-roof";
   boxBetween(roof, K.roof, S.minX - 0.15, S.maxX + 0.15, H, H + 0.3, S.minZ - 0.15, S.maxZ + 0.15, true);
   grp.add(roof);
 
@@ -1294,6 +1332,75 @@ function buildPawnShop(K, M) {
     B.add(deckWin, deckWinMat, null, [x - 0.12, 0.71, -50.989]);
     for (const rx of [-0.17, -0.07]) B.add(reel, M.blackPlastic, null, [x + rx, 0.715, -50.986], [Math.PI / 2, 0, 0]);
   }
+  // Phase 8: Wall of boutique pedals (east wall above amp stacks, no real logos)
+  const pedalBoardX = S.maxX - T - 0.1;
+  boxBetween(grp, walnut, pedalBoardX - 0.05, pedalBoardX + 0.04, 1.95, 3.62, -50.4, -44.6, true);
+  // Warm backlit LED trim above & below the pedal wall
+  const boardLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffbe78").multiplyScalar(1.5), toneMapped: false });
+  B.add(new THREE.BoxGeometry(0.05, 0.04, 5.6), boardLed, null, [pedalBoardX - 0.06, 3.58, -47.5]);
+  B.add(new THREE.BoxGeometry(0.05, 0.04, 5.6), boardLed, null, [pedalBoardX - 0.06, 1.99, -47.5]);
+  const wKnob = new THREE.CylinderGeometry(0.028, 0.028, 0.04, 10);
+  const wSwitch = new THREE.CylinderGeometry(0.026, 0.026, 0.05, 10);
+  const ledDot = new THREE.SphereGeometry(0.016, 8, 8);
+  const redLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff3b3b").multiplyScalar(2.0), toneMapped: false });
+  const amberLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffae33").multiplyScalar(2.0), toneMapped: false });
+  const cyanLed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e8ff").multiplyScalar(1.9), toneMapped: false });
+  // 1) Big Muff-style brushed-silver trapezoidal fuzz box (3 chunky black knobs, red/black stripes, no logo)
+  const muffBase = frame(pedalBoardX - 0.08, 2.98, -49.65, -Math.PI / 2);
+  B.add(new THREE.BoxGeometry(0.46, 0.56, 0.14), M.brushedAlum, muffBase, [0, 0, 0]);
+  B.add(new THREE.BoxGeometry(0.44, 0.14, 0.02), std({ color: "#b62222", roughness: 0.4 }), muffBase, [0, 0.04, 0.072]);
+  B.add(new THREE.BoxGeometry(0.44, 0.06, 0.02), std({ color: "#141214", roughness: 0.5 }), muffBase, [0, -0.07, 0.072]);
+  for (const kx of [-0.14, 0, 0.14]) B.add(wKnob, M.blackPlastic, muffBase, [kx, 0.18, 0.085], [Math.PI / 2, 0, 0]);
+  B.add(wSwitch, M.chrome, muffBase, [0, -0.18, 0.085], [Math.PI / 2, 0, 0]);
+  B.add(ledDot, redLed, muffBase, [0, 0.24, 0.08]);
+  // 2) Klon-style champagne-gold angled overdrive (3 oxblood knobs, abstract crest emblem, no logo)
+  const klonGold = std({ color: "#d4b06a", metalness: 0.72, roughness: 0.28 });
+  const oxblood = std({ color: "#5e171c", roughness: 0.35 });
+  const klonBase = frame(pedalBoardX - 0.08, 2.98, -48.95, -Math.PI / 2);
+  B.add(new THREE.BoxGeometry(0.42, 0.5, 0.13), klonGold, klonBase, [0, 0, 0]);
+  B.add(new THREE.BoxGeometry(0.18, 0.14, 0.015), std({ color: "#3b2416", roughness: 0.5 }), klonBase, [0, -0.01, 0.068]);
+  for (const kx of [-0.12, 0, 0.12]) B.add(wKnob, oxblood, klonBase, [kx, 0.15, 0.08], [Math.PI / 2, 0, 0]);
+  B.add(wSwitch, M.chrome, klonBase, [0, -0.16, 0.08], [Math.PI / 2, 0, 0]);
+  B.add(ledDot, amberLed, klonBase, [0, 0.08, 0.075]);
+  // 3) 10 more boutique pedals across top & bottom rows
+  const boutiqueColors = ["#38a89d", "#2d7d46", "#e06d53", "#6a4c93", "#e2b23b", "#3a6ea5", "#c0392b", "#ede6d6", "#66cdaa", "#232026"];
+  const wPedalGeo = new THREE.BoxGeometry(0.28, 0.42, 0.11);
+  for (let i = 0; i < 10; i++) {
+    const row = i < 5 ? 0 : 1;
+    const col = i % 5;
+    const pz = row === 0 ? -48.2 + col * 0.68 : -49.7 + col * 0.95;
+    const py = row === 0 ? 2.98 : 2.34;
+    const pMat = std({ color: boutiqueColors[i], roughness: 0.34, metalness: 0.35 });
+    const pb = frame(pedalBoardX - 0.075, py, pz, -Math.PI / 2);
+    B.add(wPedalGeo, pMat, pb, [0, 0, 0]);
+    for (const kx of [-0.07, 0.07]) B.add(wKnob, i % 2 ? M.cream ?? M.brushedAlum : M.blackPlastic, pb, [kx, 0.11, 0.07], [Math.PI / 2, 0, 0]);
+    B.add(wSwitch, M.chrome, pb, [0, -0.12, 0.07], [Math.PI / 2, 0, 0]);
+    B.add(ledDot, i % 3 === 0 ? cyanLed : i % 3 === 1 ? redLed : amberLed, pb, [0, 0.17, 0.065]);
+  }
+
+  // Phase 8: Brass instruments (saxophone + trumpet) & analog modular synth on the back rack
+  const brassMat = std({ color: "#d8ad4c", metalness: 0.85, roughness: 0.22 });
+  // Brass saxophone on the east end of the walnut showcase counter
+  const saxBase = frame(58.05, 1.06, -51.0, -0.35);
+  B.add(new THREE.CylinderGeometry(0.032, 0.048, 0.56, 12), brassMat, saxBase, [0, 0.34, 0], [0, 0, 0.12]);
+  B.add(new THREE.TorusGeometry(0.09, 0.04, 8, 16, Math.PI), brassMat, saxBase, [0.06, 0.08, 0], [0, 0, Math.PI]);
+  B.add(new THREE.CylinderGeometry(0.11, 0.045, 0.24, 14), brassMat, saxBase, [0.15, 0.22, 0], [0, 0, -0.22]);
+  B.add(new THREE.CylinderGeometry(0.02, 0.028, 0.16, 10), brassMat, saxBase, [-0.06, 0.64, 0], [0, 0, 0.72]);
+  // Brass trumpet beside the sax
+  const trpBase = frame(57.45, 1.12, -51.0, 0.25);
+  B.add(new THREE.CylinderGeometry(0.016, 0.016, 0.48, 10), brassMat, trpBase, [0, 0.04, 0], [0, 0, Math.PI / 2]);
+  B.add(new THREE.CylinderGeometry(0.075, 0.018, 0.16, 12), brassMat, trpBase, [0.28, 0.04, 0], [0, 0, -Math.PI / 2]);
+  for (const vx of [-0.04, 0, 0.04]) B.add(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 8), brassMat, trpBase, [vx, 0.08, 0]);
+  // Glowing amber tube window on the main head-and-cab stack
+  B.add(new THREE.PlaneGeometry(0.18, 0.75), amberLed, null, [S.maxX - T - 0.78, 1.48, -45.1], [0, -Math.PI / 2, 0]);
+  // Analog modular synth perched on top of the vintage rack
+  const synBase = frame(48.7, 1.24, -53.5, Math.PI / 2);
+  B.add(new THREE.BoxGeometry(1.18, 0.12, 0.44), std({ color: "#1c1a20", roughness: 0.45 }), synBase, [0, 0, 0]);
+  B.add(new THREE.BoxGeometry(1.12, 0.34, 0.08), std({ color: "#25222a", roughness: 0.4 }), synBase, [0, 0.22, -0.16], [-0.28, 0, 0]);
+  for (let s = 0; s < 6; s++) B.add(ledDot, s % 2 ? cyanLed : amberLed, synBase, [-0.42 + s * 0.17, 0.28, -0.11]);
+  // Mini synth keys
+  B.add(new THREE.BoxGeometry(0.96, 0.03, 0.16), std({ color: "#f4ede0", roughness: 0.3 }), synBase, [0, 0.07, 0.1]);
+
   const micBody = new THREE.CylinderGeometry(0.045, 0.035, 0.22, 14);
   const micHead = new THREE.SphereGeometry(0.065, 16, 12);
   for (const [x, rot] of [[57.6, 0.4], [58.05, -0.3]]) {
@@ -1342,22 +1449,20 @@ export function buildPhase2Spaces() {
   };
   const club = buildClub(K);
   const station = buildStation(K);
-  const plaza = buildPlaza(K);
   const pier = buildPier(K);
-  const pawn = buildPawnShop(K, M);
+  const pawn = buildMusicStore(K, M);
   return {
     groups: {
       "underground-club": club.group,
       "elevated-train-platform": station.group,
-      "rain-soaked-plaza": plaza.group,
       "pier-lighthouse": pier.group,
-      "pawn-shop": pawn.group,
+      "music-store": pawn.group,
     },
-    roofs: { "underground-club": [club.roof], "pawn-shop": [pawn.roof] },
+    roofs: { "underground-club": [club.roof], "music-store": [pawn.roof] },
     clubLights: club.lights,
     stationCanopy: station.canopy,
     trainGroup: station.train,
-    rainLines: plaza.rain,
+    rainLines: null,
     lighthouseBeam: pier.beam,
   };
 }

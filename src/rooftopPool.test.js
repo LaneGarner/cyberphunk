@@ -54,10 +54,10 @@ test("elevator rides up from ground lobby to roof and down from roof to street w
   assert.equal(placeAt(...POOL_ENTRANCE, spaces), null);
 });
 
-test("deep water boundary keeps the figure out of the pool on the roof, while ground lobby stays clear", () => {
+test("rooftop pool water is enterable for swimming, while ground lobby stays clear", () => {
   const p = { x: (POOL_WATER.minX + POOL_WATER.maxX) / 2, y: POOL_ROOF_Y, z: POOL_WATER.maxZ - 0.1 };
   resolveCircle(p, playerConfig.radius, ROOFTOP_POOL_COLLIDERS, playerConfig.stepHeight);
-  assert.ok(p.z >= POOL_WATER.maxZ + playerConfig.radius - 1e-6, "figure pushed out of deep pool water");
+  assert.ok(p.z < POOL_WATER.maxZ, "figure can enter pool water to swim");
 
   const lobby = { x: 105.2, y: 0, z: 65 };
   resolveCircle(lobby, playerConfig.radius, ROOFTOP_POOL_COLLIDERS, playerConfig.stepHeight);

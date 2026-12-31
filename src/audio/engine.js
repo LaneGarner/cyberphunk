@@ -28,20 +28,28 @@
 // other realms and while paused; its noise sources only run while the layer is audible.
 
 import * as Tone from "tone";
+import { installStrictToneTiming } from "./strictTiming.js";
+
+installStrictToneTiming(Tone);
 import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones, stages, stageBand } from "../config.js";
-import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload } from "../mix.js";
+import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload, SPACE_FADE_TIME_CONSTANT } from "../mix.js";
+import { SPACE_CEILINGS } from "../world/shells.js";
+import { placeAt } from "../places.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
+import { createSeamlessDroneBuffer } from "./droneBuffer.js";
+import { intro, onIntroDone } from "../world/intro.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
 const STEPS = 32;
 
 // `place`: the city's stable doorway place (null = street), written by the city scene.
 // `headX` / `headZ`: the camera's horizontal heading, for panning the fountain water.
-export const listener = { mode: "city", x: 0, z: 0, speed: 0, place: null, headX: 0, headZ: -1 };
+export const listener = { mode: "city", x: 0, y: 0, z: 0, speed: 0, place: null, headX: 0, headZ: -1 };
 
 let engine = null;
 let starting = null;
 let paused = false;
+let pageHidden = false;
 let pauseToken = 0;
 let meterDb = -Infinity;
 let peakDb = -Infinity;
@@ -68,9 +76,15 @@ function pattern(str) {
 }
 
 // ---------- Hidden-world / origin-room ambient bed (warm, hazy, slow) ----------
+let sharedReverb = null;
+function getSharedReverb(out) {
+  if (!sharedReverb) sharedReverb = new Tone.Reverb({ decay: 4.2, wet: 0.48 }).connect(out);
+  return sharedReverb;
+}
+
 function buildRealmDrone(out, gate) {
-  const reverb = new Tone.Reverb({ decay: 7, wet: 0.55 }).connect(out);
-  const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.5 }).connect(reverb).start();
+  const reverb = getSharedReverb(out);
+  const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.42 }).connect(reverb).start();
   const padFilter = new Tone.Filter({ type: "lowpass", frequency: 700, Q: 0.9 }).connect(chorus);
   new Tone.LFO({ frequency: 0.05, min: 380, max: 1100 }).start().connect(padFilter.frequency);
 
@@ -138,46 +152,33 @@ const BAND = {
 };
 
 function makeDrone(out, gate) {
-  // Warm, hazy analog-style ambient pad with slow filter movement and subtle tape wobble.
-  const reverb = new Tone.Reverb({ decay: 7.5, wet: 0.58 }).connect(out);
-  const wobble = new Tone.Vibrato({ frequency: 0.35, depth: 0.08, wet: 0.55 }).connect(reverb);
-  const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.5 }).connect(wobble).start();
-  const padFilter = new Tone.Filter({ type: "lowpass", frequency: 680, Q: 1.2 }).connect(chorus);
-
-  const lfo = new Tone.LFO({ frequency: 0.055, min: 340, max: 1120 }).start();
-  lfo.connect(padFilter.frequency);
-
-  const pad = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: "fatsawtooth", count: 3, spread: 28 },
-    envelope: { attack: 2.8, decay: 1.8, sustain: 0.85, release: 4.0 },
-  }).connect(padFilter);
-  pad.volume.value = -16;
-
-  const shimmer = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: "triangle" },
-    envelope: { attack: 3.2, decay: 2.0, sustain: 0.7, release: 4.5 },
-  }).connect(chorus);
-  shimmer.volume.value = -20;
-
-  const sub = new Tone.Synth({
-    oscillator: { type: "sine" },
-    envelope: { attack: 2.5, decay: 1.0, sustain: 0.9, release: 3.5 },
-  }).connect(out);
-  sub.volume.value = -15;
-
-  const voicings = [
-    ["E2", "B2", "G3", "D4", "F#4"],
-    ["C2", "G2", "B3", "D4", "E4"],
-    ["A2", "E3", "G3", "B3", "D4"],
-    ["E2", "B2", "F#3", "A3", "D4"],
-  ];
-  let idx = 0;
-  const play = (chord, dur, time) => {
-    pad.triggerAttackRelease(chord, dur, time, 0.52);
-    shimmer.triggerAttackRelease(chord.slice(2), dur, time, 0.35);
-    sub.triggerAttackRelease(chord[0].replace("2", "1"), dur, time, 0.6);
+  // Seamless pre-rendered AudioBuffer loop: zero main-thread Tone scheduling and zero
+  // live convolver/poly-synth CPU load, so busy frames never cause drone crackles or gaps.
+  const rawCtx = Tone.getContext().rawContext;
+  const buffer = createSeamlessDroneBuffer(rawCtx);
+  const trim = rawCtx.createGain();
+  trim.gain.value = 0.72;
+  Tone.connect(trim, out);
+  let src = null;
+  const ensureRunning = () => {
+    if (src) return;
+    const node = rawCtx.createBufferSource();
+    node.buffer = buffer;
+    node.loop = true;
+    node.connect(trim);
+    node.onended = () => {
+      if (src === node) src = null;
+    };
+    try {
+      node.start(0);
+      src = node;
+    } catch {
+      src = null;
+    }
   };
-  padLoop(gate, BAND.m4, BAND.m4, () => voicings[idx++ % voicings.length], play);
+  ensureRunning();
+  gate.ensureRunning = ensureRunning;
+  gate.resume = () => ensureRunning();
 }
 
 function makeDrums(out, gate) {
@@ -476,7 +477,7 @@ function songReferenceLevel(url) {
   return Math.max(0, ...levels);
 }
 
-function fetchFile(url) {
+function fetchFile(url, priority = "auto") {
   if (!fetched.has(url)) {
     fileStatus.set(url, "fetching");
     fetched.set(
@@ -485,7 +486,7 @@ function fetchFile(url) {
         const abort = new AbortController();
         const timer = setTimeout(() => abort.abort(), masterBus.fileFetchTimeoutMs);
         try {
-          const res = await fetch(url, { signal: abort.signal });
+          const res = await fetch(url, priority === "auto" ? { signal: abort.signal } : { signal: abort.signal, priority });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.arrayBuffer();
           if (!looksLikeAudio(res.headers.get("content-type"), new Uint8Array(data, 0, Math.min(64, data.byteLength)))) {
@@ -570,11 +571,84 @@ function wantedFiles() {
   return files;
 }
 
+// The destination chosen by a teleport. Only compressed bytes are fetched before
+// audio starts and before the entry flight ends.
+let arrivalAudio = null;
+
+function destinationAudio({ place = null, x, z, mode = "city" } = {}) {
+  if (mode === "origin") return null;
+  if (mode === "hidden") {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    const zones = [...hiddenZones].sort((a, b) => Math.hypot(x - a.position[0], z - a.position[1]) - Math.hypot(x - b.position[0], z - b.position[1]));
+    for (const zone of zones) {
+      if (Math.hypot(x - zone.position[0], z - zone.position[1]) < zone.outerRadius + masterBus.hiddenPreloadMargin) {
+        const file = getSpace(zone.layer)?.file;
+        if (file) return file;
+      }
+    }
+    return null;
+  }
+  const selected = place ? getSpace(place) : null;
+  if (selected?.status === "built" && selected.file) return selected.file;
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+  const inside = placeAt(x, z, builtSpaces);
+  if (inside) return getSpace(inside)?.file ?? null;
+  // Train stations and other outdoor landings: the nearest space within the usual margin.
+  let best = null;
+  let bestDistance = Infinity;
+  for (const s of builtSpaces) {
+    if (!s.file) continue;
+    const d = Math.hypot(x - s.center[0], z - s.center[1]);
+    if (d < s.outerRadius + masterBus.spacePreloadMargin && d < bestDistance) {
+      best = s.file;
+      bestDistance = d;
+    }
+  }
+  return best;
+}
+
+/** Request the destination's own music now, ahead of proximity-based loading. */
+export function loadDestinationAudio(destination) {
+  if (typeof fetch !== "function") return null;
+  const url = destinationAudio(destination);
+  arrivalAudio = url;
+  if (url) {
+    fetchFile(url, "high");
+    if (engine && intro.phase === "done") requestFile(url);
+  }
+  return url;
+}
+
+let hoverPrefetch = null;
+/** Optional fetch of compressed bytes only. Skip it on connections saving data. */
+export function prefetchDestinationAudio(destination) {
+  if (typeof fetch !== "function" || typeof navigator === "undefined") return;
+  const connection = navigator.connection;
+  if (connection?.saveData || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType)) return;
+  const url = destinationAudio(destination);
+  if (!url || fetched.has(url) || hoverPrefetch) return;
+  hoverPrefetch = url;
+  fetchFile(url, "low").finally(() => {
+    hoverPrefetch = null;
+  });
+}
+
 function watchFiles() {
+  // Keep song decode off the first entry zoom.
+  if (intro.phase !== "done") return;
+  if (arrivalAudio && engine && !decoded.has(arrivalAudio)) {
+    // Retry a transient failure only while the destination is still relevant.
+    const status = fileStatus.get(arrivalAudio);
+    if (status !== undefined) requestFile(arrivalAudio);
+    else if (wantedFiles().has(arrivalAudio)) requestFile(arrivalAudio);
+  }
   for (const url of wantedFiles()) requestFile(url);
 }
 
-if (typeof window !== "undefined" && typeof fetch === "function") setInterval(watchFiles, masterBus.fileWatchMs);
+if (typeof window !== "undefined" && typeof fetch === "function") {
+  setInterval(watchFiles, masterBus.fileWatchMs);
+  onIntroDone(watchFiles);
+}
 
 // Starts a looping player on the transport at the offset it would have reached had it
 // started at 0, so pause / play keep it in step like every other layer.
@@ -740,69 +814,136 @@ function spaceRoute(slug) {
   return (file && engine.fileLayers.get(`space:${file}`)) || engine.grooveBySpace[slug];
 }
 
+let realmCrossfadeUntil = 0;
+export function fadeRealmAudio(direction) {
+  if (!engine || paused) return;
+  if (direction === "out") {
+    setOutputs(false, 0.32);
+  } else {
+    realmCrossfadeUntil = performance.now() + 700;
+    applyMix(true);
+    setOutputs(true, 0.4);
+  }
+}
+
 function setOutputs(on, seconds) {
   setParam(engine.master.gain, on ? masterBus.gain : 0, seconds / 4);
   setParam(engine.songMaster.gain, on ? 1 : 0, seconds / 4);
+}
+
+let preloadedGraph = null;
+
+function buildAudioGraph() {
+  if (preloadedGraph) return preloadedGraph;
+  const meter = new Tone.Meter({ normalRange: false, smoothing: masterBus.meterSmoothing }).toDestination();
+  const limiter = new Tone.Limiter(masterBus.limiterDb).connect(meter);
+  const compressor = new Tone.Compressor(masterBus.compressor).connect(limiter);
+  const peakTap = Tone.getContext().rawContext.createAnalyser();
+  peakTap.fftSize = 4096;
+  limiter.connect(peakTap);
+  const master = nativeGain(0);
+  Tone.connect(master, compressor);
+
+  // Space layers share a bus with a lowpass that the hidden world sweeps with speed.
+  const spaceFilter = Tone.getContext().rawContext.createBiquadFilter();
+  spaceFilter.type = "lowpass";
+  spaceFilter.frequency.value = 18000;
+  spaceFilter.connect(master);
+
+  // Space songs: the same speed-swept lowpass, then a unity output gain straight into
+  // the limiter (mastered songs bypass the bus compressor).
+  const songMaster = nativeGain(0);
+  Tone.connect(songMaster, limiter);
+  const songFilter = Tone.getContext().rawContext.createBiquadFilter();
+  songFilter.type = "lowpass";
+  songFilter.frequency.value = 18000;
+  songFilter.connect(songMaster);
+
+  const drone = buildSlot("drone", droneCfg.file, master, makeDrone);
+  const realmDrone = buildSynthLayer("realm-drone", master, buildRealmDrone);
+  const stageSlots = stages.map((st) => buildSlot(st.id, st.file, master, STAGE_BUILDERS[st.id]));
+  const shimmer = buildSynthLayer("shimmer", master, buildShimmer);
+  const { grooves, grooveBySpace } = buildGrooves(spaceFilter);
+  const water = buildWater(master);
+
+  preloadedGraph = {
+    water,
+    master,
+    songMaster,
+    meter,
+    peakTap,
+    peakBuffer: new Float32Array(peakTap.fftSize),
+    spaceFilter,
+    songFilter,
+    drone,
+    realmDrone,
+    stageSlots,
+    shimmer,
+    grooves,
+    grooveBySpace,
+    fileLayers: new Map(),
+    filterHz: 18000,
+    timer: null,
+  };
+  return preloadedGraph;
+}
+
+/**
+ * Pre-build Tone synths, buses and effects behind the Launch screen without starting
+ * or resuming the AudioContext (no user gesture required).
+ */
+export function preloadAudio() {
+  if (engine || preloadedGraph) return true;
+  try {
+    buildAudioGraph();
+    preloadPlayRack();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+
+/**
+ * Unlock Web Audio inside a user gesture (iOS requires this).
+ * Must be called synchronously from pointerup/click/touchend, before any await.
+ */
+export function unlockAudioGesture() {
+  try {
+    if (typeof navigator !== "undefined" && navigator.audioSession) {
+      navigator.audioSession.type = "playback";
+    }
+  } catch {}
+  let raw = null;
+  try {
+    raw = Tone.getContext().rawContext;
+  } catch {
+    return;
+  }
+  if (!raw) return;
+  if (raw.state === "suspended" || raw.state === "interrupted") {
+    try { raw.resume(); } catch {}
+  }
+  try {
+    const buf = raw.createBuffer(1, 1, raw.sampleRate || 22050);
+    const src = raw.createBufferSource();
+    src.buffer = buf;
+    src.connect(raw.destination);
+    src.start(0);
+  } catch {}
+  try { Tone.start(); } catch {}
 }
 
 export function startAudio() {
   if (engine) return Promise.resolve(engine);
   if (starting) return starting;
   starting = (async () => {
-    // Resumed synchronously inside the Launch click. Audio files never hold this up.
+    // Resumed synchronously inside the Launch click. Preloaded synths/buses are reused immediately.
     await Tone.start();
+    // Generous lookAhead for scheduled loops while live play mode still uses Tone.immediate().
+    Tone.getContext().lookAhead = 0.18;
     const transport = Tone.getTransport();
-
-    const meter = new Tone.Meter({ normalRange: false, smoothing: masterBus.meterSmoothing }).toDestination();
-    const limiter = new Tone.Limiter(masterBus.limiterDb).connect(meter);
-    const compressor = new Tone.Compressor(masterBus.compressor).connect(limiter);
-    const peakTap = Tone.getContext().rawContext.createAnalyser();
-    peakTap.fftSize = 4096;
-    limiter.connect(peakTap);
-    const master = nativeGain(0);
-    Tone.connect(master, compressor);
-
-    // Space layers share a bus with a lowpass that the hidden world sweeps with speed.
-    const spaceFilter = Tone.getContext().rawContext.createBiquadFilter();
-    spaceFilter.type = "lowpass";
-    spaceFilter.frequency.value = 18000;
-    spaceFilter.connect(master);
-
-    // Space songs: the same speed-swept lowpass, then a unity output gain straight into
-    // the limiter (mastered songs bypass the bus compressor).
-    const songMaster = nativeGain(0);
-    Tone.connect(songMaster, limiter);
-    const songFilter = Tone.getContext().rawContext.createBiquadFilter();
-    songFilter.type = "lowpass";
-    songFilter.frequency.value = 18000;
-    songFilter.connect(songMaster);
-
-    const drone = buildSlot("drone", droneCfg.file, master, makeDrone);
-    const realmDrone = buildSynthLayer("realm-drone", master, buildRealmDrone);
-    const stageSlots = stages.map((st) => buildSlot(st.id, st.file, master, STAGE_BUILDERS[st.id]));
-    const shimmer = buildSynthLayer("shimmer", master, buildShimmer);
-    const { grooves, grooveBySpace } = buildGrooves(spaceFilter);
-    const water = buildWater(master);
-
-    engine = {
-      water,
-      master,
-      songMaster,
-      meter,
-      peakTap,
-      peakBuffer: new Float32Array(peakTap.fftSize),
-      spaceFilter,
-      songFilter,
-      drone,
-      realmDrone,
-      stageSlots,
-      shimmer,
-      grooves,
-      grooveBySpace,
-      fileLayers: new Map(),
-      filterHz: 18000,
-      timer: null,
-    };
+    engine = buildAudioGraph();
 
     applyMix(true);
     if (!paused) {
@@ -811,6 +952,21 @@ export function startAudio() {
     }
     engine.timer = setInterval(tick, masterBus.mixIntervalMs);
     watchFiles();
+    // AudioContext watchdog: recover cleanly from tab switch, iOS interruption, or device change.
+    const rawCtx = Tone.getContext().rawContext;
+    const recoverAudio = () => {
+      if (paused || pageHidden) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (rawCtx.state === "suspended" || rawCtx.state === "interrupted") {
+        rawCtx.resume().catch(() => {});
+      }
+      if (transport.state !== "started") transport.start();
+      engine.drone?.synth?.gate?.ensureRunning?.();
+      applyMix(true);
+    };
+    rawCtx.addEventListener?.("statechange", recoverAudio);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", recoverAudio);
+    if (typeof window !== "undefined") window.addEventListener("pageshow", recoverAudio);
     return engine;
   })();
   return starting;
@@ -822,10 +978,10 @@ function computeMix() {
     return computeHiddenMix({ ...common, x: listener.x, z: listener.z, speed: listener.speed, zones: hiddenZones });
   }
   if (listener.mode === "origin") return computeOriginMix(common);
-  return computeCityMix({ ...common, x: listener.x, z: listener.z, place: listener.place, shimmer: shimmerCfg, portal: vinylPortal, band: stageBand });
+  return computeCityMix({ ...common, x: listener.x, y: listener.y, z: listener.z, place: listener.place, ceilings: SPACE_CEILINGS, shimmer: shimmerCfg, portal: vinylPortal, band: stageBand });
 }
 
-function moveLevel(layer, target, force) {
+function moveLevel(layer, target, force, tau = masterBus.paramTimeConstant) {
   const now = performance.now();
   if (target > 0) {
     layer.idleSince = null;
@@ -836,7 +992,7 @@ function moveLevel(layer, target, force) {
   if (force || Math.abs(target - layer.level) >= 0.001 || (target === 0 && layer.level !== 0)) {
     layer.level = target;
     const swapping = layer.swapUntil && now < layer.swapUntil;
-    setParam(layer.channel.gain, target, swapping ? masterBus.fileSwapSeconds / 4 : masterBus.paramTimeConstant);
+    setParam(layer.channel.gain, target, swapping ? masterBus.fileSwapSeconds / 4 : tau);
   }
   if (layer.idleSince !== null && now - layer.idleSince > masterBus.idleReleaseMs) {
     layer.idleSince = null;
@@ -868,7 +1024,11 @@ function applyMix(force = false) {
   add(engine.shimmer, mix.shimmerLevel);
   for (const st of engine.stageSlots) add(slotRoute(st), mix.stageLevels[st.key] ?? 0);
   for (const s of builtSpaces) add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
-  for (const layer of allLayers()) moveLevel(layer, targets.get(layer) ?? 0, force);
+  const spaceLayers = new Set([...engine.grooves, ...engine.fileLayers.values(), engine.drone.synth]);
+  for (const layer of allLayers()) {
+    const tau = performance.now() < realmCrossfadeUntil ? 0.12 : spaceLayers.has(layer) ? SPACE_FADE_TIME_CONSTANT : masterBus.paramTimeConstant;
+    moveLevel(layer, targets.get(layer) ?? 0, force, tau);
+  }
   applyWater(force);
   if (force || Math.abs(mix.filterHz - engine.filterHz) > 10) {
     engine.filterHz = mix.filterHz;
@@ -888,6 +1048,23 @@ function tick() {
   for (const s of engine.peakBuffer) if (Math.abs(s) > peak) peak = Math.abs(s);
   samplePeakDb = peak > 0 ? gainToDb(peak) : -Infinity;
   if (samplePeakDb > maxSamplePeakDb) maxSamplePeakDb = samplePeakDb;
+}
+
+
+/** Suspend the audio context while the tab is hidden, and resume it when the tab is visible again. */
+export function setPageHidden(hidden) {
+  pageHidden = Boolean(hidden);
+  if (!engine) return;
+  const rawCtx = Tone.getContext().rawContext;
+  if (pageHidden) {
+    if (rawCtx.state === "running") rawCtx.suspend().catch(() => {});
+    return;
+  }
+  if (paused) return;
+  if (rawCtx.state === "suspended" || rawCtx.state === "interrupted") rawCtx.resume().catch(() => {});
+  const transport = Tone.getTransport();
+  if (transport.state !== "started") transport.start();
+  engine.drone?.synth?.gate?.ensureRunning?.();
 }
 
 export function setPaused(next) {
@@ -962,18 +1139,18 @@ export function audioSnapshot() {
 }
 
 
-import { quantizeTime } from "./playMode.js";
+import { liveTriggerTime } from "./playMode.js";
 let playRack = null;
 function ensurePlayRack() {
   if (!engine) return null;
   if (playRack) return playRack;
-  const guitar = new Tone.PolySynth(Tone.Synth, { maxPolyphony: 10, oscillator: { type: "triangle" }, envelope: { attack: 0.006, decay: 0.28, sustain: 0.14, release: 0.45 } });
+  const guitar = new Tone.PolySynth(Tone.Synth, { maxPolyphony: 12, oscillator: { type: "triangle" }, envelope: { attack: 0.003, decay: 0.18, sustain: 0.62, release: 0.18 } });
   guitar.volume.value = -9;
   guitar.connect(engine.master);
-  const keys = new Tone.PolySynth(Tone.FMSynth, { maxPolyphony: 12, harmonicity: 2, modulationIndex: 1.8, envelope: { attack: 0.008, decay: 0.35, sustain: 0.22, release: 0.6 } });
+  const keys = new Tone.PolySynth(Tone.FMSynth, { maxPolyphony: 16, harmonicity: 2, modulationIndex: 1.8, envelope: { attack: 0.003, decay: 0.22, sustain: 0.72, release: 0.24 } });
   keys.volume.value = -10;
   keys.connect(engine.master);
-  const bass = new Tone.MonoSynth({ oscillator: { type: "triangle" }, filter: { Q: 1.5, type: "lowpass", rolloff: -24 }, envelope: { attack: 0.008, decay: 0.22, sustain: 0.3, release: 0.25 }, filterEnvelope: { attack: 0.008, decay: 0.18, sustain: 0.2, baseFrequency: 110, octaves: 2.2 } });
+  const bass = new Tone.PolySynth(Tone.MonoSynth, { maxPolyphony: 6, oscillator: { type: "triangle" }, filter: { Q: 1.5, type: "lowpass", rolloff: -24 }, envelope: { attack: 0.003, decay: 0.16, sustain: 0.74, release: 0.16 }, filterEnvelope: { attack: 0.003, decay: 0.18, sustain: 0.35, baseFrequency: 110, octaves: 2.2 } });
   bass.volume.value = -7;
   bass.connect(engine.master);
   const kick = new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.002, decay: 0.26, sustain: 0, release: 0.1 } });
@@ -989,12 +1166,13 @@ function ensurePlayRack() {
   playRack = { guitar, keys, bass, kick, tom, snare, hat, openHat };
   return playRack;
 }
-export function triggerPlayHit(stageId, pad) {
+export function preloadPlayRack() {
+  return ensurePlayRack();
+}
+export function triggerPlayDown(stageId, pad) {
   const rack = ensurePlayRack();
   if (!rack || !pad) return;
-  const now = Tone.now();
-  const bpm = Tone.getTransport().bpm?.value || 104;
-  const t = Tone.getTransport().state === "started" ? quantizeTime(now, bpm) : now;
+  const t = liveTriggerTime(Tone.immediate());
   if (stageId === "drums" && pad.kit) {
     for (const piece of pad.kit) {
       if (piece === "kick") rack.kick.triggerAttackRelease("C1", "8n", t);
@@ -1007,16 +1185,27 @@ export function triggerPlayHit(stageId, pad) {
     }
     return;
   }
-  if (stageId === "bass" && pad.notes?.length) {
-    rack.bass.triggerAttackRelease(pad.notes[0], "8n", t);
-    if (pad.notes[1]) rack.bass.triggerAttackRelease(pad.notes[1], "16n", t + 0.09);
-    return;
-  }
-  if (stageId === "guitar" && pad.notes?.length) {
-    rack.guitar.triggerAttackRelease(pad.notes, pad.kind === "chord" ? "4n" : "8n", t);
-    return;
-  }
-  if (pad.notes?.length) {
-    rack.keys.triggerAttackRelease(pad.notes, pad.kind === "chord" ? "2n" : "8n", t);
-  }
+  if (!pad.notes?.length) return;
+  if (stageId === "bass") rack.bass.triggerAttack(pad.notes, t);
+  else if (stageId === "guitar") rack.guitar.triggerAttack(pad.notes, t);
+  else rack.keys.triggerAttack(pad.notes, t);
 }
+
+export function triggerPlayUp(stageId, pad) {
+  const rack = ensurePlayRack();
+  if (!rack || !pad || stageId === "drums" || !pad.notes?.length) return;
+  const t = liveTriggerTime(Tone.immediate());
+  if (stageId === "bass") rack.bass.triggerRelease(pad.notes, t);
+  else if (stageId === "guitar") rack.guitar.triggerRelease(pad.notes, t);
+  else rack.keys.triggerRelease(pad.notes, t);
+}
+
+export function releaseAllPlayNotes() {
+  if (!playRack) return;
+  const t = liveTriggerTime(Tone.immediate());
+  playRack.guitar.releaseAll(t);
+  playRack.keys.releaseAll(t);
+  playRack.bass.releaseAll(t);
+}
+
+export const triggerPlayHit = triggerPlayDown;

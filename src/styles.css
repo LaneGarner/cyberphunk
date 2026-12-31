@@ -77,6 +77,51 @@ body,
   cursor: progress;
 }
 
+.start-button--ready {
+  animation: launchFadeIn 260ms ease both;
+}
+
+@keyframes launchFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.launch-progress {
+  width: 13rem;
+  height: 3px;
+  border-radius: 999px;
+  background: rgb(244 227 200 / 0.22);
+  overflow: hidden;
+}
+
+.launch-progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #e8944a, #d97855 60%, #f4e3c8);
+  transition: width 180ms ease;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .start-button--ready {
+    animation: none;
+  }
+  .launch-progress__fill {
+    transition: none;
+  }
+}
+
 /* ---------- On-screen controls: play / pause + Menu (top right), zoom pair (bottom right) ---------- */
 
 .hud {
@@ -93,7 +138,7 @@ body,
 
 .hud--zoom {
   right: max(1rem, env(safe-area-inset-right));
-  bottom: max(1.25rem, env(safe-area-inset-bottom));
+  bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--dev-bottom-inset, 0px));
   flex-direction: column;
 }
 
@@ -142,30 +187,52 @@ body,
 }
 
 .joystick {
-  display: none;
+  position: fixed;
+  left: max(1.25rem, env(safe-area-inset-left));
+  right: auto;
+  bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--dev-bottom-inset, 0px));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 7.5rem;
+  height: 7.5rem;
+  border: 1px solid rgb(244 227 200 / 0.4);
+  border-radius: 50%;
+  background: rgb(42 28 34 / 0.35);
+  touch-action: none;
+  cursor: grab;
+}
+
+.knob {
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 50%;
+  background: rgb(240 179 118 / 0.6);
+  pointer-events: none;
 }
 
 @media (pointer: coarse) {
   .joystick {
-    position: fixed;
     left: max(1.25rem, env(safe-area-inset-left));
-    bottom: max(1.25rem, env(safe-area-inset-bottom));
+    right: auto;
+  }
+
+  .touch-jump {
+    position: fixed;
+    right: max(1.25rem, env(safe-area-inset-right));
+    bottom: calc(max(5.4rem, calc(env(safe-area-inset-bottom) + 4.2rem)) + var(--dev-bottom-inset, 0px));
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 7.5rem;
-    height: 7.5rem;
-    border: 1px solid rgb(244 227 200 / 0.4);
+    width: 3.6rem;
+    height: 3.6rem;
     border-radius: 50%;
-    background: rgb(42 28 34 / 0.35);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
     touch-action: none;
-  }
-
-  .knob {
-    width: 3.25rem;
-    height: 3.25rem;
-    border-radius: 50%;
-    background: rgb(240 179 118 / 0.6);
+    z-index: 12;
   }
 }
 
@@ -445,7 +512,7 @@ body,
   display: flex;
   flex-direction: column;
   width: min(23rem, calc(100vw - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right))));
-  max-height: calc(100dvh - var(--panel-top) - max(1rem, env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - var(--panel-top) - max(1rem, env(safe-area-inset-bottom)) - var(--dev-bottom-inset, 0px));
   padding: 0.5rem;
   border: 1px solid rgb(244 227 200 / 0.3);
   border-radius: 1rem;
@@ -647,4 +714,164 @@ body,
   .controls-panel {
     animation: none;
   }
+}
+
+/* Dev deploy only (VITE_DEV_SITE=1): clear the bottom Netlify badge/drawer. */
+:root {
+  --dev-bottom-inset: 0px;
+}
+html[data-dev-site="1"] {
+  --dev-bottom-inset: 64px;
+}
+
+/* Phase 15b: map zoom container & collision-hidden labels (buttons remain keyboard/SR reachable) */
+.map-board { overflow: hidden; }
+.map-board__zoom { position: relative; width: 100%; height: 100%; transform-origin: center center; transition: transform 140ms ease; }
+.map-place--label-hidden .map-place-label { opacity: 0; pointer-events: none; }
+.map-place--label-hidden:focus-visible .map-place-label, .map-place--label-hidden:hover .map-place-label { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .map-board__zoom { transition: none; } }
+
+.joystick.overdrive .knob { background: rgb(255 196 128 / 0.92); box-shadow: 0 0 12px rgb(255 180 100 / 0.65); }
+
+.controls-select-row { cursor: default; }
+.controls-select { background: rgb(255 255 255 / 0.08); color: inherit; border: 1px solid rgb(255 255 255 / 0.16); border-radius: 6px; padding: 0.25rem 0.5rem; font: inherit; font-size: 0.85rem; }
+
+/* Smooth subtle UI & map-jump transitions (respects prefers-reduced-motion) */
+.controls-panel, .map-dialog, .play-pads, .launch-progress, .launch-btn {
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+.launch-stage canvas { touch-action: none; }
+.teleport-veil {
+  position: fixed; inset: 0; background: #0c0d12; pointer-events: none; z-index: 40;
+  opacity: 0; transition: opacity 220ms ease;
+}
+.teleport-veil.is-active { opacity: 0.72; }
+@media (prefers-reduced-motion: reduce) {
+  .controls-panel, .map-dialog, .play-pads, .launch-progress, .launch-btn, .teleport-veil {
+    transition: none !important;
+  }
+}
+
+/* Self-hosted OFL Space Mono (400) used exclusively on the launch control */
+@font-face {
+  font-family: "Space Mono";
+  src: url("/fonts/SpaceMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+:root { --launch-tracking: 0.04em; }
+/* Global lowercase across all visible DOM UI */
+html, body, button, input, select, option, kbd, h1, h2, h3, th, td, span, a { text-transform: lowercase; }
+/* Let launch-screen drags pass straight through to the star canvas */
+.overlay--intro { pointer-events: none; }
+.launch-slot { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.launch-word {
+  font-family: "Space Mono", ui-monospace, monospace;
+  font-weight: 400;
+  font-size: clamp(1.35rem, 3.2vw, 1.85rem);
+  letter-spacing: var(--launch-tracking, 0.04em);
+  line-height: 1.2;
+  min-width: 44px; min-height: 44px;
+  padding: 0.55rem 1.25rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  text-transform: lowercase;
+}
+.launch-word--loading {
+  color: transparent;
+  background: linear-gradient(105deg, rgba(255,244,232,0.38) 32%, rgba(255,248,238,0.92) 50%, rgba(255,244,232,0.38) 68%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: launch-sweep 2.4s ease-in-out infinite;
+}
+.start-button.launch-word {
+  pointer-events: auto;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  color: #fff6ea;
+  cursor: pointer;
+  box-shadow: none;
+  text-shadow: 0 0 14px rgba(240, 179, 118, 0.55), 0 0 32px rgba(240, 179, 118, 0.25);
+  animation: launch-breathe 3.2s ease-in-out infinite;
+  transition: color 180ms ease, text-shadow 180ms ease, transform 140ms ease;
+}
+.start-button.launch-word:hover {
+  color: #ffffff;
+  text-shadow: 0 0 18px rgba(255, 210, 156, 0.9), 0 0 40px rgba(240, 179, 118, 0.45);
+}
+.start-button.launch-word:active { transform: scale(0.97); }
+.start-button.launch-word:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 5px;
+  box-shadow: 0 0 0 4px rgba(240, 179, 118, 0.55);
+}
+.launch-progress--done { opacity: 0; pointer-events: none; transition: opacity 260ms ease; }
+@keyframes launch-sweep { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@keyframes launch-breathe {
+  0%, 100% { text-shadow: 0 0 10px rgba(240, 179, 118, 0.42), 0 0 24px rgba(240, 179, 118, 0.18); }
+  50% { text-shadow: 0 0 20px rgba(255, 206, 148, 0.85), 0 0 42px rgba(240, 179, 118, 0.42); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .launch-word--loading { animation: none; background: none; color: rgba(255, 244, 232, 0.65); }
+  .start-button.launch-word { animation: none; text-shadow: 0 0 14px rgba(240, 179, 118, 0.6); }
+  .launch-progress--done { transition: none; }
+}
+
+.launch-word--kerned { letter-spacing: 0; }
+
+/* Invisible soft radial scrim behind launch text so even bright dragged stars keep >= 4.5:1 WCAG AA contrast */
+.launch-slot {
+  padding: 2.2rem 3.4rem;
+  background: radial-gradient(ellipse closest-side, rgba(16, 16, 20, 0.78) 0%, rgba(16, 16, 20, 0.45) 55%, rgba(16, 16, 20, 0) 100%);
+}
+.launch-word--loading {
+  background: linear-gradient(105deg, rgba(255,244,232,0.72) 32%, rgba(255,250,244,0.98) 50%, rgba(255,244,232,0.72) 68%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+/* Small top-left kerned Space Mono wordmark (beside .map-mini so zero collision), FLIP-gliding from center on launch */
+.city-wordmark {
+  position: fixed;
+  top: calc(max(1rem, env(safe-area-inset-top)) + 0.35rem);
+  left: calc(max(1rem, env(safe-area-inset-left)) + 6.35rem);
+  z-index: 15;
+  pointer-events: none;
+  user-select: none;
+  font-family: "Space Mono", ui-monospace, monospace;
+  font-weight: 400;
+  font-size: 0.98rem;
+  color: rgba(255, 246, 234, 0.88);
+  text-shadow: 0 0 10px rgba(240, 179, 118, 0.32);
+  transform-origin: left top;
+  transition: transform 1400ms cubic-bezier(0.22, 1, 0.36, 1), opacity 400ms ease, text-shadow 1200ms ease;
+}
+.city-wordmark--gliding {
+  transform: translate(calc(50vw - 50% - 7.35rem), calc(50vh - 50% - 1.35rem)) scale(1.6);
+  text-shadow: 0 0 18px rgba(240, 179, 118, 0.65);
+}
+.city-wordmark--docked { transform: translate(0, 0) scale(1); opacity: 0.9; }
+@media (prefers-reduced-motion: reduce) {
+  .city-wordmark { transition: opacity 200ms ease; }
+  .city-wordmark--gliding { transform: translate(0, 0) scale(1); }
+}
+
+/* Cover both directions of a realm change. */
+.realm-transition {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #120c16;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 350ms ease-out, visibility 0s linear 350ms;
+}
+.realm-transition.is-on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 280ms ease-in, visibility 0s;
 }

@@ -21,7 +21,7 @@ const keyTracker = createKeyTracker({ isMac: isMacPlatform(globalThis.navigator)
 export const input = {
   enabled: false,
   keys: keyTracker.actions, // actions held right now ("forward", "run", "ultra", ...)
-  stick: { x: 0, y: 0 }, // touch joystick, each axis -1..1
+  stick: { x: 0, y: 0, mag: 0 }, // touch joystick, each axis -1..1
   target: null,          // ground point from click/tap: { x, z }
   tapCadence: createTapCadence(), // recent ground clicks/taps, for click-to-walk speed
 };
@@ -68,6 +68,7 @@ export function resetInput() {
   keyTracker.clear();
   input.stick.x = 0;
   input.stick.y = 0;
+  input.stick.mag = 0;
   input.target = null;
   resetTapCadence(input.tapCadence);
 }
@@ -82,6 +83,20 @@ export function pollKeys(now) {
   keyTracker.prune(now);
 }
 
+let touchJumps = 0;
+export function queueTouchJump() {
+  if (input.enabled) touchJumps++;
+}
+export function consumeJump() {
+  if (!input.enabled) {
+    touchJumps = 0;
+    keyTracker.consumeJump();
+    return 0;
+  }
+  const n = keyTracker.consumeJump() + touchJumps;
+  touchJumps = 0;
+  return n;
+}
 export function consumeHop() {
   return keyTracker.consumeHop() && input.enabled;
 }

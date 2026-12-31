@@ -1,5 +1,43 @@
 import { resolveCircle } from "./collision.js";
 
+// ---------- Smooth frame-rate-independent arrow/key turning ----------
+// A quick tap gives a small, precise turn; holding ramps angular velocity smoothly over
+// ~0.28 s up to maxRate, and releasing eases back down to zero with no snap.
+export const TURN_TUNING = {
+  rampSeconds: 0.28,
+  releaseRate: 14,
+  minRate: 0.55, // rad/s at initial tap
+  maxRate: 2.35, // rad/s at full hold
+};
+
+export function createTurnState() {
+  return { hold: 0, dir: 0, vel: 0 };
+}
+
+/**
+ * Steps smooth turning for input direction `inDir` (-1 left, +1 right, 0 released).
+ * Returns the yaw delta (radians) to apply this frame. Frame-rate independent.
+ */
+export function stepTurn(turn, inDir, dt, { reducedMotion = false } = {}) {
+  const dir = Math.sign(inDir || 0);
+  if (dir !== 0) {
+    if (dir !== turn.dir) turn.hold = 0;
+    turn.dir = dir;
+    turn.hold = Math.min(TURN_TUNING.rampSeconds, turn.hold + dt);
+    const t = turn.hold / TURN_TUNING.rampSeconds;
+    // Smoothstep ease-in from gentle tap rate to full hold rate
+    const ease = t * t * (3 - 2 * t);
+    const targetVel = dir * (TURN_TUNING.minRate + (TURN_TUNING.maxRate - TURN_TUNING.minRate) * ease);
+    turn.vel = reducedMotion ? targetVel : turn.vel + (targetVel - turn.vel) * (1 - Math.exp(-16 * dt));
+  } else {
+    turn.hold = 0;
+    turn.dir = 0;
+    turn.vel = reducedMotion ? 0 : turn.vel * Math.exp(-TURN_TUNING.releaseRate * dt);
+    if (Math.abs(turn.vel) < 1e-4) turn.vel = 0;
+  }
+  return turn.vel * dt;
+}
+
 // Walk = walkSpeed, Shift = runSpeed, Cmd/Ctrl+Shift = runSpeed * ULTRA_MULTIPLIER.
 export const ULTRA_MULTIPLIER = 2.25;
 
@@ -72,6 +110,22 @@ export function stepTapSpeed(c, now, dt, walkFrac) {
 }
 
 /** Click-to-walk speed: the tap rhythm, unless Shift (jog) or Cmd/Ctrl+Shift (ultra) force more. */
+/** Smooth touch-joystick speed mapping: walk->run inside ring (mag <= 1), overdrive up to ultra/ride top speed beyond ring. */
+export function stickSpeedForMagnitude(mag, walkFrac, { runSpeed = 12, ultraSpeed = 36, rideSpeeds = null } = {}) {
+  if (mag <= 0.08) return 0;
+  const walk = rideSpeeds ? rideSpeeds[0] : walkFrac * runSpeed;
+  const run = rideSpeeds ? rideSpeeds[1] : runSpeed;
+  const ultra = rideSpeeds ? rideSpeeds[2] : ultraSpeed;
+  if (mag <= 1) {
+    const u = Math.max(0, Math.min(1, (mag - 0.5) / 0.5));
+    const s = u * u * (3 - 2 * u);
+    return walk + (run - walk) * s;
+  }
+  const t = Math.max(0, Math.min(1, (mag - 1) / 2.2));
+  const s = t * t * (3 - 2 * t);
+  return run + (ultra - run) * s;
+}
+
 export function clickWalkFraction(tapFrac, keys, walkFrac) {
   return Math.max(tapFrac, keySpeedFraction(keys, walkFrac));
 }
@@ -81,13 +135,28 @@ export function clickWalkFraction(tapFrac, keys, walkFrac) {
  * check, circle collision and the bounds clamp; ground.groundY follows the floor in
  * between so stairs taken at speed behave like stairs taken slowly.
  */
-export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radius, stepHeight, bounds, maxStep = MAX_SUBSTEP }) {
-  const n = Math.max(1, Math.ceil(Math.hypot(sx, sz) / maxStep));
+export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radius, stepHeight, bounds, airborne = false, maxStep = MAX_SUBSTEP }) {
+  if (!Number.isFinite(sx) || !Number.isFinite(sz) || !Number.isFinite(p.x) || !Number.isFinite(p.z)) {
+    if (!Number.isFinite(p.x)) p.x = 0;
+    if (!Number.isFinite(p.z)) p.z = 0;
+    return;
+  }
+  const dist = Math.hypot(sx, sz);
+  // Cap substeps so a huge or infinite step cannot freeze the frame.
+  const n = Math.min(240, Math.max(1, Math.ceil(dist / maxStep)));
   const dx = sx / n;
   const dz = sz / n;
   for (let i = 0; i < n; i++) {
-    if (Math.abs(groundAt(p.x + dx, p.z) - ground.groundY) <= stepHeight) p.x += dx;
-    if (Math.abs(groundAt(p.x, p.z + dz) - ground.groundY) <= stepHeight) p.z += dz;
+    if (airborne) {
+      p.x += dx;
+      p.z += dz;
+    } else {
+      // Allow stepping up by <= stepHeight, or stepping off a ledge (downward drop triggers fall).
+      const gx = groundAt(p.x + dx, p.z);
+      if (gx - ground.groundY <= stepHeight) p.x += dx;
+      const gz = groundAt(p.x, p.z + dz);
+      if (gz - ground.groundY <= stepHeight) p.z += dz;
+    }
     resolveCircle(p, radius, colliders, stepHeight);
     // `bounds` is a radius, or a function that clamps p (and the body radius) inside a shape.
     if (typeof bounds === "function") {
@@ -104,6 +173,52 @@ export function moveWithSubsteps(p, ground, sx, sz, { groundAt, colliders, radiu
       if (Math.abs(g - ground.groundY) <= stepHeight + 0.05) ground.groundY = g;
     }
   }
+}
+
+// ---------- Multi-jump & rooftop landing physics (Spacebar, no fall damage) ----------
+export const JUMP_VY = 7.6;
+export const JUMP_GRAVITY = 13.5;
+
+export function createJump() {
+  return { air: false, vy: 0, carryX: 0, carryZ: 0, boosts: 0 };
+}
+
+/**
+ * Triggers an initial jump or an unlimited mid-air boost (like the 2022 OriginWorld box).
+ * Returns the new vertical velocity.
+ */
+export function triggerJump(jump, vx = 0, vz = 0, { vy = JUMP_VY } = {}) {
+  jump.vy = jump.air ? Math.max(jump.vy, 0) * 0.45 + vy : vy;
+  jump.air = true;
+  jump.carryX = vx;
+  jump.carryZ = vz;
+  jump.boosts += 1;
+  return jump.vy;
+}
+
+/**
+ * Steps world-space vertical jump/fall physics against the live support floor height.
+ * Soft landing from any height: zero damage, returns { y, landed, impactSpeed }.
+ */
+export function stepJump(jump, y, floorY, dt, { gravity = JUMP_GRAVITY } = {}) {
+  if (!jump.air) {
+    if (floorY < y - 0.35) {
+      jump.air = true;
+      jump.vy = 0;
+    } else {
+      return { y: floorY, landed: false, impactSpeed: 0 };
+    }
+  }
+  jump.vy -= gravity * dt;
+  const nextY = y + jump.vy * dt;
+  if (jump.vy <= 0 && nextY <= floorY) {
+    const impactSpeed = Math.abs(jump.vy);
+    jump.air = false;
+    jump.vy = 0;
+    jump.boosts = 0;
+    return { y: floorY, landed: true, impactSpeed };
+  }
+  return { y: nextY, landed: false, impactSpeed: 0 };
 }
 
 // ---------- Hop: a small visual arc above the ground position ----------

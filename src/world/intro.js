@@ -50,12 +50,18 @@ export function introProgress() {
 }
 
 // Called after the frame is drawn: the landing frame is drawn at exactly t = 1 first.
+let introDoneListener = null;
+export function onIntroDone(callback) {
+  introDoneListener = callback;
+}
+
 export function finishIntro() {
   if (intro.phase !== "flight" || intro.elapsed < intro.duration) return false;
   intro.phase = "done";
   const done = intro.onDone;
   intro.onDone = null;
   done?.();
+  introDoneListener?.();
   return true;
 }
 

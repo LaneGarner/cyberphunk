@@ -1,20 +1,27 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { input, pollKeys, consumeHop, disarmHop } from "./input.js";
-import { clearOrbit, CAMERA_MIN_GAP } from "./cameraClearance.js";
+import { input, pollKeys, consumeJump, disarmHop, queueTouchJump } from "./input.js";
+import { hitsFigureTap } from "./tapJump.js";
+import { boxAt, springArmTarget, stepSpringArm, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
 import {
   keySpeedFraction,
   moveWithSubsteps,
   hopPhysics,
   createHop,
-  startHop,
-  stepHop,
+  createJump,
+  createTurnState,
+  stepTurn,
+  triggerJump,
+  stepJump,
+  JUMP_VY,
+  JUMP_GRAVITY,
   stepSquash,
   wheelZoomLog,
   recordTap,
   stepTapSpeed,
   clickWalkFraction,
+  stickSpeedForMagnitude,
 } from "./motion.js";
 import { intro, introProgress, flightCamera, FLIGHT_START } from "./intro.js";
 import {
@@ -28,14 +35,20 @@ import {
   facingForYaw,
   moveVector,
   prefersFirstPerson,
+  prefersFollowCamera,
+  stepFollowYaw,
   reportZoomLimits,
   stepViewBlend,
   zoomHold,
   zoomStep,
+  effectiveMaxPitch,
+  cameraClipPlanes,
 } from "./view.js";
 import { cameraConfig, playerConfig } from "../config.js";
 import { RETIRED_PLACES, PLACE_REDIRECTS } from "../places.js";
 import { clampToPaddleWater } from "./rides.js";
+import { supportHeightAt, sweepVertical } from "./collision.js";
+import { waterAt, swimPose } from "./swim.js";
 
 const clamp = THREE.MathUtils.clamp;
 
@@ -115,13 +128,23 @@ export function usePlayerRig({
   maxPitch = cameraConfig.maxPitch,
   allowUnderground = false,
   ignoreSavedView = false,
+  ignoreCameraBox = null,
+  onTeleport,
+  active = true,
   onTap,
 }) {
   const { camera, gl, size } = useThree();
   const figure = useRef();
   const marker = useRef();
+  const onTeleportRef = useRef(onTeleport);
+  onTeleportRef.current = onTeleport;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const onTapRef = useRef(onTap);
   onTapRef.current = onTap;
+  const ignoreCameraBoxRef = useRef(ignoreCameraBox);
+  ignoreCameraBoxRef.current = ignoreCameraBox;
+  const draggingRef = useRef(false);
 
   const state = useMemo(() => {
     const y = groundAt(start[0], start[1]);
@@ -143,6 +166,8 @@ export function usePlayerRig({
       vx: 0,
       vz: 0,
       hop: createHop(),
+      jump: createJump(),
+      turn: createTurnState(),
       shot: null,
       look: DEFAULT_LOOK,
       tLook: DEFAULT_LOOK,
@@ -196,13 +221,16 @@ export function usePlayerRig({
 
     const tap = (e) => {
       const rect = dom.getBoundingClientRect();
+      if (!wantsFirstPerson() && hitsFigureTap({ clientX: e.clientX, clientY: e.clientY, rect, camera, pos: state.pos, pointerType: e.pointerType })) {
+        queueTouchJump();
+        return;
+      }
       scratch.ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       scratch.raycaster.setFromCamera(scratch.ndc, camera);
       if (onTapRef.current?.(scratch.raycaster)) return;
       scratch.plane.constant = -state.groundY;
       if (scratch.raycaster.ray.intersectPlane(scratch.plane, scratch.hit)) {
         input.target = { x: scratch.hit.x, z: scratch.hit.z };
-        // Mouse clicks and touch taps share this path, so both set the same rhythm.
         recordTap(input.tapCadence, performance.now() / 1000);
       }
     };
@@ -222,6 +250,7 @@ export function usePlayerRig({
       if (!drag) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > cameraConfig.dragThresholdPx) {
         drag.moved = true;
+        draggingRef.current = true;
       }
       if (drag.moved && wantsFirstPerson()) {
         // Look around: same heading direction as the orbit, dragging down looks down.
@@ -229,7 +258,7 @@ export function usePlayerRig({
         state.tLook = clampLook(state.tLook - (e.clientY - drag.ly) * 0.0045);
       } else if (drag.moved) {
         state.tYaw -= (e.clientX - drag.lx) * 0.0065;
-        state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, minPitch, maxPitch);
+        state.tPitch = clamp(state.tPitch + (e.clientY - drag.ly) * 0.005, minPitch, effectiveMaxPitch(state.tDist, maxPitch));
       }
       drag.lx = e.clientX;
       drag.ly = e.clientY;
@@ -250,13 +279,14 @@ export function usePlayerRig({
       if (pointers.size < 2) pinch = null;
       if (pointers.size === 0) {
         drag = null;
+        draggingRef.current = false;
         stopListening();
       }
       if (wasTap) tap(e);
     };
 
     const onDown = (e) => {
-      if (!input.enabled) return;
+      if (!input.enabled || !activeRef.current) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) {
@@ -277,6 +307,7 @@ export function usePlayerRig({
     // Trackpad, pinch (ctrlKey) and mouse wheel all zoom by a percentage of the distance.
     // Always swallowed, so the page never scrolls or zooms, even in first person.
     const onWheel = (e) => {
+      if (!activeRef.current) return;
       e.preventDefault();
       if (!input.enabled) return;
       disarmHop();
@@ -313,10 +344,12 @@ export function usePlayerRig({
         saveViewRef.current();
       },
       teleport(x, z, y) {
+        onTeleportRef.current?.(x, z);
         const gy = typeof y === "number" ? y : groundAt(x, z);
         state.pos.set(x, gy, z);
         state.groundY = state.pos.y;
         state.hop = createHop();
+        state.jump = createJump();
         state.look = state.tLook = DEFAULT_LOOK;
         input.target = null;
       },
@@ -369,13 +402,16 @@ export function usePlayerRig({
   const squashBody = useRef(null);
 
   useFrame((_, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.05);
+    if (!activeRef.current) return;
+    const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 1 / 240), 0.05) : 1 / 60;
     const p = state.pos;
     const k = input.keys;
     const shot = state.shot;
     const hop = state.hop;
+    const jump = state.jump;
     let vx = 0;
     let vz = 0;
+    let movingBack = false;
 
     const firstPerson = wantsFirstPerson();
 
@@ -394,19 +430,39 @@ export function usePlayerRig({
       let speedFrac = 0;
       if (k.has("forward")) inZ -= 1;
       if (k.has("back")) inZ += 1;
-      if (k.has("left")) inX -= 1;
-      if (k.has("right")) inX += 1;
+      const keyTurn = (k.has("right") ? 1 : 0) - (k.has("left") ? 1 : 0);
+      // In follow-camera mode, Left/Right smoothly steer yaw & heading instead of snapping 90°.
+      const steerTurn = !firstPerson && prefersFollowCamera() && keyTurn !== 0;
+      const dYaw = stepTurn(state.turn, !firstPerson && prefersFollowCamera() ? keyTurn : 0, dt, { reducedMotion });
+      if (dYaw !== 0) {
+        state.tYaw -= dYaw;
+        state.yaw -= dYaw * (reducedMotion ? 1 : 0.65);
+      }
+      if (!steerTurn) {
+        if (k.has("left")) inX -= 1;
+        if (k.has("right")) inX += 1;
+      } else if (inZ === 0) {
+        // Turning in place with Left/Right still gently turns the figure to face the new heading.
+        state.facing += wrapAngle(facingForYaw(state.tYaw) - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 8));
+      }
       if (inX !== 0 || inZ !== 0) speedFrac = keySpeedFraction(k, walkFrac);
+      movingBack = inZ > 0 && Math.abs(inX) < 0.05 && keyTurn === 0;
 
-      const stickLen = Math.min(1, Math.hypot(input.stick.x, input.stick.y));
-      if (speedFrac === 0 && stickLen > 0.08) {
+      const stickMag = input.stick.mag || Math.hypot(input.stick.x, input.stick.y);
+      let stickActive = false;
+      if (speedFrac === 0 && stickMag > 0.08) {
         inX = input.stick.x;
         inZ = input.stick.y;
-        speedFrac = walkFrac + (1 - walkFrac) * Math.max(0, (stickLen - 0.5) / 0.5);
+        stickActive = true;
+        speedFrac = stickSpeedForMagnitude(stickMag, walkFrac, { runSpeed, ultraSpeed: playerConfig.ultraSpeed ?? 36 }) / runSpeed;
       }
 
       const rideSpec = rides?.activeSpec ?? null;
-      if (consumeHop() && (!rideSpec || rideSpec.hopEnabled)) startHop(hop, hopPhys.speed, state.vx, state.vz);
+      const jumpCount = consumeJump();
+      if (jumpCount > 0 && !rideSpec) {
+        if (state.inWater) p.y = Math.max(p.y, state.inWater.surfaceY + 0.15);
+        for (let ji = 0; ji < jumpCount; ji++) triggerJump(jump, state.vx, state.vz, { vy: JUMP_VY });
+      }
 
       let dx = 0;
       let dz = 0;
@@ -437,17 +493,19 @@ export function usePlayerRig({
       let sz = 0;
       let step = 0;
       if (len > 0) {
+        const waterScale = state.inWater ? (state.inWater.mode === "swim" ? (k.has("run") ? 0.84 : 0.58) : 0.78) : 1;
         const activeSpeed = rideSpec
-          ? (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0])
-          : speedFrac * runSpeed;
+          ? (stickActive
+              ? stickSpeedForMagnitude(stickMag, walkFrac, { rideSpeeds: rideSpec.speeds })
+              : (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0]))
+          : speedFrac * runSpeed * waterScale;
         step = activeSpeed * dt;
         if (fromTarget) step = Math.min(step, len);
         sx = (dx / len) * step;
         sz = (dz / len) * step;
-      } else if (hop.air) {
-        // Airborne with no input: keep the takeoff momentum.
-        sx = hop.carryX * dt;
-        sz = hop.carryZ * dt;
+      } else if (jump.air) {
+        sx = jump.carryX * dt;
+        sz = jump.carryZ * dt;
       }
 
       if (sx !== 0 || sz !== 0) {
@@ -464,13 +522,20 @@ export function usePlayerRig({
             radius: playerConfig.radius * scale * 0.7,
             stepHeight: playerConfig.stepHeight,
             bounds,
+            airborne: jump.air,
           });
         }
         vx = (p.x - x0) / dt;
         vz = (p.z - z0) / dt;
-        if (hop.air) {
-          hop.carryX = vx;
-          hop.carryZ = vz;
+        if (!Number.isFinite(vx)) vx = 0;
+        if (!Number.isFinite(vz)) vz = 0;
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) {
+          p.x = Number.isFinite(x0) ? x0 : 0;
+          p.z = Number.isFinite(z0) ? z0 : 0;
+        }
+        if (jump.air) {
+          jump.carryX = vx;
+          jump.carryZ = vz;
         }
         if (fromTarget && (step >= len || Math.hypot(vx, vz) < 0.2 * speedFrac * runSpeed)) input.target = null;
       }
@@ -479,20 +544,63 @@ export function usePlayerRig({
     state.vz = vz;
 
     let landed = false;
+    const rideSpecNow = rides?.activeSpec ?? null;
+    const colRadius = playerConfig.radius * scale * 0.7;
     if (shot) {
       if (hop.air || hop.squash) state.hop = createHop();
-    } else {
-      landed = stepHop(hop, dt, hopPhys.gravity);
-    }
-
-    const rideSpecNow = rides?.activeSpec ?? null;
-    if (rideSpecNow?.waterOnly) {
-      state.groundY = rideSpecNow.deckY;
-    } else {
+      if (jump.air) state.jump = createJump();
       const g = groundAt(p.x, p.z);
-      if (Math.abs(g - state.groundY) <= playerConfig.stepHeight + 0.05) state.groundY = g;
+      state.groundY = g;
+      p.y = g;
+    } else if (rideSpecNow?.waterOnly) {
+      state.jump = createJump();
+      state.groundY = rideSpecNow.deckY;
+      p.y += (state.groundY - p.y) * Math.min(1, dt * 14);
+    } else {
+      const baseG = groundAt(p.x, p.z);
+      const floorY = supportHeightAt(p.x, p.z, p.y, baseG, colliders, colRadius);
+      const wVol = waterAt(p.x, p.y, p.z);
+      state.inWater = wVol;
+      if (wVol && !jump.air) {
+        const sp = swimPose(wVol, performance.now() / 1000, { running: input.keys.has("run"), reducedMotion });
+        state.groundY = sp.y;
+        p.y += (sp.y - p.y) * Math.min(1, dt * 10);
+      } else {
+        const prevY = p.y;
+        const res = stepJump(jump, p.y, floorY, dt, { gravity: JUMP_GRAVITY });
+        landed = res.landed;
+        if (jump.air || res.landed) {
+          const swept = sweepVertical(p.x, p.z, prevY, res.y, colliders, colRadius);
+          if (swept.landed && res.y <= swept.y + 0.02) {
+            res.y = swept.y;
+            res.landed = true;
+            jump.air = false;
+            jump.vy = 0;
+            landed = true;
+          } else if (swept.hitCeiling) {
+            res.y = swept.y;
+            jump.vy = Math.min(jump.vy, 0);
+          }
+        }
+        if (!jump.air && landed) {
+          p.y = res.y;
+          state.groundY = res.y;
+        } else if (jump.air) {
+          p.y = res.y;
+          state.groundY = floorY;
+          if (wVol && jump.vy < 0 && p.y <= wVol.surfaceY) {
+            jump.air = false;
+            jump.vy = 0;
+            jump.boosts = 0;
+          }
+        } else {
+          state.groundY = floorY;
+          p.y += (state.groundY - p.y) * Math.min(1, dt * 18);
+        }
+      }
+      hop.air = jump.air;
+      hop.vy = jump.vy;
     }
-    p.y += (state.groundY - p.y) * Math.min(1, dt * 14);
 
     const moving = Math.hypot(vx, vz);
     state.speed += (moving - state.speed) * Math.min(1, dt * 6);
@@ -500,8 +608,9 @@ export function usePlayerRig({
       const spec = rides.activeSpec;
       const prevFacing = state._prevRideFacing ?? state.facing;
       let df = state.facing - prevFacing;
-      while (df > Math.PI) df -= Math.PI * 2;
-      while (df < -Math.PI) df += Math.PI * 2;
+      if (!Number.isFinite(df)) df = 0;
+      for (let wi = 0; wi < 8 && df > Math.PI; wi++) df -= Math.PI * 2;
+      for (let wi = 0; wi < 8 && df < -Math.PI; wi++) df += Math.PI * 2;
       state._prevRideFacing = state.facing;
       const targetLean = spec?.leanMax ? Math.max(-spec.leanMax, Math.min(spec.leanMax, -df * 6)) : 0;
       state._rideLean = (state._rideLean ?? 0) + (targetLean - (state._rideLean ?? 0)) * Math.min(1, dt * 8);
@@ -511,7 +620,15 @@ export function usePlayerRig({
     // to come back to in third person).
     const wantFacing = firstPerson ? facingForYaw(state.yaw) : moving > 0.2 ? Math.atan2(vx, vz) : null;
     if (wantFacing !== null) {
-      state.facing += wrapAngle(wantFacing - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 12));
+      state.facing += wrapAngle(wantFacing - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 8));
+    }
+    if (!shot && !firstPerson && input.enabled && intro.phase === "done" && moving > 0.25 && prefersFollowCamera()) {
+      state.tYaw = stepFollowYaw(state.tYaw, state.facing, dt, {
+        active: true,
+        dragging: draggingRef.current,
+        movingBack,
+        reducedMotion,
+      });
     }
 
     if (figure.current) {
@@ -554,27 +671,52 @@ export function usePlayerRig({
     const dist = flight ? flight.dist : state.dist;
 
     const portrait = size.width / size.height < 0.9;
-    const wide = wideLift ? clamp((state.dist - 20) / (maxDistance - 20), 0, 1) : 0;
+    const farFade = 1 - clamp((state.dist - 160) / 140, 0, 1);
+    const wide = wideLift ? clamp((state.dist - 20) / 105, 0, 1) * farFade : 0;
     const headY = p.y + 1.2 * scale;
     const want = Math.max(CAMERA_MIN_GAP, dist * (portrait ? 1.18 : 1));
-    // Buildings between camera and figure are left alone (the figure just goes out of
-    // sight); only a camera that would sit inside a building eases out of it.
-    const clear = clearOrbit({ head: [p.x, headY, p.z], yaw, pitch, dist: want, boxes: cameraColliders, maxPitch, prev: state.clear });
-    state.clear = clear;
-    const ease = (cur, target) => (reducedMotion ? target : cur + (target - cur) * Math.min(1, dt * (Math.abs(target) > Math.abs(cur) ? 10 : 4)));
-    state.clearDist = ease(state.clearDist ?? 0, clear.dist - want);
-    state.clearPitch = ease(state.clearPitch ?? 0, clear.pitch - pitch);
-    const camDist = Math.max(CAMERA_MIN_GAP, want + state.clearDist);
-    const camPitch = pitch + state.clearPitch;
-    const cp = Math.cos(camPitch);
+    const cp = Math.cos(pitch);
     const dirX = Math.sin(yaw) * cp;
-    const dirY = Math.sin(camPitch);
+    const dirY = Math.sin(pitch);
     const dirZ = Math.cos(yaw) * cp;
+    const farOut = want > 140;
+    let camDist;
+    if (farOut) {
+      // Far above the city: drop spring-arm and height clamps so the island floats cleanly.
+      camDist = want;
+      state.armTarget = want;
+      state.armDist = want;
+    } else {
+      const head = [p.x, headY, p.z];
+      const dir = [dirX, dirY, dirZ];
+      const arm = springArmTarget({
+        head,
+        dir,
+        want,
+        boxes: cameraColliders,
+        minGap: SPRING_MIN_GAP,
+        prevTarget: state.armTarget ?? null,
+        ignoreBox: ignoreCameraBoxRef.current,
+      });
+      state.armTarget = arm.dist;
+      camDist = stepSpringArm(state.armDist ?? want, arm.dist, dt, { reducedMotion });
+      const cx = p.x + dirX * camDist;
+      const cy = allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer);
+      const cz = p.z + dirZ * camDist;
+      const insideBox = boxAt(cx, cy, cz, cameraColliders);
+      if (insideBox && !(ignoreCameraBoxRef.current && ignoreCameraBoxRef.current(insideBox))) {
+        camDist = Math.min(camDist, arm.dist);
+      }
+      state.armDist = camDist;
+    }
 
+    const clips = cameraClipPlanes(camDist, cameraConfig.far);
+    camera.near = clips.near;
+    camera.far = clips.far;
     camera.fov = portrait ? 54 : 44;
     camera.position.set(
       p.x + dirX * camDist,
-      allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer),
+      allowUnderground || farOut ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer),
       p.z + dirZ * camDist
     );
     // Zoomed out, look a little ahead and up so the skyline frames the plaza.

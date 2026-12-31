@@ -6,20 +6,27 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
+import { getCityWorld, disposeObject, buildingAABBs, playerColliders, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors, VINYL_RADIUS, VINYL_TOP } from "./city.js";
+import { carryOnPlatform, carryTarget, platformDt } from "./movingPlatform.js";
+import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
+import { createQualityScaler } from "./qualityScaler.js";
+import { cappedPixelRatio, isCoarsePointer, shadowExtentForDistance } from "./frameBudget.js";
+import { stepTrainBoarding, trainStateAt } from "./loopTrain.js";
+import { CLEAR_WEATHER, WEATHER_REFRESH_MS, fetchLiveWeather, subscribeEnvSettings, weatherVisuals } from "./weather.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
 import { envSignature } from "../skyClock.js";
 import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
 import { createElevatorController } from "./rooftopPool.js";
 import { cityRides } from "./rides.js";
-import { buildPaddleboardMesh } from "./waterway.js";
+import { buildPaddleboardMesh, sharedWaterUniforms } from "./waterway.js";
 import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
-import { triggerPlayHit } from "../audio/engine.js";
+import { createSpaceInteractions } from "./spaceInteractions.js";
+import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes } from "../audio/engine.js";
 import { setPlayKeyIntercept, resetInput, registerEscape } from "./input.js";
 import { registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
@@ -27,12 +34,13 @@ import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
+import { prefersFollowCamera, prefersFirstPerson } from "./view.js";
 import { intro } from "./intro.js";
-import { turntable, vinylPortal, originMonument, spaces, palette , stages, stageBand } from "../config.js";
+import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageBand, playerConfig } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
 import { placeAt, createPlaceTracker, isInside } from "../places.js";
 import { smoothstep } from "../mix.js";
-import { listener } from "../audio/engine.js";
+import { listener, loadDestinationAudio } from "../audio/engine.js";
 
 const noRaycast = () => null;
 const heading = new THREE.Vector3();
@@ -84,9 +92,22 @@ export const CITY_SHOTS = {
   bass: { player: [33, -12], facing: Math.PI, cam: { pos: [24, 9, -6], target: [25.6, 3, -21], fov: 42 } },
   "underground-club": placedShot("underground-club", { player: [-52, -47], facing: Math.PI, cam: { pos: [-52, 15.5, -33.5], target: [-52, 0.4, -50.5], fov: 52 } }),
   "elevated-train-platform": placedShot("elevated-train-platform", { player: [56, -4], facing: Math.PI / 2, cam: { pos: [33, 17, -27], target: [56, 4.5, -1], fov: 46 } }),
-  "rain-soaked-plaza": placedShot("rain-soaked-plaza", { player: [0, -43], facing: Math.PI, cam: { pos: [0, 14.5, -39.5], target: [0, 1.2, -54], fov: 58 } }),
   "pier-lighthouse": placedShot("pier-lighthouse", { player: [-24, 44], facing: 0, cam: { pos: [-24, 7, 34.2], target: [-24, 6, 58], fov: 56 } }),
-  "pawn-shop": placedShot("pawn-shop", { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } }),
+  "music-store": placedShot("music-store", { player: [52, -48], facing: Math.PI, cam: { pos: [52, 14.5, -32.5], target: [52, 0.4, -50.5], fov: 52 } }),
+  "stages-top": { player: [0, 11.5], facing: Math.PI, cam: { pos: [0, 88, 0.01], target: [0, 0, 0], fov: 52 } },
+  "stages-eye": { player: [0, 8], facing: 0, cam: { pos: [0, 5.2, 6], target: [16, 2.5, -14], fov: 56 } },
+  "park-west": { player: [-24, 68], facing: 0, cam: { pos: [-34, 14, 58], target: [-19.5, 1.5, 74], fov: 52 } },
+  "park-east": { player: [20, 74], facing: 0, cam: { pos: [12, 15, 86], target: [27, 1.5, 66], fov: 52 } },
+  "fountain-south": { player: [0, 42], facing: 0, cam: { pos: [10, 7, 39], target: [0, 1.8, 48], fov: 50 } },
+  court: { player: [24, 66], facing: Math.PI / 2, cam: { pos: [16, 11, 74], target: [30, 1.8, 64], fov: 50 } },
+  backstage: { player: [0, -57.6], facing: Math.PI, cam: { pos: [0, 12, -50], target: [0, 1.8, -80], fov: 54 } },
+  creek: { player: [-136, 0], facing: -Math.PI / 2, cam: { pos: [-126, 12, 14], target: [-142, 0.8, -4], fov: 52 } },
+  paddleboard: { player: [-134, -128], facing: Math.PI, cam: { pos: [-124, 9, -122], target: [-138, 0.8, -135], fov: 50 } },
+  scooter: { player: [134, -98], facing: Math.PI / 2, cam: { pos: [127, 5, -92], target: [137.4, 1.0, -98], fov: 46 } },
+  ebike: { player: [-96, 96], facing: -Math.PI / 2, cam: { pos: [-89, 5, 90], target: [-99.4, 1.0, 96], fov: 46 } },
+  elevator: { player: [115, 82], facing: Math.PI, cam: { pos: [122, 6, 86], target: [115, 2.2, 76], fov: 50 } },
+  "train-street": { player: [84, 24], facing: Math.PI / 2, cam: { pos: [80, 6, 26], target: [100, 8.5, 6], fov: 52 } },
+  "train-aboard": { player: [100, 2], facing: 0, cam: { pos: [100, 9.8, -8], target: [100, 8.5, 18], fov: 58 } },
   "figure-front": figureCam(0),
   "figure-side": figureCam(Math.PI / 2),
   "figure-threequarter": figureCam(Math.PI / 4),
@@ -226,7 +247,7 @@ export function SunsetEnv({ intensity = 1, sky = null }) {
   return null;
 }
 
-export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
+export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95, enabledRef = null, activeRef = null }) {
   const { gl, scene, camera, size } = useThree();
   const passes = useMemo(() => {
     const composer = new EffectComposer(gl);
@@ -252,21 +273,137 @@ export function BloomPost({ strength = 0.34, radius = 0.5, threshold = 0.95 }) {
   useEffect(() => {
     passes.composer.setSize(size.width, size.height);
   }, [passes, size]);
+  // Warm bloom shaders offscreen while the launch screen is still up.
+  useEffect(() => {
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled || intro.phase !== "pre") return;
+      const prev = gl.getRenderTarget();
+      const rt = new THREE.WebGLRenderTarget(8, 8);
+      try {
+        passes.composer.renderToScreen = false;
+        gl.setRenderTarget(rt);
+        passes.composer.render();
+      } catch {}
+      passes.composer.renderToScreen = true;
+      gl.setRenderTarget(prev);
+      rt.dispose();
+    };
+    const id = window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 600 }) : setTimeout(warm, 120);
+    return () => {
+      cancelled = true;
+      if (window.cancelIdleCallback) window.cancelIdleCallback(id);
+      else clearTimeout(id);
+    };
+  }, [gl, passes]);
   // Before Launch only the intro star field is drawn (IntroSky); the city stays hidden.
   useFrame(() => {
-    if (intro.phase !== "pre") passes.composer.render();
+    if (intro.phase === "pre") return;
+    if (activeRef && !activeRef.current) {
+      // This callback disables R3F's automatic render, so draw the other realm here.
+      gl.render(scene, camera);
+      return;
+    }
+    if (enabledRef && !enabledRef.current) {
+      gl.render(scene, camera);
+      return;
+    }
+    passes.composer.render();
   }, 1);
   return null;
 }
 
+const VINYL_PLATFORM = { x: 0, y: VINYL_TOP, z: 0, radius: VINYL_RADIUS };
 const DECK_VIEW = { minX: STATION.deck.minX - 0.3, maxX: STATION.deck.maxX + 0.3, minZ: STATION.deck.minZ - 0.3, maxZ: STATION.deck.maxZ + 0.3 };
 
 function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, dt * rate);
 }
 
-export default function CityScene({ reducedMotion, paused, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, rigRef }) {
-  const world = useMemo(() => buildCityWorld(), []);
+const _sunDir = new THREE.Vector3();
+
+
+// Tiny props cast shadows that are not visible, but they still cost a shadow draw.
+// Keep shadows on anything large enough to read on the ground.
+function limitSmallShadowCasters(root, minRadius = 0.35) {
+  const sphere = new THREE.Sphere();
+  let kept = 0;
+  let dropped = 0;
+  root.traverse((obj) => {
+    if (!obj.castShadow || !(obj.isMesh || obj.isInstancedMesh)) return;
+    const geo = obj.geometry;
+    if (!geo) return;
+    if (!geo.boundingSphere) geo.computeBoundingSphere();
+    if (!geo.boundingSphere) return;
+    sphere.copy(geo.boundingSphere).applyMatrix4(obj.matrixWorld);
+    let radius = sphere.radius;
+    if (obj.isInstancedMesh && obj.instanceMatrix) {
+      const m = new THREE.Matrix4();
+      const inst = new THREE.Sphere();
+      let maxR = 0;
+      for (let i = 0; i < obj.count; i++) {
+        obj.getMatrixAt(i, m);
+        inst.copy(geo.boundingSphere).applyMatrix4(m).applyMatrix4(obj.matrixWorld);
+        if (inst.radius > maxR) maxR = inst.radius;
+      }
+      radius = maxR || radius;
+    }
+    if (radius < minRadius) {
+      obj.castShadow = false;
+      dropped++;
+    } else kept++;
+  });
+  return { kept, dropped };
+}
+
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onReady, rigRef }) {
+  const world = useMemo(() => getCityWorld(), []);
+  const qualityScaler = useMemo(() => createQualityScaler(), []);
+  const bloomEnabledRef = useRef(true)
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const weatherRef = useRef(weatherVisuals(CLEAR_WEATHER));
+  const trainRidingRef = useRef(false);
+  const trainClockRef = useRef(0);
+  const trainAudioStationRef = useRef(null);
+  const lightningRef = useRef(0);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      if (intro.phase !== "done") return;
+      fetchLiveWeather({ search: window.location.search }).then((w) => { if (alive) weatherRef.current = weatherVisuals(w); });
+    };
+    load();
+    const wait = setInterval(() => {
+      if (intro.phase === "done") {
+        clearInterval(wait);
+        load();
+      }
+    }, 250);
+    const off = subscribeEnvSettings(load);
+    const id = setInterval(load, WEATHER_REFRESH_MS);
+    return () => { alive = false; off(); clearInterval(id); clearInterval(wait); };
+  }, []);
+  const precip = useMemo(() => {
+    const N = 720;
+    const pos = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 90;
+      pos[i * 3 + 1] = Math.random() * 28;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: "#cfe6f8", size: 0.24, transparent: true, opacity: 0, depthWrite: false });
+    const pts = new THREE.Points(geo, mat);
+    pts.name = "weather-precip";
+    pts.frustumCulled = false;
+    return { pts, geo, mat, pos, N };
+  }, []);
+  useEffect(() => () => { precip.geo.dispose(); precip.mat.dispose(); }, [precip]);
+  useEffect(() => {
+    onReady?.();
+  }, [world, onReady]);
   const elevator = useMemo(() => createElevatorController(), []);
   const rideMeshes = useMemo(() => {
     const grp = new THREE.Group();
@@ -286,7 +423,8 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const bballVis = useMemo(() => buildBasketballVisuals(), []);
   const lastBallHeldRef = useRef(false);
   const lastPlayPromptRef = useRef(null);
-  const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayHit(id, pad), onStateChange: (st) => onPlayState?.(st) }), []);
+  const playMode = useMemo(() => createPlayModeController({ onTrigger: (id, pad) => triggerPlayDown(id, pad), onRelease: (id, pad) => triggerPlayUp(id, pad), onReleaseAll: () => releaseAllPlayNotes(), onStateChange: (st) => onPlayState?.(st) }), []);
+  const spaceInteractions = useMemo(() => createSpaceInteractions(), []);
   const fadeElRef = useRef(null);
   useEffect(() => {
     const el = document.createElement("div");
@@ -299,7 +437,12 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     fadeElRef.current = el;
     return () => { el.remove(); fadeElRef.current = null; };
   }, []);
-  useEffect(() => () => disposeObject(world.root), [world]);
+  useEffect(() => {
+    world.root.updateMatrixWorld(true);
+    limitSmallShadowCasters(world.root);
+    // Do not dispose the city when leaving for the hidden world or origin room.
+    return undefined;
+  }, [world]);
 
   // Time-of-day sky from the visitor's clock (?time=HH:MM pins it for testing). Lights,
   // fog, sky and night glow update in place about once a minute; the env map re-renders
@@ -394,8 +537,82 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     return space?.spawn === spawn.position ? placeStartView(space.slug) : spawn;
   }, [initialPlace, spawn]);
 
+  // Track indoor wall boxes currently cut away so the spring-arm doesn't pop on them.
+  const cutawaySlugsRef = useRef(new Set());
+  const ignoreCameraBox = useCallback((b) => {
+    const slugs = cutawaySlugsRef.current;
+    if (!slugs.size) return false;
+    for (const slug of slugs) {
+      const interior = spaceInteriors[slug];
+      if (!interior) continue;
+      // Only ignore perimeter walls belonging to the active cut-away room.
+      if (b.maxX >= interior.minX - 1.2 && b.minX <= interior.maxX + 1.2 && b.maxZ >= interior.minZ - 1.2 && b.minZ <= interior.maxZ + 1.2) {
+        return true;
+      }
+    }
+    return false;
+  }, []);
+
+  // Index thin occluders (poles, signs, trees, railings, string lights) once per built world
+  // so they fade partly transparent when between camera and figure instead of pushing the camera.
+  const thinOccluders = useMemo(() => {
+    const items = [];
+    const tmpBox = new THREE.Box3();
+    const THIN_NAME = /(lamp|pole|tree|trunk|canopy|sign|rail|string|light|fence|post|charger|banner)/i;
+    world.root.updateMatrixWorld(true);
+    world.root.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      let tagged = THIN_NAME.test(obj.name || "");
+      let cur = obj.parent;
+      while (!tagged && cur && cur !== world.root) {
+        if (THIN_NAME.test(cur.name || "")) tagged = true;
+        cur = cur.parent;
+      }
+      tmpBox.setFromObject(obj);
+      if (tmpBox.isEmpty()) return;
+      const sx = tmpBox.max.x - tmpBox.min.x;
+      const sy = tmpBox.max.y - tmpBox.min.y;
+      const sz = tmpBox.max.z - tmpBox.min.z;
+      const isThinGeom = (sx < 1.3 && sz < 1.3 && sy >= 0.8 && sy <= 14) || (Math.min(sx, sz) < 0.25 && sy <= 2.2);
+      if (!tagged && !isThinGeom) return;
+      if (sx > 12 || sz > 12) return;
+      items.push({
+        mesh: obj,
+        box: { minX: tmpBox.min.x, maxX: tmpBox.max.x, minY: tmpBox.min.y, height: tmpBox.max.y, minZ: tmpBox.min.z, maxZ: tmpBox.max.z },
+        opacity: 1,
+      });
+    });
+    return items;
+  }, [world]);
+
+  // Index indoor shell wall groups so tight rooms can cut away their near wall instead of clipping.
+  const shellWallGroups = useMemo(() => {
+    const map = new Map();
+    const tmpBox = new THREE.Box3();
+    world.root.updateMatrixWorld(true);
+    world.root.traverse((obj) => {
+      if (typeof obj.name === "string" && obj.name.endsWith("-shell-walls")) {
+        const slug = obj.name.slice(0, -"-shell-walls".length);
+        tmpBox.setFromObject(obj);
+        if (!tmpBox.isEmpty()) {
+          map.set(slug, {
+            group: obj,
+            box: { minX: tmpBox.min.x, maxX: tmpBox.max.x, minY: tmpBox.min.y, height: tmpBox.max.y, minZ: tmpBox.min.z, maxZ: tmpBox.max.z },
+          });
+        }
+      }
+    });
+    return map;
+  }, [world]);
+
+  const loadTeleportAudio = useCallback((x, z) => {
+    loadDestinationAudio({ x, z });
+  }, []);
   const rig = usePlayerRig({
     memoryKey: initialPlace || "city",
+    ignoreCameraBox,
+    onTeleport: loadTeleportAudio,
+    active,
     rides: cityRides,
     start: spawn.position,
     startDistance: startView.dist,
@@ -404,7 +621,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     // A fresh Launch lands on the close view, whatever this session last saved for the city.
     ignoreSavedView: Boolean(spawn.fresh),
     groundAt,
-    colliders: buildingAABBs,
+    colliders: playerColliders,
     cameraColliders: cameraAABBs,
     bounds: cityWalkBounds,
     reducedMotion,
@@ -415,13 +632,21 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
   const toggleRide = useCallback(() => {
     if (playMode.isActive()) return;
     const p = rig.state.pos;
+    // Check elevated loop train boarding/alighting first (at stations when stopped)
+    const tr = trainStateAt(trainClockRef.current);
+    const tRes = stepTrainBoarding({ riding: trainRidingRef.current, wantToggle: true, pos: p, train: tr });
+    if (tRes.changed || trainRidingRef.current) {
+      trainRidingRef.current = tRes.riding;
+      if (tRes.alightPos) rig.api.teleport(tRes.alightPos[0], tRes.alightPos[1], groundHeightAt(tRes.alightPos[0], tRes.alightPos[1], 0));
+      return;
+    }
     const res = cityRides.toggle(p.x, p.z, rig.state.facing);
     if (!res) return;
     if (res.action === "mount") {
       const spec = cityRides.activeSpec;
-      rig.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
+      rig.api.teleport(res.pos[0], res.pos[1], spec?.waterOnly ? spec.deckY : undefined);
     } else {
-      rig.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
+      rig.api.teleport(res.pos[0], res.pos[1], groundHeightAt(res.pos[0], res.pos[1], 0));
     }
   }, [rig, playMode]);
   useEffect(() => {
@@ -469,10 +694,30 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     const enterNearby = () => {
       const p = rig.state.pos;
       const st = findNearbyStage(p.x, p.z, stages);
-      if (!st) return false;
-      resetInput();
-      playMode.enter(st);
-      return true;
+      if (st) {
+        resetInput();
+        playMode.enter(st);
+        return true;
+      }
+      const pl = anim.current.place;
+      const spaceInst = spaceInteractions.instrumentFor(pl);
+      if (spaceInst) {
+        resetInput();
+        playMode.enter({ id: spaceInst.id, name: spaceInst.name });
+        return true;
+      }
+      const act = spaceInteractions.interact(pl);
+      if (act) {
+        const notes = act.kind === "vinyl" ? act.record.notes : act.notes;
+        const pad = { notes, kind: "chord" };
+        triggerPlayDown("keys", pad);
+        window.setTimeout(() => triggerPlayUp("keys", pad), act.kind === "vinyl" ? 650 : 260);
+        const nextP = spaceInteractions.promptFor(pl);
+        lastPlayPromptRef.current = nextP;
+        onPlayPrompt?.(nextP);
+        return true;
+      }
+      return false;
     };
     const exitPlay = () => {
       playMode.exit();
@@ -480,18 +725,26 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     };
     window.__cyberphunkEnterPlay = enterNearby;
     window.__cyberphunkExitPlay = exitPlay;
-    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPad(group, idx);
+    window.__cyberphunkTriggerPad = (group, idx) => playMode.triggerPadDown(group, idx);
+    window.__cyberphunkTriggerPadUp = (group, idx) => playMode.triggerPadUp(group, idx);
+    const onPlayKeyUp = (e) => {
+      if (playMode.isActive() || playMode.heldCount() > 0) playMode.handleKeyUp(e.code);
+    };
+    const onPlayBlur = () => playMode.releaseAll();
+    const onPlayVis = () => { if (document.hidden) playMode.releaseAll(); };
+    window.addEventListener("keyup", onPlayKeyUp);
+    window.addEventListener("blur", onPlayBlur);
+    document.addEventListener("visibilitychange", onPlayVis);
     setPlayKeyIntercept((e) => {
       if (!playMode.isActive()) return false;
-      if (e.repeat) return true;
-      const res = playMode.handleKeyDown(e.code);
+      const res = playMode.handleKeyDown(e.code, { repeat: Boolean(e.repeat) });
       if (res.exited) resetInput();
       return res.handled;
     });
     const unregPlay = registerContextAction({
       id: "play",
       priority: CONTEXT_PRIORITY.play,
-      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)),
+      available: () => playMode.isActive() || Boolean(findNearbyStage(rig.state.pos.x, rig.state.pos.z, stages)) || Boolean(spaceInteractions.promptFor(anim.current.place)),
       run: () => {
         if (playMode.isActive()) exitPlay();
         else enterNearby();
@@ -509,7 +762,12 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       unregEsc();
       delete window.__cyberphunkEnterPlay;
       delete window.__cyberphunkExitPlay;
+      window.removeEventListener("keyup", onPlayKeyUp);
+      window.removeEventListener("blur", onPlayBlur);
+      document.removeEventListener("visibilitychange", onPlayVis);
+      playMode.releaseAll();
       delete window.__cyberphunkTriggerPad;
+      delete window.__cyberphunkTriggerPadUp;
     };
   }, [rig, playMode]);
 
@@ -550,12 +808,22 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     };
   }, [rig.api, rig.state, placeTracker, applyPlace]);
 
+  const wasActive = useRef(active);
   useEffect(() => {
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    if (!resumed || !spawn?.position) return;
+    exposedApi.teleport(spawn.position[0], spawn.position[1]);
+    if (spawn.dist) exposedApi.setView?.({ dist: spawn.dist, yaw: spawn.yaw, pitch: spawn.pitch });
+  }, [active, spawn, exposedApi]);
+
+  useEffect(() => {
+    if (!active) return undefined;
     if (rigRef) rigRef.current = exposedApi;
     return () => {
       if (rigRef && rigRef.current === exposedApi) rigRef.current = null;
     };
-  }, [exposedApi, rigRef]);
+  }, [exposedApi, rigRef, active]);
 
   level.current = rig.state;
 
@@ -567,23 +835,147 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     level.current = rig.state;
   }, [shot, rig.api, rig.state]);
 
-  useFrame(({ camera }, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.05);
+  // Advance the record before the figure's own movement, so both stay in sync.
+  useFrame((_, rawDelta) => {
+    if (!activeRef.current) return;
     const a = anim.current;
-    a.time += dt;
-
-    // Sky dome + stars stay centred on the camera (after the rig has placed it).
-    world.skyRig.position.copy(camera.position);
-    if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
-    const p = rig.state.pos;
-    // Shots and the pre-launch view never trigger walk-on interactions.
-    const frozen = Boolean(rig.state.shot) || !input.enabled;
-
+    const dt = platformDt(rawDelta);
     // Giant vinyl: steady slow spin while playing, smooth deceleration to a full stop when paused.
     const spinTarget = paused ? 0 : reducedMotion ? turntable.reducedMotionSpin : turntable.playingSpin;
     a.spin = approach(a.spin, spinTarget, paused ? 0.8 : 0.6, dt);
     if (a.spin < 0.0005 && paused) a.spin = 0;
-    world.disc.rotation.y -= a.spin * dt;
+    const delta = -a.spin * dt;
+    world.disc.rotation.y += delta;
+    if (!trainRidingRef.current) {
+      const carried = carryOnPlatform(rig.state, VINYL_PLATFORM, delta, {
+        rotateCamera: prefersFollowCamera() || prefersFirstPerson(),
+      });
+      if (carried) {
+        carryTarget(input.target, VINYL_PLATFORM, delta);
+        if (cityRides.activeSpec) {
+          const f = rig.state.facing;
+          rig.state._prevRideFacing = (rig.state._prevRideFacing ?? f - delta) + delta;
+        }
+      }
+    }
+  }, -0.5);
+
+  useFrame((frameState, rawDelta) => {
+    if (!activeRef.current) return;
+    const { camera, gl } = frameState;
+    const dt = Math.min(rawDelta, 0.05);
+    // Phase 14: Automatic live-FPS mobile/desktop quality scaling
+    // Don't treat a deliberate idle/launch throttle as a slow device.
+    if (intro.phase === "done" && frameState.frameloop === "always") {
+      const qRes = qualityScaler.step(rawDelta);
+      if (qRes.changed) {
+        const sp = qRes.spec;
+        gl.setPixelRatio(cappedPixelRatio(window.devicePixelRatio, { coarse: isCoarsePointer(), tierMax: sp.dprMax }));
+        if (gl.shadowMap.enabled !== sp.shadows) {
+          gl.shadowMap.enabled = sp.shadows;
+          gl.shadowMap.needsUpdate = true;
+        }
+        bloomEnabledRef.current = sp.bloom;
+        if (world.waterUniforms) {
+          for (const wu of world.waterUniforms) {
+            if (wu.uQuality) wu.uQuality.value = sp.waterQuality;
+          }
+        }
+      }
+      window.__cyberphunkQuality = { tier: qualityScaler.tier, name: qualityScaler.spec.name, fps: Math.round(qualityScaler.fps) };
+    }
+    const a = anim.current;
+    a.time += dt;
+
+    // Sky dome + stars stay centred on the camera and scale out when zoomed far away
+    // so the sky dome never sits in front of the city island; fog fades out at high altitude.
+    world.skyRig.position.copy(camera.position);
+    const camDistNow = rig.state.dist || 0;
+    const skyScale = Math.max(1, camDistNow / 240);
+    world.skyRig.scale.setScalar(skyScale);
+    const wv = weatherRef.current;
+    if (fogRef.current) {
+      const fogKeep = 1 - Math.max(0, Math.min(1, (camDistNow - 140) / 240));
+      const targetFog = FOG_DENSITY * wv.fogMul * fogKeep;
+      fogRef.current.density += (targetFog - fogRef.current.density) * (reducedMotion ? 1 : Math.min(1, dt * 3));
+    }
+    const indoors = Boolean(a.place && spaceInteriors[a.place] && !spaces.find((s) => s.slug === a.place)?.outdoor);
+    const isRain = wv.rainRate > 0;
+    const isSnow = wv.snowRate > 0;
+    if (!indoors && (isRain || isSnow)) {
+      const rate = isRain ? wv.rainRate : wv.snowRate;
+      const qual = qualityScaler.spec.waterQuality;
+      precip.pts.visible = true;
+      precip.mat.color.set(isSnow ? "#f2f7ff" : "#b8d6ee");
+      precip.mat.size = isSnow ? 0.34 : 0.22;
+      precip.mat.opacity = Math.min(0.85, (0.35 + rate * 0.45) * (0.5 + 0.5 * qual));
+      const fallSpeed = isSnow ? 3.2 : 22.0 + rate * 10;
+      const driftX = (isSnow ? Math.sin(a.time * 1.4) * 1.8 : 2.5) * (0.4 + wv.wind * 0.04);
+      const arr = precip.pos;
+      const stepDt = reducedMotion ? 0 : dt;
+      const activeCount = Math.floor(precip.N * (0.45 + 0.55 * qual));
+      precip.geo.setDrawRange(0, activeCount);
+      for (let i = 0; i < activeCount; i++) {
+        let x = arr[i * 3] + driftX * stepDt;
+        let y = arr[i * 3 + 1] - fallSpeed * stepDt;
+        let z = arr[i * 3 + 2];
+        if (y < 0.2) {
+          x = rig.state.pos.x + (Math.random() - 0.5) * 76;
+          y = 18 + Math.random() * 14;
+          z = rig.state.pos.z + (Math.random() - 0.5) * 76;
+        }
+        arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z;
+      }
+      precip.geo.attributes.position.needsUpdate = true;
+    } else {
+      precip.pts.visible = false;
+    }
+    if (wv.thunder && !reducedMotion && !indoors) {
+      if (lightningRef.current <= 0 && Math.random() < dt * 0.12) lightningRef.current = 0.22;
+      if (lightningRef.current > 0) {
+        lightningRef.current = Math.max(0, lightningRef.current - dt);
+        if (sunRef.current) sunRef.current.intensity += lightningRef.current * 4.5;
+      }
+    }
+    if (!reducedMotion) world.stars.material.uniforms.uTime.value = a.time;
+    const starU = world.stars.material.uniforms;
+    if (starU.uReducedMotion) starU.uReducedMotion.value = reducedMotion ? 1 : 0;
+    if (starU.uDroneBreath) starU.uDroneBreath.value = reducedMotion ? 0 : 0.5 + 0.5 * Math.sin(a.time * 0.45);
+    if (starU.uStageGlow) {
+      let maxG = 0;
+      if (world.stageGlows) for (const g of Object.values(world.stageGlows)) maxG = Math.max(maxG, g.lastLevel || 0);
+      starU.uStageGlow.value = maxG;
+    }
+    // Rare shooting star streak (~every 17s, disabled under reduced motion)
+    if (!world.shootingStar) {
+      const sg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(14, -4, 0)]);
+      const sm = new THREE.LineBasicMaterial({ color: "#e6f2ff", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+      const line = new THREE.Line(sg, sm);
+      line.name = "shooting-star";
+      line.frustumCulled = false;
+      world.skyRig.add(line);
+      world.shootingStar = line;
+    }
+    if (world.shootingStar) {
+      const period = 17;
+      const phase = a.time % period;
+      if (!reducedMotion && phase < 0.75) {
+        const u = phase / 0.75;
+        const cycle = Math.floor(a.time / period);
+        const az = (cycle * 2.39996) % (Math.PI * 2);
+        const R = 360;
+        const x0 = Math.cos(az) * R;
+        const z0 = Math.sin(az) * R;
+        world.shootingStar.position.set(x0 - Math.sin(az) * u * 110, 175 - u * 48, z0 + Math.cos(az) * u * 110);
+        world.shootingStar.rotation.y = -az;
+        world.shootingStar.material.opacity = Math.sin(u * Math.PI) * 0.85;
+      } else {
+        world.shootingStar.material.opacity = 0;
+      }
+    }
+    const p = rig.state.pos;
+    // Shots and the pre-launch view never trigger walk-on interactions.
+    const frozen = Boolean(rig.state.shot) || !input.enabled;
 
     // Tonearm: lift then swing out on pause; swing in then lower on play.
     const liftedEnough = a.lift < TONEARM.restingLift * 0.6;
@@ -660,12 +1052,60 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       applyPlace(place, { enterDist: place ? placeEntryDistance(place) : undefined });
     }
 
-    // Building roofs hide while you are inside (or a shot looks down into that space);
+    // Building roofs hide while you are inside (or camera is inside / looking down into that space);
     // outdoor spaces have no roof objects to hide.
     const shotSpace = SHOT_SPACE[shot] ?? shot;
+    const camPos = [camera.position.x, camera.position.y, camera.position.z];
+    const headPos = [p.x, p.y + 1.2 * playerConfig.scale, p.z];
+    const cutSlugs = cutawaySlugsRef.current;
+    cutSlugs.clear();
     for (const r of world.roofs) {
-      const show = shotSpace !== r.slug && a.place !== r.slug;
+      const interior = spaceInteriors[r.slug];
+      const camInside = interior && camPos[0] >= interior.minX - 0.8 && camPos[0] <= interior.maxX + 0.8 && camPos[2] >= interior.minZ - 0.8 && camPos[2] <= interior.maxZ + 0.8 && camPos[1] <= 12;
+      // Keep building roofs visible when the player has jumped onto the rooftop above ceiling height.
+      const standingOnRoof = p.y >= 3.2;
+      const show = standingOnRoof || (shotSpace !== r.slug && a.place !== r.slug && !camInside);
       for (const o of r.objects) o.visible = show;
+      const wallEntry = shellWallGroups.get(r.slug);
+      if (wallEntry) {
+        const isTightIndoor = a.place === r.slug && rig.state.dist < 16 && shouldCutawayWall({
+          head: headPos,
+          dir: [Math.sin(rig.state.yaw) * Math.cos(rig.state.pitch), Math.sin(rig.state.pitch), Math.cos(rig.state.yaw) * Math.cos(rig.state.pitch)],
+          want: Math.max(4.5, rig.state.dist),
+          wallBox: wallEntry.box,
+          margin: CAMERA_MARGIN,
+        });
+        if (isTightIndoor) cutSlugs.add(r.slug);
+        wallEntry.group.visible = !isTightIndoor;
+      }
+    }
+
+    // Thin occluder fade: poles, signs, trees, railings, string lights between camera and figure
+    // fade partly transparent instead of pushing the camera.
+    for (let i = 0; i < thinOccluders.length; i++) {
+      const item = thinOccluders[i];
+      const hit = !shot && segmentHitsBox(headPos, camPos, item.box, 0.5);
+      const targetOp = hit ? 0.22 : 1;
+      if (Math.abs(item.opacity - targetOp) > 0.01) {
+        item.opacity = reducedMotion ? targetOp : item.opacity + (targetOp - item.opacity) * Math.min(1, dt * 10);
+        const m = item.mesh;
+        if (item.opacity < 0.98) {
+          if (!m.userData._origMat) {
+            m.userData._origMat = m.material;
+            m.userData._fadeMat = Array.isArray(m.material) ? m.material.map((mm) => mm.clone()) : m.material.clone();
+          }
+          m.material = m.userData._fadeMat;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mm of mats) {
+            mm.transparent = true;
+            mm.opacity = item.opacity;
+            mm.depthWrite = false;
+          }
+        } else if (m.userData._origMat) {
+          m.material = m.userData._origMat;
+          item.opacity = 1;
+        }
+      }
     }
     const [sx, sz] = spaceLocal("elevated-train-platform", p.x, p.z);
     world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, sx, sz));
@@ -673,7 +1113,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     // Phase-2 ambient motion (reduced motion: beam slows, everything else holds still)
     world.lighthouseBeam.rotation.y += dt * (reducedMotion ? 0.08 : 0.42);
     world.trainGroup.position.z = reducedMotion ? 0 : trainZAt(a.time);
-    if (!reducedMotion) {
+    if (!reducedMotion && world.rainLines) {
       const rain = world.rainLines;
       const { base, height, speed } = rain.userData;
       const arr = rain.geometry.attributes.position.array;
@@ -694,9 +1134,30 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     // and the water holds still (a calm, thinned spray frozen in place).
     world.sway.uSway.value = reducedMotion ? 0 : 1;
     world.fountainWater.uCalm.value = reducedMotion ? 1 : 0;
+    sharedWaterUniforms.uTime.value = a.time;
+    sharedWaterUniforms.uReducedMotion.value = reducedMotion ? 1 : 0;
+    if (rig.state.inWater || cityRides.activeSpec?.waterOnly) {
+      sharedWaterUniforms.uRipplePos.value.set(p.x, p.z, 1);
+    } else {
+      sharedWaterUniforms.uRipplePos.value.z = Math.max(0, sharedWaterUniforms.uRipplePos.value.z - dt * 1.8);
+    }
     if (!reducedMotion) {
       world.sway.uTime.value = a.time;
       world.fountainWater.uTime.value = a.time;
+    trainClockRef.current = a.time;
+    const trainNow = world.updateLoopTrain ? world.updateLoopTrain(a.time) : null;
+    if (trainRidingRef.current && trainNow) {
+      const station = trainNow.stoppedAt;
+      if (station && trainAudioStationRef.current !== station.id) {
+        loadDestinationAudio({ x: station.platform[0], z: station.platform[1] });
+      }
+      trainAudioStationRef.current = station?.id ?? null;
+      p.x = trainNow.x;
+      p.y = 7.85;
+      p.z = trainNow.z;
+    } else {
+      trainAudioStationRef.current = null;
+    }
     }
 
     // The camera's heading pans the fountain water ambience (audio engine).
@@ -718,7 +1179,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     const elevAction = elevator.step(p.x, p.y, p.z, dt);
     if (elevAction?.teleport) {
       const [tx, tz, ty] = elevAction.teleport;
-      rig.teleport(tx, tz, ty);
+      rig.api.teleport(tx, tz, ty);
     }
     if (fadeElRef.current) fadeElRef.current.style.opacity = String(elevator.fade);
 
@@ -746,13 +1207,37 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     }
     playMode.step(dt);
     const nearStage = playMode.isActive() ? null : findNearbyStage(p.x, p.z, stages);
-    const playPrompt = nearStage ? `Play ${nearStage.name}` : null;
+    const playPrompt = playMode.isActive()
+      ? null
+      : nearStage
+        ? `Play ${nearStage.name}`
+        : spaceInteractions.promptFor(a.place);
     if (playPrompt !== lastPlayPromptRef.current) { lastPlayPromptRef.current = playPrompt; onPlayPrompt?.(playPrompt); }
     const baseGlow = computeStageGlow({ x: p.x, z: p.z, stages, band: stageBand, place: a.place, time: a.time, reducedMotion });
     world.setStageGlow(playMode.applyGlowBoost(baseGlow));
 
+    const sun = sunRef.current;
+    if (sun) {
+      const target = sun.target;
+      _sunDir.copy(sun.position).sub(target.position);
+      if (_sunDir.lengthSq() > 1e-4) _sunDir.normalize();
+      target.position.set(p.x, p.y, p.z);
+      target.updateMatrixWorld();
+      sun.position.copy(target.position).addScaledVector(_sunDir, 110);
+      const extent = shadowExtentForDistance(rig.state.dist || 48);
+      const cam = sun.shadow.camera;
+      if (Math.abs(cam.right - extent) > 0.4) {
+        cam.left = -extent;
+        cam.right = extent;
+        cam.top = extent;
+        cam.bottom = -extent;
+        cam.updateProjectionMatrix();
+      }
+    }
+
     listener.mode = "city";
     listener.x = p.x;
+    listener.y = p.y;
     listener.z = p.z;
     listener.speed = rig.state.speed;
     worldState.realm = "city";
@@ -765,8 +1250,9 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     <>
       <fogExp2 ref={fogRef} attach="fog" args={[initialFog, FOG_DENSITY]} />
       <SunsetEnv sky={envSky} />
-      <hemisphereLight ref={hemiRef} args={["#f0b08e", "#2c1a22", 1.05]} />
+      <hemisphereLight visible={active} ref={hemiRef} args={["#f0b08e", "#2c1a22", 1.05]} />
       <directionalLight
+        visible={active}
         ref={sunRef}
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -777,17 +1263,18 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
         shadow-camera-far={220}
         shadow-bias={-0.0004}
       />
-      <pointLight ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
-      <pointLight ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
-      <primitive object={world.root} />
-      <primitive object={rideMeshes.group} />
-      <primitive object={bballVis.group} />
-      <PlayerFigure ref={rig.figure} scale={1.45} />
+      <pointLight visible={active} ref={fillRef} position={[0, 14, 0]} intensity={50} distance={42} color="#ffc27e" />
+      <pointLight visible={active} ref={accentRef} position={[-28, 7, 18]} intensity={30} distance={26} color={palette.terracotta} />
+      <primitive object={world.root} visible={active} />
+      <primitive object={precip.pts} visible={active} />
+      <primitive object={rideMeshes.group} visible={active} />
+      <primitive object={bballVis.group} visible={active} />
+      <group visible={active}><PlayerFigure ref={rig.figure} scale={1.45} /></group>
       <mesh ref={rig.marker} raycast={noRaycast} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <ringGeometry args={[0.45, 0.65, 32]} />
         <meshBasicMaterial color={palette.cream} transparent opacity={0.75} />
       </mesh>
-      <BloomPost />
+      <BloomPost enabledRef={bloomEnabledRef} activeRef={activeRef} />
     </>
   );
 }

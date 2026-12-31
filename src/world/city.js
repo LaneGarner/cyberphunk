@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { FOOD_TRUCK } from "./cityLayout.js";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
 import { computeStageLevels, equalPower, stageProximity } from "../mix.js";
 import { siteBox, siteToLocal } from "../sites.js";
@@ -15,6 +16,8 @@ import {
 } from "./instruments.js";
 import { buildSpaces, spaceColliders, spaceGround } from "./spaces.js";
 import { buildChargerPosts, CHARGER_POST_COLLIDERS } from "./vehicles.js";
+import { buildSignsAndWindows } from "./signsAndWindows.js";
+import { buildLoopTrain, LOOP_TRAIN_COLLIDERS } from "./loopTrain.js";
 import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILINGS } from "./shells.js";
 import {
   ROAD_HALF,
@@ -32,7 +35,6 @@ import {
   streetRect,
   sidewalkRuns,
   laneDashes,
-  crosswalks,
   lampSpots,
   streetFurniture,
   furnitureColliders,
@@ -91,24 +93,28 @@ const GUITAR_TO_RECORD = Math.atan2(-26, -20); // guitar stage [26, 20] -> recor
 const BASS_TO_RECORD = Math.atan2(-26, 22);   // bass stage [26, -22] -> record (0, 0)
 
 /** Declarative placement & footprints for every instrument, stand and amp on the four stages. */
+// Band-in-a-circle orientation: every stage's primary instrument and player position faces
+// the center of the square [0, 0] and the other three players, staying well on its platform.
+const DRUMS_TO_CENTER = Math.atan2(26 - (-1.2), -(22 + 1.4));
+const KEYS_TO_CENTER = Math.atan2(24 - (-2.0), 24 - (-3.2));
 export const STAGE_GEAR = {
   guitar: [
     { kind: "guitar-rack", x: 2.6, z: 2.0, rot: GUITAR_TO_RECORD, w: 10.4, d: 2.5, h: 8.2, segments: 3, build: () => buildLaneGuitarRack(7.0) },
-    { kind: "amp-head-cab", x: 7.6, z: -2.8, rot: GUITAR_TO_RECORD + 0.15, w: 2.4, d: 1.5, h: 5.4, build: () => buildHeadAndCab(6.2) },
-    { kind: "amp-combo", x: 7.6, z: 5.2, rot: GUITAR_TO_RECORD, w: 2.2, d: 1.4, h: 3.4, build: () => buildComboAmp(6.4) },
-    { kind: "amp-head-cab", x: -3.6, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
+    { kind: "amp-head-cab", x: 7.4, z: -3.2, rot: GUITAR_TO_RECORD + 0.15, w: 2.4, d: 1.5, h: 5.4, build: () => buildHeadAndCab(6.2) },
+    { kind: "amp-combo", x: 7.4, z: 5.0, rot: GUITAR_TO_RECORD, w: 2.2, d: 1.4, h: 3.4, build: () => buildComboAmp(6.4) },
+    { kind: "amp-head-cab", x: -3.8, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
   ],
   drums: [
-    { kind: "drum-kit", x: -2.4, z: 3.6, rot: 0.2, w: 8.2, d: 3.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
+    { kind: "drum-kit", x: -1.2, z: 1.4, rot: DRUMS_TO_CENTER, w: 7.8, d: 2.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
   ],
   keys: [
-    { kind: "electric-piano", x: -2.0, z: -3.2, rot: 0.42, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },
-    { kind: "amp-combo", x: 5.8, z: -4.2, rot: 0.18, w: 2.2, d: 1.4, h: 3.1, build: () => buildComboAmp(5.6) },
-    { kind: "amp-head-cab", x: -6.8, z: -4.8, rot: 0.62, w: 2.7, d: 1.6, h: 5.5, build: () => buildHeadAndCab(6.4) },
+    { kind: "electric-piano", x: -2.0, z: -3.2, rot: KEYS_TO_CENTER, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },
+    { kind: "amp-combo", x: 5.6, z: -4.4, rot: KEYS_TO_CENTER - 0.18, w: 2.2, d: 1.4, h: 3.1, build: () => buildComboAmp(5.6) },
+    { kind: "amp-head-cab", x: -6.8, z: -4.8, rot: KEYS_TO_CENTER + 0.18, w: 2.7, d: 1.6, h: 5.5, build: () => buildHeadAndCab(6.4) },
   ],
   bass: [
     { kind: "bass-stand", x: 3.0, z: -2.6, rot: BASS_TO_RECORD, w: 2.6, d: 2.8, h: 9.8, build: () => buildPBassStyleBass(7.4, { mount: "hercules" }) },
-    { kind: "amp-head-cab", x: -4.0, z: -5.2, rot: BASS_TO_RECORD + 0.18, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
+    { kind: "amp-head-cab", x: -4.2, z: -5.2, rot: BASS_TO_RECORD + 0.18, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
     { kind: "amp-head-cab", x: 6.6, z: -4.4, rot: BASS_TO_RECORD - 0.14, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
   ],
 };
@@ -209,7 +215,66 @@ const baseAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...di
 const poleAndTrunkCylinders = [
   ...lampSpots().map(([x, z]) => ({ shape: "cylinder", kind: "lamp", x, z, radius: 0.18, height: 5.5, minX: x - 0.18, maxX: x + 0.18, minZ: z - 0.18, maxZ: z + 0.18 })),
 ];
+/** Walkable roof slabs. minY keeps them from blocking the room below; height is the walkable top. */
+export const roofSlabs = [];
+for (const [slug, ceil] of Object.entries(spaceCeilings)) {
+  if (ceil == null) continue;
+  const boxes = spaceExtents[slug]?.length ? spaceExtents[slug] : [];
+  for (const b of boxes) {
+    roofSlabs.push({
+      minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
+      height: ceil,
+      minY: ceil - 0.4,
+      roof: true,
+      slug,
+    });
+  }
+}
+// Station tunnel annex roofs sit a little below the hall roof.
+roofSlabs.push(
+  { minX: 56.6, maxX: 81, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
+  { minX: 119, maxX: 143.4, minZ: -13.9, maxZ: -7.3, height: 9.5, minY: 9.1, roof: true, slug: "station-tunnel" },
+);
+// Elevated loop viaduct deck and station platforms, top at TRACK_Y.
+const TRACK_TOP = 7.4;
+roofSlabs.push(
+  { minX: 98.4, maxX: 101.6, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: -101.6, maxX: -98.4, minZ: -99.6, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: -101.6, maxX: 101.6, minZ: 96.4, maxZ: 99.6, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: -101.6, maxX: 101.6, minZ: -99.6, maxZ: -96.4, height: TRACK_TOP, minY: TRACK_TOP - 0.5, roof: true, slug: "viaduct" },
+  { minX: 89.5, maxX: 103.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+  { minX: -103.5, maxX: -89.5, minZ: -1.6, maxZ: 1.6, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+  { minX: -1.6, maxX: 1.6, minZ: 87.5, maxZ: 101.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+  { minX: -1.6, maxX: 1.6, minZ: -101.5, maxZ: -87.5, height: TRACK_TOP, minY: TRACK_TOP - 0.4, roof: true, slug: "train-platform" },
+);
+// Station canopies above the platforms.
+const CANOPY_TOP = TRACK_TOP + 3.1 + 0.08;
+roofSlabs.push(
+  { minX: 90.5, maxX: 102.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+  { minX: -102.5, maxX: -90.5, minZ: -1.4, maxZ: 1.4, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+  { minX: -1.4, maxX: 1.4, minZ: 88.5, maxZ: 100.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+  { minX: -1.4, maxX: 1.4, minZ: -100.5, maxZ: -88.5, height: CANOPY_TOP, minY: CANOPY_TOP - 0.16, roof: true, slug: "station-canopy" },
+);
+// Overhead arcade beams.
+const arcade = [
+  { x: 70, z: 19, len: 10, rot: 0 },
+  { x: 94, z: 24, len: 14, rot: 0 },
+  { x: -78, z: -52, len: 14, rot: 1 },
+  { x: -102, z: -78, len: 16, rot: 0 },
+  { x: 97, z: -78, len: 16, rot: 0 },
+  { x: 48, z: 94, len: 14, rot: 0 },
+];
+for (const a of arcade) {
+  const half = a.len / 2;
+  const thick = 0.2;
+  const top = 4.6 + 0.07;
+  if (a.rot) roofSlabs.push({ minX: a.x - thick, maxX: a.x + thick, minZ: a.z - half, maxZ: a.z + half, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
+  else roofSlabs.push({ minX: a.x - half, maxX: a.x + half, minZ: a.z - thick, maxZ: a.z + thick, height: top, minY: top - 0.14, roof: true, slug: "arcade" });
+}
+
 export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS, ...poleAndTrunkCylinders];
+/** Player collision includes walkable roof slabs and loop-train support columns. Camera list stays unchanged. */
+export const playerColliders = [...buildingAABBs, ...roofSlabs, ...LOOP_TRAIN_COLLIDERS];
 
 /** Camera clamping keeps small stage gear colliders separate so props do not snap the camera. */
 export const cameraAABBs = baseAABBs;
@@ -395,17 +460,7 @@ function buildStreets(glow) {
     dummy.position.set(x, 0.025, z);
     dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
   });
-  const zebra = crosswalks();
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    for (let i = -3; i <= 3; i++) {
-      const along = RING[1] + 2.2;
-      zebra.push(dx ? [dx * along, i * 1.1, "x"] : [i * 1.1, dz * along, "z"]);
-    }
-  }
-  instanced(new THREE.PlaneGeometry(2.6, 0.55), stripeMat, zebra, ([x, z, axis]) => {
-    dummy.position.set(x, 0.026, z);
-    dummy.rotation.set(-Math.PI / 2, 0, axis === "x" ? 0 : Math.PI / 2);
-  });
+
 
   grp.add(buildLamps(lampSpots(furnitureAvoid), glow));
   grp.add(buildStreetProps(streetProps));
@@ -627,6 +682,111 @@ function placeSpaces(spaces) {
 
 export function buildCityWorld() {
   const root = new THREE.Group();
+  // Phase 11: Outdoor retro-cyberpunk food truck at the Farmer's Market north plaza
+  {
+    const ft = new THREE.Group();
+    ft.name = "food-truck";
+    const cx = (FOOD_TRUCK.minX + FOOD_TRUCK.maxX) / 2;
+    const cz = (FOOD_TRUCK.minZ + FOOD_TRUCK.maxZ) / 2;
+    ft.position.set(cx, 0, cz);
+    const steel = new THREE.MeshStandardMaterial({ color: "#cfd6dc", metalness: 0.72, roughness: 0.3 });
+    const coral = new THREE.MeshStandardMaterial({ color: "#d96b48", roughness: 0.42, metalness: 0.15 });
+    const dark = new THREE.MeshStandardMaterial({ color: "#1d1a20", roughness: 0.75 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: "#b8d4e3", transparent: true, opacity: 0.42, roughness: 0.12 });
+    const warmWin = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd488").multiplyScalar(1.6), toneMapped: false });
+    const menuCyan = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e8ff").multiplyScalar(1.8), toneMapped: false });
+    const headLight = new THREE.MeshBasicMaterial({ color: new THREE.Color("#fff1c4").multiplyScalar(1.9), toneMapped: false });
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      ft.add(m);
+      return m;
+    };
+    add(new THREE.BoxGeometry(5.3, 2.35, 2.5), steel, -0.75, 1.65, 0);
+    add(new THREE.BoxGeometry(5.34, 0.88, 2.54), coral, -0.75, 0.92, 0);
+    add(new THREE.BoxGeometry(1.65, 1.85, 2.42), coral, 2.65, 1.4, 0);
+    add(new THREE.BoxGeometry(0.12, 0.78, 2.1), glass, 3.46, 1.75, 0, 0, 0, -0.14);
+    for (const lz of [-0.78, 0.78]) add(new THREE.BoxGeometry(0.08, 0.22, 0.34), headLight, 3.5, 0.95, lz);
+    for (const wx of [-2.2, 2.3]) {
+      for (const wz of [-1.25, 1.25]) {
+        add(new THREE.CylinderGeometry(0.46, 0.46, 0.28, 16), dark, wx, 0.46, wz, Math.PI / 2);
+        add(new THREE.CylinderGeometry(0.24, 0.24, 0.3, 12), steel, wx, 0.46, wz, Math.PI / 2);
+      }
+    }
+    add(new THREE.BoxGeometry(2.8, 1.05, 0.14), warmWin, -0.5, 1.85, 1.24);
+    add(new THREE.BoxGeometry(2.9, 0.1, 0.52), steel, -0.5, 1.26, 1.48);
+    add(new THREE.BoxGeometry(3.2, 0.08, 1.15), coral, -0.5, 2.58, 1.72, 0.32);
+    add(new THREE.BoxGeometry(1.15, 0.95, 0.08), dark, -2.65, 1.85, 1.28);
+    for (let r = 0; r < 4; r++) {
+      add(new THREE.BoxGeometry(0.82 - (r % 2) * 0.18, 0.08, 0.03), r === 0 ? menuCyan : warmWin, -2.65, 2.12 - r * 0.18, 1.33);
+    }
+    add(new THREE.BoxGeometry(1.4, 0.35, 1.1), steel, -0.8, 2.98, 0);
+    const ftLight = new THREE.PointLight("#ffc87c", 18, 14, 1.5);
+    ftLight.position.set(-0.5, 2.35, 2.1);
+    ft.add(ftLight);
+    root.add(ft);
+  }
+  // Phase 12: Connected city frontage, shared pedestrian plazas, and overhead arcade passages
+  {
+    const conn = new THREE.Group();
+    conn.name = "connected-city-frontage";
+    const plazaMat = new THREE.MeshStandardMaterial({ color: "#b69e8a", roughness: 0.78 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: "#6d554a", roughness: 0.65 });
+    const iron = new THREE.MeshStandardMaterial({ color: "#2b2428", metalness: 0.65, roughness: 0.38 });
+    const arcadeGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd08e").multiplyScalar(1.35), toneMapped: false });
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.receiveShadow = true;
+      conn.add(m);
+      return m;
+    };
+    // Shared continuous pedestrian plaza aprons linking neighboring spaces (flush walkable y = 0.024)
+    const plazas = [
+      // East Music & Coffee Promenade (Coffee Shop <-> Music Store <-> Rain-Soaked Plaza)
+      { x: 76, z: 22, w: 36, d: 28 },
+      // West Arts & Vinyl Passage (Record Shop <-> Pizzeria <-> Music Hall)
+      { x: -84, z: -56, w: 28, d: 44 },
+      // Northeast Nightlife & Studio Link (Underground Club <-> Recording Studio <-> Union Station)
+      { x: 96, z: -64, w: 46, d: 28 },
+      // South Park & Market Commons (East Park <-> Food Truck <-> Farmer's Market <-> Gym)
+      { x: 46, z: 98, w: 48, d: 22 },
+    ];
+    for (const p of plazas) {
+      add(new THREE.BoxGeometry(p.w, 0.03, p.d), plazaMat, p.x, 0.018, p.z);
+      add(new THREE.BoxGeometry(p.w + 0.5, 0.025, 0.28), trimMat, p.x, 0.02, p.z - p.d / 2);
+      add(new THREE.BoxGeometry(p.w + 0.5, 0.025, 0.28), trimMat, p.x, 0.02, p.z + p.d / 2);
+    }
+    // Overhead illuminated passage arches & string-light beams linking neighboring blocks (y >= 4.4, walk-clear)
+    const passages = [
+      { x: 70, z: 19, len: 10, rotY: 0 },
+      { x: 94, z: 24, len: 14, rotY: 0 },
+      { x: -78, z: -52, len: 14, rotY: Math.PI / 2 },
+      { x: -102, z: -78, len: 16, rotY: 0 },
+      { x: 97, z: -78, len: 16, rotY: 0 },
+      { x: 48, z: 94, len: 14, rotY: 0 },
+    ];
+    for (const ps of passages) {
+      const g = new THREE.Group();
+      g.position.set(ps.x, 4.6, ps.z);
+      g.rotation.y = ps.rotY;
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(ps.len, 0.14, 0.16), iron);
+      g.add(beam);
+      const count = Math.max(4, Math.floor(ps.len / 2.2));
+      for (let i = 0; i < count; i++) {
+        const lx = -ps.len / 2 + ((i + 0.5) / count) * ps.len;
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), arcadeGlow);
+        bulb.position.set(lx, -0.14, 0);
+        g.add(bulb);
+      }
+      conn.add(g);
+    }
+    root.add(conn);
+  }
   // Night-light callbacks (glow 0 = midday .. 1 = night), driven by the sky clock.
   const glow = [];
   const sky = buildCitySky();
@@ -645,6 +805,9 @@ export function buildCityWorld() {
   const spaces = buildSpaces();
   const placed = placeSpaces(spaces);
   root.add(placed.group);
+  root.add(buildSignsAndWindows(glow));
+  const loopTrain = buildLoopTrain(glow);
+  root.add(loopTrain.group);
   root.add(buildChargerPosts());
   return {
     root,
@@ -657,6 +820,7 @@ export function buildCityWorld() {
       sky.apply(state);
       for (const fn of glow) fn(state.glow, state);
     },
+    updateLoopTrain: loopTrain.update,
     /** Park tree sway uniforms (uTime, uSway) and fountain water uniforms (uTime, uCalm). */
     sway,
     fountainWater: fountains.uniforms,
@@ -707,4 +871,13 @@ export function disposeObject(root) {
   });
   resetInstrumentMaterials();
   resetBuildingKit();
+}
+
+// Keep one city world alive across realm switches. Leaving the city used to dispose
+// the whole scene, and coming back rebuilt it and recompiled every shader, which
+// froze phones. The cached world is reused instead.
+let cachedCityWorld = null;
+export function getCityWorld() {
+  if (!cachedCityWorld) cachedCityWorld = buildCityWorld();
+  return cachedCityWorld;
 }

@@ -2,11 +2,37 @@
 
 // Pushes a circle (the player) out of every box it overlaps, which slides it smoothly
 // along walls. Boxes you can step onto or stand on top of are ignored.
-export function resolveCircle(p, radius, boxes, stepHeight) {
+export const OBSTACLE_STEP = 0.35;
+
+/**
+ * Highest landable surface under (x, z) reachable from currentY (ground + building roofs +
+ * solid prop tops). Only surfaces at or below currentY + tolerance count so jumping clears
+ * a roof before landing on it, and walking off an edge drops smoothly back down.
+ */
+export function supportHeightAt(x, z, currentY, baseGroundY, boxes, radius = 0.45, tolerance = 0.55) {
+  let best = baseGroundY;
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
-    if (b.height <= p.y + stepHeight) continue;
-    if (b.minY != null && p.y + stepHeight < b.minY) continue;
+    if (!Number.isFinite(b.height) || b.height <= best || b.height > currentY + tolerance) continue;
+    if (b.shape === "cylinder") {
+      if (Math.hypot(x - b.x, z - b.z) <= b.radius + radius * 0.55) best = b.height;
+      continue;
+    }
+    if (x >= b.minX - radius * 0.45 && x <= b.maxX + radius * 0.45 && z >= b.minZ - radius * 0.45 && z <= b.maxZ + radius * 0.45) {
+      best = b.height;
+    }
+  }
+  return best;
+}
+
+export function resolveCircle(p, radius, boxes, stepHeight) {
+  // Only low curbs (<= OBSTACLE_STEP) can be stepped straight over; benches, tables,
+  // planters, crates and fountain rims (0.45..1.0 high) must always block walking.
+  const obsStep = Math.min(stepHeight, OBSTACLE_STEP);
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (b.height <= p.y + obsStep) continue;
+    if (b.minY != null && p.y + obsStep < b.minY) continue;
     if (b.shape === "cylinder") {
       const dx = p.x - b.x;
       const dz = p.z - b.z;
@@ -73,4 +99,45 @@ export function rayClamp(ox, oy, oz, dx, dy, dz, maxLen, boxes) {
     if (span.tmin > 0 && span.tmin < best) best = span.tmin;
   }
   return best;
+}
+
+const FIGURE_HEIGHT = 1.74;
+
+function overBox(b, x, z, radius) {
+  if (b.shape === "cylinder") return Math.hypot(x - b.x, z - b.z) <= b.radius + radius * 0.55;
+  return x >= b.minX - radius * 0.45 && x <= b.maxX + radius * 0.45 && z >= b.minZ - radius * 0.45 && z <= b.maxZ + radius * 0.45;
+}
+
+/**
+ * Swept vertical contact between previous feet y and next feet y.
+ * Falling onto a top lands on it. Rising into a ceiling underside stops the head.
+ */
+export function sweepVertical(x, z, prevY, nextY, boxes, radius = 0.45, figureHeight = FIGURE_HEIGHT) {
+  let y = nextY;
+  let landed = false;
+  let hitCeiling = false;
+  const falling = nextY <= prevY;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (!Number.isFinite(b.height) || !overBox(b, x, z, radius)) continue;
+    if (falling) {
+      if (prevY + 0.02 >= b.height && nextY <= b.height && b.height > 0.2) {
+        if (!landed || b.height > y) {
+          y = b.height;
+          landed = true;
+        }
+      }
+    } else if (b.minY != null) {
+      const head0 = prevY + figureHeight;
+      const head1 = nextY + figureHeight;
+      if (head0 <= b.minY + 0.02 && head1 >= b.minY && prevY < b.minY) {
+        const capped = b.minY - figureHeight;
+        if (!hitCeiling || capped < y) {
+          y = capped;
+          hitCeiling = true;
+        }
+      }
+    }
+  }
+  return { y, landed, hitCeiling };
 }

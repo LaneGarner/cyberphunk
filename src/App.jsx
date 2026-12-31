@@ -6,18 +6,26 @@ import CityScene from "./world/CityScene.jsx";
 import HiddenWorld from "./world/HiddenWorld.jsx";
 import OriginWorld from "./world/OriginWorld.jsx";
 import { IntroSky } from "./world/IntroSky.jsx";
+import { FrameBudget } from "./world/FrameBudget.jsx";
+import { cappedPixelRatio, isCoarsePointer } from "./world/frameBudget.js";
 import { beginFlight, resetIntro } from "./world/intro.js";
 import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
-import { startAudio, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
+import { fadeRealmAudio, loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
 import { CityMap } from "./CityMap.jsx";
+import { createRealmTransition } from "./world/realmTransition.js";
+import { idle } from "./world/realmWarmup.js";
 import { ControlsMenu } from "./ControlsMenu.jsx";
 import { cameraMemory } from "./world/rig.js";
 import { cityRides } from "./world/rides.js";
 import { placeStartView } from "./world/placeView.js";
 
 const SHOT_REALMS = { hidden: "hidden", origin: "origin" };
+// Dev-site-only bottom clearance for the Netlify badge (enabled solely when VITE_DEV_SITE=1).
+if (typeof document !== "undefined" && import.meta.env?.VITE_DEV_SITE === "1") {
+  document.documentElement.dataset.devSite = "1";
+}
 
 function useReducedMotion() {
   const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -75,10 +83,12 @@ function TouchStick() {
   const knob = useRef();
   const pointerId = useRef(null);
 
-  const setKnob = (nx, ny) => {
+  const setKnob = (nx, ny, mag = 0) => {
     input.stick.x = nx;
     input.stick.y = ny;
+    input.stick.mag = mag;
     if (knob.current) knob.current.style.transform = `translate(${nx * 36}px, ${ny * 36}px)`;
+    if (base.current) base.current.classList.toggle("overdrive", mag > 1.05);
   };
 
   const update = (e) => {
@@ -88,12 +98,13 @@ function TouchStick() {
     const max = rect.width / 2;
     const len = Math.hypot(dx, dy);
     const scale = len > 0 ? Math.min(len, max) / len / max : 0;
-    setKnob(dx * scale, dy * scale);
+    setKnob(dx * scale, dy * scale, max > 0 ? len / max : 0);
   };
 
-  const end = () => {
+  const end = (e) => {
+    if (e && pointerId.current !== null && e.pointerId !== pointerId.current) return;
     pointerId.current = null;
-    setKnob(0, 0);
+    setKnob(0, 0, 0);
   };
 
   return (
@@ -109,7 +120,10 @@ function TouchStick() {
         update(e);
       }}
       onPointerMove={(e) => {
-        if (e.pointerId === pointerId.current) update(e);
+        if (e.pointerId === pointerId.current) {
+          e.stopPropagation();
+          update(e);
+        }
       }}
       onPointerUp={end}
       onPointerCancel={end}
@@ -127,12 +141,21 @@ export default function App() {
 
   const [started, setStarted] = useState(Boolean(shot));
   const [starting, setStarting] = useState(false);
+  const [preloadSteps, setPreloadSteps] = useState(() => ({
+    scene: Boolean(shot),
+    shaders: Boolean(shot),
+    audio: Boolean(shot),
+    timedOut: Boolean(shot),
+  }));
+  const markSceneReady = useCallback(() => setPreloadSteps((s) => (s.scene ? s : { ...s, scene: true })), []);
+  const markShadersReady = useCallback(() => setPreloadSteps((s) => (s.shaders ? s : { ...s, shaders: true })), []);
   const [paused, setPaused] = useState(false);
   const [ridePrompt, setRidePrompt] = useState(null);
   const [ballState, setBallState] = useState(null);
   const [playState, setPlayState] = useState(null);
   const [playPrompt, setPlayPrompt] = useState(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
+  const [cityKept] = useState(true);
   const [spawn, setSpawn] = useState(() => (shot ? citySpawn(initial.place) : launchSpawn(initial.place)));
   // Shots start launched and landed; otherwise the intro owns the screen until the flight lands.
   const [unlocked, setUnlocked] = useState(() => {
@@ -144,6 +167,15 @@ export default function App() {
 
   useKeyboard();
 
+  // A deep link downloads only its destination's music immediately, at high priority.
+  useEffect(() => {
+    if (initial.realm === "hidden") loadDestinationAudio({ mode: "hidden", x: 0, z: 8.5 });
+    else if (initial.realm === "city" && initial.place && getSpace(initial.place)?.status === "built") {
+      const space = getSpace(initial.place);
+      loadDestinationAudio({ place: space.slug, x: space.spawn[0], z: space.spawn[1] });
+    }
+  }, [initial]);
+
   // Nothing in the world responds to input until Launch and the fly-in have finished.
   useEffect(() => {
     setInputEnabled(unlocked);
@@ -154,9 +186,55 @@ export default function App() {
     setEnginePaused(paused);
   }, [paused]);
 
+  // Mark non-city realms' scene step ready immediately on mount.
+  useEffect(() => {
+    if (realm !== "city") markSceneReady();
+  }, [realm, markSceneReady]);
+
+  // Safety timeout: never let the launch screen get stuck if preload fails or takes >10s.
+  useEffect(() => {
+    if (started) return undefined;
+    const id = setTimeout(() => setPreloadSteps((s) => ({ ...s, timedOut: true })), 10000);
+    return () => clearTimeout(id);
+  }, [started]);
+
+  // Preload Tone synths & effects in idle time after scene/shaders so the intro sky stays smooth.
+  useEffect(() => {
+    if (started || preloadSteps.audio || !preloadSteps.scene) return undefined;
+    const schedule = window.requestIdleCallback
+      ? (fn) => window.requestIdleCallback(fn, { timeout: 350 })
+      : (fn) => setTimeout(fn, 100);
+    const cancel = window.cancelIdleCallback
+      ? (id) => window.cancelIdleCallback(id)
+      : (id) => clearTimeout(id);
+    const id = schedule(() => {
+      preloadAudio();
+      setPreloadSteps((s) => (s.audio ? s : { ...s, audio: true }));
+    });
+    return () => cancel(id);
+  }, [started, preloadSteps.scene, preloadSteps.audio]);
+
+  const preloadPct = preloadSteps.timedOut
+    ? 100
+    : 12 + (preloadSteps.scene ? 35 : 0) + (preloadSteps.shaders ? 33 : 0) + (preloadSteps.audio ? 20 : 0);
+  const preloadReady = preloadSteps.timedOut || (preloadSteps.scene && preloadSteps.shaders && preloadSteps.audio);
+
   const togglePlayback = useCallback(() => setPaused((p) => !p), []);
 
+
+  useEffect(() => {
+    const unlock = () => unlockAudioGesture();
+    window.addEventListener("touchend", unlock, { passive: true });
+    window.addEventListener("pointerup", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("touchend", unlock);
+      window.removeEventListener("pointerup", unlock);
+    };
+  }, []);
+
   const handleStart = async () => {
+    // iOS unlock must run synchronously in this gesture, before any await.
+    unlockAudioGesture();
     if (starting || started) return;
     setStarting(true);
     try {
@@ -168,19 +246,77 @@ export default function App() {
     }
   };
 
+  const transitionOverlay = useRef(null);
+  const realmTransition = useRef(null);
+  if (!realmTransition.current) {
+    let restoreInput = false;
+    realmTransition.current = createRealmTransition({
+      setOverlay(covered) {
+        transitionOverlay.current?.classList.toggle("is-on", covered);
+      },
+      swapAudio: fadeRealmAudio,
+      isCovered() {
+        const el = transitionOverlay.current;
+        return !el || Number(getComputedStyle(el).opacity) >= 0.99;
+      },
+      lock() {
+        restoreInput = input.enabled;
+        setInputEnabled(false);
+      },
+      unlock() {
+        if (restoreInput) setInputEnabled(true);
+      },
+    });
+  }
+  useEffect(() => () => realmTransition.current.cancel(), []);
+
+  const realmRef = useRef(realm);
+  realmRef.current = realm;
+  const [keptRealms, setKeptRealms] = useState(() => ({
+    hidden: realm === "hidden",
+    origin: realm === "origin",
+  }));
+
+  // Mount one realm at a time in idle time after the entry flight.
+  useEffect(() => {
+    if (!unlocked || shot) return undefined;
+    let cancel = () => {};
+    const mount = (next) => {
+      cancel = idle(() => {
+        setKeptRealms((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+        if (next === "hidden") cancel = idle(() => mount("origin"));
+      });
+    };
+    const delay = setTimeout(() => mount("hidden"), 1500);
+    return () => {
+      clearTimeout(delay);
+      cancel();
+    };
+  }, [unlocked, shot]);
+
   const enterRealm = useCallback((next) => {
+    if (realmTransition.current.busy || realmRef.current === next) return;
+    // Start loading the destination music when the transition begins.
+    loadDestinationAudio(next === "hidden" ? { mode: "hidden", x: 0, z: 8.5 } : { mode: next });
     if (!isAudioStarted()) startAudio().catch(() => {});
-    input.target = null;
-    writePlace(next);
-    setRealm(next);
+    realmTransition.current.start(() => {
+      input.target = null;
+      writePlace(next);
+      setKeptRealms((prev) => ({ ...prev, [next]: true }));
+      setRealm(next);
+    });
   }, []);
 
   const returnToCity = useCallback((from) => {
+    if (realmTransition.current.busy || realmRef.current !== from) return;
     const back = realms[from].returnTo;
-    input.target = null;
-    setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch });
-    writePlace(back.place);
-    setRealm("city");
+    loadDestinationAudio({ place: back.place, x: back.spawn[0], z: back.spawn[1] });
+    realmTransition.current.start(() => {
+      input.target = null;
+      setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch });
+      writePlace(back.place);
+      setRealm("city");
+    });
   }, []);
 
   const onPlaceChange = useCallback((place) => writePlace(place), []);
@@ -190,8 +326,11 @@ export default function App() {
   // Map jump: a space lands exactly like its ?place= deep link (spawn, remembered view or
   // place start view); stages and the record get a framed street view.
   const jumpTo = useCallback((target) => {
-    cityRides.forceDismount();
     const rig = rigRef.current;
+    if (rig && input.enabled && worldState.realm === "city") {
+      loadDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
+    }
+    cityRides.forceDismount();
     if (!rig || !input.enabled || worldState.realm !== "city") return;
     resetInput();
     const saved = target.place ? cameraMemory.get(target.memoryKey) : null;
@@ -254,11 +393,12 @@ export default function App() {
     <main className={unlocked ? "stage" : "stage stage--intro"}>
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={[1, cappedPixelRatio(typeof window !== "undefined" ? window.devicePixelRatio : 1, { coarse: isCoarsePointer() })]}
         camera={{ fov: 44, near: 0.1, far: cameraConfig.far, position: [8, 34, 90] }}
         gl={{ antialias: true, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
       >
-        {realm === "city" && (
+        <FrameBudget />
+        {(realm === "city" || cityKept) && (
           <CityScene
             reducedMotion={reducedMotion}
             paused={paused}
@@ -271,20 +411,84 @@ export default function App() {
             onBallState={setBallState}
             onPlayState={setPlayState}
             onPlayPrompt={setPlayPrompt}
+            onReady={markSceneReady}
             rigRef={rigRef}
+            active={realm === "city"}
           />
         )}
-        {realm === "hidden" && <HiddenWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
-        {realm === "origin" && <OriginWorld reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("origin")} rigRef={rigRef} />}
-        {!unlocked && <IntroSky renderWorld={realm !== "city"} reducedMotion={reducedMotion} />}
+        {(realm === "hidden" || keptRealms.hidden) && <HiddenWorld active={realm === "hidden"} reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("hidden")} rigRef={rigRef} />}
+        {(realm === "origin" || keptRealms.origin) && <OriginWorld active={realm === "origin"} reducedMotion={reducedMotion} shot={shot} onReturn={() => returnToCity("origin")} rigRef={rigRef} />}
+        {!unlocked && <IntroSky renderWorld={realm !== "city"} reducedMotion={reducedMotion} onShadersReady={markShadersReady} />}
       </Canvas>
+
+      <div ref={transitionOverlay} className="realm-transition" aria-hidden="true" />
 
       {!started && (
         <div className="overlay overlay--intro">
-          <button type="button" className="start-button" onClick={handleStart} disabled={starting} aria-busy={starting}>
-            Launch Cyberphunk
-          </button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {preloadReady ? "cyberphunk ready" : ""}
+          </span>
+          <div className="launch-slot">
+            {preloadReady ? (
+              <button
+                type="button"
+                className="start-button start-button--ready launch-word launch-word--kerned"
+                aria-label="enter cyberphunk"
+                onPointerUp={() => unlockAudioGesture()}
+                onClick={handleStart}
+                disabled={starting}
+                aria-busy={starting}
+              >
+                {[
+                  ["c", "-0.10em"], ["y", "-0.08em"], ["b", "-0.08em"], ["e", "-0.10em"], ["r", "-0.10em"],
+                  ["p", "-0.08em"], ["h", "-0.08em"], ["u", "-0.08em"], ["n", "-0.14em"], ["k", "0em"],
+                ].map(([ch, mr], i) => (
+                  <span key={i} aria-hidden="true" style={{ marginRight: mr }}>
+                    {ch}
+                  </span>
+                ))}
+              </button>
+            ) : (
+              <span className="launch-word launch-word--loading launch-word--kerned" aria-hidden="true">
+                {[
+                  ["l", "-0.16em"], ["o", "-0.08em"], ["a", "-0.08em"], ["d", "-0.16em"],
+                  ["i", "-0.16em"], ["n", "-0.08em"], ["g", "0em"],
+                ].map(([ch, mr], i) => (
+                  <span key={i} aria-hidden="true" style={{ marginRight: mr }}>
+                    {ch}
+                  </span>
+                ))}
+              </span>
+            )}
+            <div
+              className={`launch-progress${preloadReady ? " launch-progress--done" : ""}`}
+              role="progressbar"
+              aria-label="loading cyberphunk"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={preloadReady ? 100 : preloadPct}
+              aria-hidden={preloadReady || undefined}
+            >
+              <div className="launch-progress__fill" style={{ width: `${preloadReady ? 100 : preloadPct}%` }} />
+            </div>
+          </div>
         </div>
+      )}
+
+      {started && (
+        <span
+          className={`city-wordmark launch-word--kerned${unlocked ? " city-wordmark--docked" : " city-wordmark--gliding"}`}
+          aria-label="cyberphunk"
+        >
+          {[
+            ["c", "-0.10em"], ["y", "-0.08em"], ["b", "-0.08em"], ["e", "-0.10em"], ["r", "-0.10em"],
+            ["p", "-0.08em"], ["h", "-0.08em"], ["u", "-0.08em"], ["n", "-0.14em"], ["k", "0em"],
+          ].map(([ch, mr], i) => (
+            <span key={i} aria-hidden="true" style={{ marginRight: mr }}>
+              {ch}
+            </span>
+          ))}
+        </span>
       )}
 
       {unlocked && (
@@ -299,7 +503,7 @@ export default function App() {
               onPointerUp={() => window.__cyberphunkShootRelease?.()}
               onPointerCancel={() => window.__cyberphunkShootRelease?.()}
               style={{
-                position: "fixed", right: "18px", bottom: "136px", zIndex: 25,
+                position: "fixed", right: "18px", bottom: "calc(136px + var(--dev-bottom-inset, 0px))", zIndex: 25,
                 padding: "10px 18px", borderRadius: "999px", border: "1px solid rgba(255,215,165,0.45)",
                 background: ballState.charging
                   ? `linear-gradient(90deg, rgba(217,120,85,0.92) ${Math.round(ballState.charge * 100)}%, rgba(22,16,28,0.84) ${Math.round(ballState.charge * 100)}%)`
@@ -316,7 +520,7 @@ export default function App() {
               className="ride-button"
               onClick={() => window.__cyberphunkToggleRide?.()}
               style={{
-                position: "fixed", right: "18px", bottom: "84px", zIndex: 25,
+                position: "fixed", right: "18px", bottom: "calc(84px + var(--dev-bottom-inset, 0px))", zIndex: 25,
                 padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(255,235,210,0.35)",
                 background: "rgba(22,16,28,0.82)", color: "#fff4e6", fontSize: "14px",
                 fontWeight: 600, letterSpacing: "0.02em", cursor: "pointer", backdropFilter: "blur(8px)",
@@ -326,10 +530,10 @@ export default function App() {
             </button>
           )}
           {realm === "city" && !playState && playPrompt && (
-            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "184px", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{playPrompt} (E)</button>
+            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "calc(184px + var(--dev-bottom-inset, 0px))", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{playPrompt} (E)</button>
           )}
           {realm === "city" && playState && (
-            <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onExit={() => window.__cyberphunkExitPlay?.()} />
+            <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onRelease={(g, i) => window.__cyberphunkTriggerPadUp?.(g, i)} onExit={() => window.__cyberphunkExitPlay?.()} />
           )}
           {inputReady && realm === "city" && <CityMap rigRef={rigRef} reducedMotion={reducedMotion} onJump={jumpTo} />}
         </>

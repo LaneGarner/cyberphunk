@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { palette } from "../config.js";
 import { woodTexture, concreteTexture, glowTexture, rng } from "./textures.js";
-import { getInstrumentMaterials } from "./instruments.js";
+import { getInstrumentMaterials, buildDrumKit, buildElectricPiano } from "./instruments.js";
 import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool } from "./rooftopPool.js";
 import { GREENBELT, RIVER_WALK } from "./cityLayout.js";
 import { RIVER_WALK_COLLIDERS, GREENBELT_COLLIDERS, greenbeltGround, buildRiverWalk, buildGreenbelt } from "./waterway.js";
@@ -649,6 +649,15 @@ function buildGym(M) {
   const light = new THREE.PointLight("#ffd4a8", 34, 22, 1.5);
   light.position.set(73, 5.4, 83);
   grp.add(light);
+  // Phase 6: energetic cyberpunk neon cove strips (cyan + coral) + mirror accent
+  const gymCyan = new THREE.MeshBasicMaterial({ color: new THREE.Color("#4ae8ff").multiplyScalar(1.8), toneMapped: false });
+  const gymCoral = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff6e88").multiplyScalar(1.6), toneMapped: false });
+  B.add(new THREE.BoxGeometry(18.5, 0.08, 0.08), gymCyan, [73, 5.8, GI.minZ + 0.14]);
+  B.add(new THREE.BoxGeometry(18.5, 0.08, 0.08), gymCoral, [73, 5.8, GI.maxZ - 0.14]);
+  B.add(new THREE.BoxGeometry(0.08, 0.08, 12.5), gymCyan, [GI.maxX - 0.14, 3.6, 83]);
+  const gymNeonLight = new THREE.PointLight("#46e0ff", 16, 18, 1.6);
+  gymNeonLight.position.set(73, 5.2, GI.minZ + 1.5);
+  grp.add(gymNeonLight);
 
   B.flush(grp);
   return { group: grp, roofs: [lamps] };
@@ -780,6 +789,10 @@ function buildLibrary() {
   const light = new THREE.PointLight("#ffd6a0", 30, 28, 1.5);
   light.position.set(-22, 5.8, -114.5);
   grp.add(light);
+  // Phase 6: cozy golden-hour warm wash, no neon
+  const warmWash = new THREE.PointLight("#ffb66c", 20, 26, 1.5);
+  warmWash.position.set(-22, 5.4, -114.5);
+  grp.add(warmWash);
 
   B.flush(grp);
   return { group: grp, roofs: [lamps] };
@@ -788,7 +801,7 @@ function buildLibrary() {
 // ---------- 4. Juice Bar (corner storefront facing west park, x=-67..-55, z=55..67) ----------
 export const JUICE = {
   minX: -67, maxX: -55, minZ: 55, maxZ: 67,
-  height: 4.8, wall: 0.4,
+  height: 5.6, wall: 0.4,
   doorMinZ: 59.2, doorMaxZ: 62.8, doorHeight: 3.1,
 };
 const JI = {
@@ -877,6 +890,14 @@ function buildJuiceBar() {
   const light = new THREE.PointLight("#fff0d4", 24, 16, 1.5);
   light.position.set(-60.5, 4.0, 61);
   grp.add(light);
+  // Phase 6: energetic sunset-coral & seafoam neon menu strip + under-counter glow
+  const juiceNeonA = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff7e5f").multiplyScalar(1.9), toneMapped: false });
+  const juiceNeonB = new THREE.MeshBasicMaterial({ color: new THREE.Color("#4df0c8").multiplyScalar(1.7), toneMapped: false });
+  B.add(new THREE.BoxGeometry(0.08, 0.1, 6.2), juiceNeonA, [JI.minX + 0.12, 3.45, 59.5]);
+  B.add(new THREE.BoxGeometry(0.08, 0.06, 5.6), juiceNeonB, [-61.55, 0.2, 59.2]);
+  const juiceGlow = new THREE.PointLight("#ff8c6a", 18, 14, 1.6);
+  juiceGlow.position.set(-61.0, 3.6, 60.0);
+  grp.add(juiceGlow);
 
   B.flush(grp);
   return { group: grp, roofs: [lamps] };
@@ -958,6 +979,10 @@ function buildFarmersMarket() {
   const light = new THREE.PointLight("#ffdca0", 28, 32, 1.5);
   light.position.set(24, 5.2, 124);
   grp.add(light);
+  // Phase 6: warm golden-hour market lantern glow, no neon
+  const marketGold = new THREE.PointLight("#ffbe76", 24, 36, 1.4);
+  marketGold.position.set(24, 5.6, 124);
+  grp.add(marketGold);
 
   B.flush(grp);
   return { group: grp };
@@ -1026,14 +1051,267 @@ function buildVegetableGarden() {
   addBox(B, soil, sc.minX + 0.1, sc.minX + 1.0, 0.88, 0.95, sc.minZ + 0.2, sc.minZ + 1.35);
   addBox(B, cedar, sc.minX, sc.minX + 1.1, 0, 0.92, sc.minZ + 1.65, sc.maxZ - 0.1);
   addBox(B, soil, sc.minX + 0.1, sc.minX + 1.0, 0.88, 0.95, sc.minZ + 1.75, sc.maxZ - 0.2);
+  // Phase 6: warm golden-hour lantern light over the organic garden, no neon
+  const gardenGold = new THREE.PointLight("#ffc77d", 14, 16, 1.5);
+  gardenGold.position.set(-33.5, 3.6, 63.5);
+  grp.add(gardenGold);
 
   B.flush(grp);
   return { group: grp };
 }
 
 
+// ---------- 7. Recording Studio (block-5-1, x=112..132, z=-91..-71, door faces north) ----------
+export const STUDIO = {
+  minX: 112, maxX: 132, minZ: -91, maxZ: -71,
+  height: 6.2, wall: 0.4,
+  doorMinX: 120, doorMaxX: 124, doorHeight: 3.4,
+};
+const SI = {
+  minX: STUDIO.minX + STUDIO.wall, maxX: STUDIO.maxX - STUDIO.wall,
+  minZ: STUDIO.minZ + STUDIO.wall, maxZ: STUDIO.maxZ - STUDIO.wall,
+};
+export const STUDIO_FURNITURE = {
+  consoleDesk: aabb(118.2, 123.6, -85.8, -83.4, 1.5),
+  outboardRack: aabb(SI.minX, SI.minX + 1.2, -88.2, -83.2, 2.1),
+  clientCouch: aabb(SI.maxX - 1.4, SI.maxX, -88.2, -83.2, 1.15),
+  partitionW: aabb(SI.minX, 120.0, -81.0, -80.5, STUDIO.height),
+  partitionE: aabb(124.0, SI.maxX, -81.0, -80.5, STUDIO.height),
+  liveDrums: aabb(SI.minX, 117.2, -76.0, SI.maxZ, 2.2),
+  liveKeysAmp: aabb(126.8, SI.maxX, -76.0, SI.maxZ, 1.8),
+  vocalBooth: aabb(120.0, 124.0, -74.0, SI.maxZ, 2.5),
+};
+
+function buildRecordingStudio(M) {
+  const grp = new THREE.Group();
+  grp.name = "space-recording-studio";
+  const B = makeBatcher();
+  const darkFloor = std({ map: woodTexture({ light: "#5c4230", dark: "#2b1c12", seed: 301, repeat: [6, 5] }), roughness: 0.55 });
+  const liveWood = std({ map: woodTexture({ light: "#b58453", dark: "#6c4624", seed: 302, repeat: [5, 5] }), roughness: 0.48 });
+  const acoustic = std({ color: "#2d2630", roughness: 0.92 });
+  const walnut = std({ map: woodTexture({ light: "#7a4a2a", dark: "#3b2010", seed: 303 }), roughness: 0.45 });
+  const leather = std({ color: "#4e2a24", roughness: 0.65 });
+  const metal = std({ color: "#222028", metalness: 0.55, roughness: 0.35 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: "#cbe4f0", transparent: true, opacity: 0.24, roughness: 0.08, metalness: 0.1 });
+  const cyanGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e6ff").multiplyScalar(1.7), toneMapped: false });
+  const amberGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffbe64").multiplyScalar(1.6), toneMapped: false });
+  const onAirRed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff3a3a").multiplyScalar(2.2), toneMapped: false });
+  const greenVu = new THREE.MeshBasicMaterial({ color: new THREE.Color("#4dff88").multiplyScalar(1.6), toneMapped: false });
+
+  // Control room (north half) & live room (south half) floors
+  addBox(B, darkFloor, SI.minX, SI.maxX, 0, 0.04, SI.minZ, -81.0);
+  addBox(B, liveWood, SI.minX, SI.maxX, 0, 0.04, -80.5, SI.maxZ);
+  addBox(B, darkFloor, 120.0, 124.0, 0, 0.04, -81.0, -80.5);
+
+  // Acoustic partition wall with angled studio observation glass windows + glowing red ON AIR bar
+  for (const [x0, x1] of [[SI.minX, 120.0], [124.0, SI.maxX]]) {
+    addBox(B, acoustic, x0, x1, 0, 1.15, -81.0, -80.5);
+    addBox(B, acoustic, x0, x1, 3.6, STUDIO.height, -81.0, -80.5);
+    addBox(B, walnut, x0, x0 + 0.55, 1.15, 3.6, -81.0, -80.5);
+    addBox(B, walnut, x1 - 0.55, x1, 1.15, 3.6, -81.0, -80.5);
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 - 1.1, 2.35, 0.08), glass);
+    pane.position.set((x0 + x1) / 2, 2.38, -80.75);
+    grp.add(pane);
+  }
+  addBox(B, acoustic, 120.0, 124.0, 3.2, STUDIO.height, -81.0, -80.5);
+  addBox(B, onAirRed, 121.3, 122.7, 3.55, 3.82, -81.08, -80.98);
+  addBox(B, onAirRed, 121.3, 122.7, 3.55, 3.82, -80.52, -80.42);
+
+  // Control room: large analog mixing console, VU meter bridge, twin studio monitors, cyan underglow
+  const cd = STUDIO_FURNITURE.consoleDesk;
+  addBox(B, walnut, cd.minX, cd.maxX, 0, 0.84, cd.minZ, cd.maxZ);
+  addBox(B, metal, cd.minX + 0.16, cd.maxX - 0.16, 0.84, 1.02, cd.minZ + 0.18, cd.maxZ - 0.25);
+  addBox(B, metal, cd.minX + 0.2, cd.maxX - 0.2, 1.02, 1.38, cd.maxZ - 0.45, cd.maxZ - 0.08);
+  for (let i = 0; i < 8; i++) {
+    const vx = cd.minX + 0.55 + i * 0.62;
+    addBox(B, i % 3 === 0 ? amberGlow : greenVu, vx - 0.18, vx + 0.18, 1.12, 1.28, cd.maxZ - 0.48, cd.maxZ - 0.44);
+  }
+  addBox(B, cyanGlow, cd.minX + 0.3, cd.maxX - 0.3, 0.14, 0.2, cd.minZ + 0.1, cd.minZ + 0.16);
+  for (const mx of [119.3, 122.5]) {
+    addBox(B, metal, mx - 0.22, mx + 0.22, 1.02, 1.48, cd.maxZ - 0.42, cd.maxZ - 0.04);
+    B.add(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 14), amberGlow, [mx, 1.26, cd.maxZ - 0.43], [Math.PI / 2, 0, 0]);
+  }
+
+  // Outboard gear rack against west wall
+  const or = STUDIO_FURNITURE.outboardRack;
+  addBox(B, walnut, or.minX, or.maxX, 0, 1.95, or.minZ, or.maxZ);
+  for (let r = 0; r < 4; r++) {
+    addBox(B, metal, or.maxX - 0.06, or.maxX + 0.01, 0.3 + r * 0.4, 0.62 + r * 0.4, or.minZ + 0.25, or.maxZ - 0.25);
+    addBox(B, r % 2 === 0 ? cyanGlow : amberGlow, or.maxX, or.maxX + 0.03, 0.43 + r * 0.4, 0.48 + r * 0.4, or.minZ + 0.5, or.maxZ - 0.5);
+  }
+
+  // Plush client leather couch along east wall
+  const cc = STUDIO_FURNITURE.clientCouch;
+  addBox(B, leather, cc.minX, cc.maxX, 0.1, 0.52, cc.minZ, cc.maxZ);
+  addBox(B, leather, cc.maxX - 0.38, cc.maxX, 0.52, 1.08, cc.minZ, cc.maxZ);
+  addBox(B, leather, cc.minX, cc.maxX, 0.52, 0.82, cc.minZ, cc.minZ + 0.32);
+  addBox(B, leather, cc.minX, cc.maxX, 0.52, 0.82, cc.maxZ - 0.32, cc.maxZ);
+
+  // Live room: wood-slat acoustic diffusers on south wall, drum kit, electric piano, vocal booth mic
+  for (let dx = SI.minX + 0.8; dx < SI.maxX - 0.6; dx += 0.65) {
+    addBox(B, walnut, dx, dx + 0.24, 0.6, 5.2, SI.maxZ - 0.14, SI.maxZ);
+  }
+  const ld = STUDIO_FURNITURE.liveDrums;
+  addBox(B, std({ color: "#7a3832", roughness: 0.95 }), ld.minX + 0.2, ld.maxX - 0.1, 0.04, 0.07, ld.minZ + 0.2, ld.maxZ - 0.2);
+  const drums = buildDrumKit();
+  drums.scale.setScalar(0.18);
+  drums.position.set(114.8, 0.06, -73.8);
+  drums.rotation.y = Math.PI * 0.2;
+  grp.add(drums);
+  const ep = buildElectricPiano(0.25);
+  ep.position.set(129.0, 0.04, -73.6);
+  ep.rotation.y = Math.PI;
+  grp.add(ep);
+  const vb = STUDIO_FURNITURE.vocalBooth;
+  addBox(B, acoustic, vb.minX, vb.minX + 0.24, 0, 2.4, vb.minZ + 0.2, vb.maxZ);
+  addBox(B, acoustic, vb.maxX - 0.24, vb.maxX, 0, 2.4, vb.minZ + 0.2, vb.maxZ);
+  B.add(new THREE.CylinderGeometry(0.025, 0.03, 1.65, 8), M.chrome, [122.0, 0.85, -72.8]);
+  B.add(new THREE.CylinderGeometry(0.05, 0.045, 0.22, 12), M.brushedAlum, [122.0, 1.72, -72.8]);
+
+  const ctrlLight = new THREE.PointLight("#ffcb8c", 28, 22, 1.5);
+  ctrlLight.position.set(122, 5.2, -85.8);
+  grp.add(ctrlLight);
+  const liveLight = new THREE.PointLight("#ffd6a2", 34, 26, 1.4);
+  liveLight.position.set(122, 5.4, -75.5);
+  grp.add(liveLight);
+
+  B.flush(grp);
+  return { group: grp };
+}
+
+// ---------- 8. Music Hall (block-0-1, x=-135..-115, z=-91..-73, door faces north) ----------
+export const MUSIC_HALL = {
+  minX: -135, maxX: -115, minZ: -91, maxZ: -73,
+  height: 9.2, wall: 0.4,
+  doorMinX: -127, doorMaxX: -123, doorHeight: 3.6,
+};
+const MI = {
+  minX: MUSIC_HALL.minX + MUSIC_HALL.wall, maxX: MUSIC_HALL.maxX - MUSIC_HALL.wall,
+  minZ: MUSIC_HALL.minZ + MUSIC_HALL.wall, maxZ: MUSIC_HALL.maxZ - MUSIC_HALL.wall,
+};
+export const MUSIC_HALL_FURNITURE = {
+  stage: aabb(-132.2, -117.8, -78.2, MI.maxZ, 2.2),
+  pewsW: aabb(-132.4, -127.4, -85.8, -80.8, 1.05),
+  pewsE: aabb(-122.6, -117.6, -85.8, -80.8, 1.05),
+};
+
+function buildMusicHall() {
+  const grp = new THREE.Group();
+  grp.name = "space-music-hall";
+  const B = makeBatcher();
+  const oakFloor = std({ map: woodTexture({ light: "#c79763", dark: "#7d5129", seed: 401, repeat: [6, 6] }), roughness: 0.48 });
+  const warmTimber = std({ map: woodTexture({ light: "#9f6c3d", dark: "#563218", seed: 402, repeat: [4, 3] }), roughness: 0.52 });
+  const darkWalnut = std({ map: woodTexture({ light: "#6c4223", dark: "#32190a", seed: 403 }), roughness: 0.45 });
+  const ebony = std({ color: "#151316", roughness: 0.16, metalness: 0.18 });
+  const brass = std({ color: "#cfa352", metalness: 0.82, roughness: 0.25 });
+  const creamPlaster = std({ color: "#e8dac6", roughness: 0.86 });
+  const goldenWindow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd89b").multiplyScalar(1.35), toneMapped: false });
+
+  // Warm oak nave floor + subtle central runner
+  addBox(B, oakFloor, MI.minX, MI.maxX, 0, 0.04, MI.minZ, MI.maxZ);
+  addBox(B, std({ color: "#7f3f34", roughness: 0.92 }), -126.2, -123.8, 0.04, 0.06, MI.minZ, -78.2);
+
+  // Tall narrow golden-hour lancet-inspired windows along west & east walls (warm natural light, no neon)
+  for (let wz = -88.2; wz <= -76.2; wz += 3.0) {
+    addBox(B, darkWalnut, MI.minX, MI.minX + 0.16, 1.8, 6.8, wz - 0.55, wz + 0.55);
+    addBox(B, goldenWindow, MI.minX + 0.12, MI.minX + 0.2, 2.0, 6.5, wz - 0.36, wz + 0.36);
+    addBox(B, darkWalnut, MI.maxX - 0.16, MI.maxX, 1.8, 6.8, wz - 0.55, wz + 0.55);
+    addBox(B, goldenWindow, MI.maxX - 0.2, MI.maxX - 0.12, 2.0, 6.5, wz - 0.36, wz + 0.36);
+  }
+  // Subtle circular rose-inspired golden transom window high on the south apse wall
+  B.add(new THREE.CylinderGeometry(1.45, 1.45, 0.14, 24), darkWalnut, [-125.0, 7.1, MI.maxZ - 0.12], [Math.PI / 2, 0, 0]);
+  B.add(new THREE.CylinderGeometry(1.22, 1.22, 0.16, 24), goldenWindow, [-125.0, 7.1, MI.maxZ - 0.14], [Math.PI / 2, 0, 0]);
+
+  // Elevated warm-wood chamber stage + vertical timber acoustic backdrop (vaguely organ-pipe-inspired)
+  const st = MUSIC_HALL_FURNITURE.stage;
+  addBox(B, warmTimber, st.minX, st.maxX, 0, 0.58, st.minZ, st.maxZ);
+  addBox(B, darkWalnut, st.minX + 0.2, st.maxX - 0.2, 0.58, 0.64, st.minZ, st.minZ + 0.18);
+  for (let i = 0; i < 15; i++) {
+    const px = -130.6 + i * 0.8;
+    const h = 4.6 - Math.abs(i - 7) * 0.32;
+    B.add(new THREE.CylinderGeometry(0.14, 0.14, h, 10), i % 3 === 0 ? brass : warmTimber, [px, 0.58 + h / 2, st.maxZ - 0.42]);
+  }
+  // Concert grand piano (ebony body, open lid, ivory keys, brass pedals, bench)
+  addBox(B, ebony, -126.8, -123.2, 1.18, 1.48, -76.9, -74.6);
+  addBox(B, ebony, -126.8, -123.2, 1.48, 1.54, -76.2, -74.6);
+  B.add(new THREE.BoxGeometry(3.4, 0.06, 2.0), ebony, [-125.0, 1.95, -75.5], [-0.36, 0, 0]);
+  B.add(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 8), brass, [-123.6, 1.82, -76.2], [0, 0, -0.15]);
+  for (const [lx, lz] of [[-126.5, -74.9], [-123.5, -74.9], [-125.0, -76.6]]) {
+    addBox(B, ebony, lx - 0.09, lx + 0.09, 0.58, 1.18, lz - 0.09, lz + 0.09);
+  }
+  addBox(B, creamPlaster, -126.5, -123.5, 1.24, 1.32, -77.12, -76.85);
+  addBox(B, darkWalnut, -125.8, -124.2, 0.58, 1.02, -77.85, -77.35);
+  B.add(new THREE.CylinderGeometry(0.24, 0.3, 0.82, 12), warmTimber, [-121.4, 1.22, -76.2]);
+  B.add(new THREE.CylinderGeometry(0.03, 0.03, 0.65, 8), darkWalnut, [-121.4, 1.82, -76.2]);
+  for (const mx of [-129.4, -120.2]) {
+    B.add(new THREE.CylinderGeometry(0.025, 0.03, 1.1, 8), brass, [mx, 1.12, -76.6]);
+    B.add(new THREE.BoxGeometry(0.55, 0.36, 0.04), darkWalnut, [mx, 1.68, -76.6], [0.4, 0, 0]);
+  }
+
+  // Two symmetrical banks of warm wooden chamber benches / pews (3 rows each)
+  for (const bank of [MUSIC_HALL_FURNITURE.pewsW, MUSIC_HALL_FURNITURE.pewsE]) {
+    for (let row = 0; row < 3; row++) {
+      const rz = bank.minZ + 0.75 + row * 1.7;
+      addBox(B, warmTimber, bank.minX + 0.1, bank.maxX - 0.1, 0.42, 0.5, rz - 0.25, rz + 0.25);
+      addBox(B, darkWalnut, bank.minX + 0.1, bank.maxX - 0.1, 0.5, 0.98, rz - 0.28, rz - 0.18);
+      addBox(B, darkWalnut, bank.minX + 0.15, bank.minX + 0.3, 0, 0.95, rz - 0.28, rz + 0.25);
+      addBox(B, darkWalnut, bank.maxX - 0.3, bank.maxX - 0.15, 0, 0.95, rz - 0.28, rz + 0.25);
+    }
+  }
+
+  // Ribbed vaulted wooden arches overhead (attached to roofs so they hide cleanly when inside)
+  const arches = new THREE.Group();
+  arches.name = "music-hall-arches";
+  const archGeo = new THREE.TorusGeometry(9.3, 0.24, 8, 28, Math.PI);
+  for (const az of [-87.5, -83.5, -79.5, -75.5]) {
+    const a = new THREE.Mesh(archGeo, darkWalnut);
+    a.position.set(-125.0, 5.2, az);
+    arches.add(a);
+  }
+  grp.add(arches);
+
+  // Warm golden-hour natural interior lighting (no neon)
+  const stageLight = new THREE.PointLight("#ffd08e", 38, 28, 1.4);
+  stageLight.position.set(-125.0, 7.2, -76.0);
+  grp.add(stageLight);
+  const naveLight = new THREE.PointLight("#ffc478", 32, 30, 1.4);
+  naveLight.position.set(-125.0, 6.8, -84.0);
+  grp.add(naveLight);
+
+  B.flush(grp);
+  return { group: grp, roofs: [arches] };
+}
+
 // ---------- registry ----------
 export const NEW_SPACES = {
+  "music-hall": {
+    interior: MI,
+    ceiling: MUSIC_HALL.height,
+    extents: [box(MUSIC_HALL.minX, MUSIC_HALL.maxX, MUSIC_HALL.minZ, MUSIC_HALL.maxZ)],
+    colliders: Object.values(MUSIC_HALL_FURNITURE),
+    shell: {
+      box: box(MUSIC_HALL.minX, MUSIC_HALL.maxX, MUSIC_HALL.minZ, MUSIC_HALL.maxZ),
+      height: MUSIC_HALL.height,
+      wall: MUSIC_HALL.wall,
+      door: { side: "minZ", from: MUSIC_HALL.doorMinX, to: MUSIC_HALL.doorMaxX, height: MUSIC_HALL.doorHeight },
+      style: "stone",
+    },
+    build: buildMusicHall,
+  },
+  "recording-studio": {
+    interior: SI,
+    ceiling: STUDIO.height,
+    extents: [box(STUDIO.minX, STUDIO.maxX, STUDIO.minZ, STUDIO.maxZ)],
+    colliders: Object.values(STUDIO_FURNITURE),
+    shell: {
+      box: box(STUDIO.minX, STUDIO.maxX, STUDIO.minZ, STUDIO.maxZ),
+      height: STUDIO.height,
+      wall: STUDIO.wall,
+      door: { side: "minZ", from: STUDIO.doorMinX, to: STUDIO.doorMaxX, height: STUDIO.doorHeight },
+      style: "concrete",
+    },
+    build: buildRecordingStudio,
+  },
   "coffee-shop": {
     interior: CI,
     ceiling: COFFEE.height,

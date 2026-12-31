@@ -2,10 +2,10 @@
 // a position is inside, and the URL to write back with history.replaceState.
 
 export const REALM_SLUGS = ["hidden", "origin"];
-export const PLACE_REDIRECTS = { "noodle-alley": "pizzeria" };
+export const PLACE_REDIRECTS = { "noodle-alley": "pizzeria", "pawn-shop": "music-store" };
 
 /** Spaces that were removed: old links open the city start, old saved views are ignored. */
-export const RETIRED_PLACES = ["laundromat-2am"];
+export const RETIRED_PLACES = ["laundromat-2am", "rain-soaked-plaza"];
 
 export function parsePlace(search, spaces) {
   const q = new URLSearchParams(search);
