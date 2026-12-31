@@ -21,7 +21,7 @@ export default function PlayPads({ playState, onTrigger, onExit }) {
       style={{
         position: "fixed",
         left: "50%",
-        bottom: "18px",
+        bottom: "calc(18px + var(--dev-bottom-inset, 0px))",
         transform: "translateX(-50%)",
         zIndex: 30,
         width: "min(680px, calc(100vw - 24px))",

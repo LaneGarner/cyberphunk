@@ -138,7 +138,7 @@ body,
 
 .hud--zoom {
   right: max(1rem, env(safe-area-inset-right));
-  bottom: max(1.25rem, env(safe-area-inset-bottom));
+  bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--dev-bottom-inset, 0px));
   flex-direction: column;
 }
 
@@ -195,7 +195,7 @@ body,
   .joystick {
     position: fixed;
     left: max(1.25rem, env(safe-area-inset-left));
-    bottom: max(1.25rem, env(safe-area-inset-bottom));
+    bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--dev-bottom-inset, 0px));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -217,7 +217,7 @@ body,
   .touch-jump {
     position: fixed;
     right: max(1.25rem, env(safe-area-inset-right));
-    bottom: max(5.4rem, calc(env(safe-area-inset-bottom) + 4.2rem));
+    bottom: calc(max(5.4rem, calc(env(safe-area-inset-bottom) + 4.2rem)) + var(--dev-bottom-inset, 0px));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -508,7 +508,7 @@ body,
   display: flex;
   flex-direction: column;
   width: min(23rem, calc(100vw - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right))));
-  max-height: calc(100dvh - var(--panel-top) - max(1rem, env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - var(--panel-top) - max(1rem, env(safe-area-inset-bottom)) - var(--dev-bottom-inset, 0px));
   padding: 0.5rem;
   border: 1px solid rgb(244 227 200 / 0.3);
   border-radius: 1rem;
@@ -710,4 +710,12 @@ body,
   .controls-panel {
     animation: none;
   }
+}
+
+/* Dev deploy only (VITE_DEV_SITE=1): clear the bottom Netlify badge/drawer. */
+:root {
+  --dev-bottom-inset: 0px;
+}
+html[data-dev-site="1"] {
+  --dev-bottom-inset: 64px;
 }

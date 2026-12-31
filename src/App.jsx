@@ -19,6 +19,10 @@ import { cityRides } from "./world/rides.js";
 import { placeStartView } from "./world/placeView.js";
 
 const SHOT_REALMS = { hidden: "hidden", origin: "origin" };
+// Dev-site-only bottom clearance for the Netlify badge (enabled solely when VITE_DEV_SITE=1).
+if (typeof document !== "undefined" && import.meta.env?.VITE_DEV_SITE === "1") {
+  document.documentElement.dataset.devSite = "1";
+}
 
 function useReducedMotion() {
   const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -369,7 +373,7 @@ export default function App() {
               onPointerUp={() => window.__cyberphunkShootRelease?.()}
               onPointerCancel={() => window.__cyberphunkShootRelease?.()}
               style={{
-                position: "fixed", right: "18px", bottom: "136px", zIndex: 25,
+                position: "fixed", right: "18px", bottom: "calc(136px + var(--dev-bottom-inset, 0px))", zIndex: 25,
                 padding: "10px 18px", borderRadius: "999px", border: "1px solid rgba(255,215,165,0.45)",
                 background: ballState.charging
                   ? `linear-gradient(90deg, rgba(217,120,85,0.92) ${Math.round(ballState.charge * 100)}%, rgba(22,16,28,0.84) ${Math.round(ballState.charge * 100)}%)`
@@ -386,7 +390,7 @@ export default function App() {
               className="ride-button"
               onClick={() => window.__cyberphunkToggleRide?.()}
               style={{
-                position: "fixed", right: "18px", bottom: "84px", zIndex: 25,
+                position: "fixed", right: "18px", bottom: "calc(84px + var(--dev-bottom-inset, 0px))", zIndex: 25,
                 padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(255,235,210,0.35)",
                 background: "rgba(22,16,28,0.82)", color: "#fff4e6", fontSize: "14px",
                 fontWeight: 600, letterSpacing: "0.02em", cursor: "pointer", backdropFilter: "blur(8px)",
@@ -396,7 +400,7 @@ export default function App() {
             </button>
           )}
           {realm === "city" && !playState && playPrompt && (
-            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "184px", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{playPrompt} (E)</button>
+            <button type="button" className="play-prompt-button" onClick={() => window.__cyberphunkEnterPlay?.()} style={{ position: "fixed", right: "18px", bottom: "calc(184px + var(--dev-bottom-inset, 0px))", zIndex: 25, padding: "10px 16px", borderRadius: "999px", border: "1px solid rgba(175,235,215,0.45)", background: "rgba(22,16,28,0.84)", color: "#fff4e6", fontSize: "14px", fontWeight: 600, cursor: "pointer", backdropFilter: "blur(8px)" }}>{playPrompt} (E)</button>
           )}
           {realm === "city" && playState && (
             <PlayPads playState={playState} onTrigger={(g, i) => window.__cyberphunkTriggerPad?.(g, i)} onExit={() => window.__cyberphunkExitPlay?.()} />
