@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { input, pollKeys, consumeHop, disarmHop } from "./input.js";
-import { clearOrbit, CAMERA_MIN_GAP } from "./cameraClearance.js";
+import { boxAt, springArmTarget, stepSpringArm, CAMERA_MIN_GAP, SPRING_MIN_GAP } from "./cameraClearance.js";
 import {
   keySpeedFraction,
   moveWithSubsteps,
@@ -28,6 +28,8 @@ import {
   facingForYaw,
   moveVector,
   prefersFirstPerson,
+  prefersFollowCamera,
+  stepFollowYaw,
   reportZoomLimits,
   stepViewBlend,
   zoomHold,
@@ -115,6 +117,7 @@ export function usePlayerRig({
   maxPitch = cameraConfig.maxPitch,
   allowUnderground = false,
   ignoreSavedView = false,
+  ignoreCameraBox = null,
   onTap,
 }) {
   const { camera, gl, size } = useThree();
@@ -122,6 +125,9 @@ export function usePlayerRig({
   const marker = useRef();
   const onTapRef = useRef(onTap);
   onTapRef.current = onTap;
+  const ignoreCameraBoxRef = useRef(ignoreCameraBox);
+  ignoreCameraBoxRef.current = ignoreCameraBox;
+  const draggingRef = useRef(false);
 
   const state = useMemo(() => {
     const y = groundAt(start[0], start[1]);
@@ -222,6 +228,7 @@ export function usePlayerRig({
       if (!drag) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > cameraConfig.dragThresholdPx) {
         drag.moved = true;
+        draggingRef.current = true;
       }
       if (drag.moved && wantsFirstPerson()) {
         // Look around: same heading direction as the orbit, dragging down looks down.
@@ -250,6 +257,7 @@ export function usePlayerRig({
       if (pointers.size < 2) pinch = null;
       if (pointers.size === 0) {
         drag = null;
+        draggingRef.current = false;
         stopListening();
       }
       if (wasTap) tap(e);
@@ -376,6 +384,7 @@ export function usePlayerRig({
     const hop = state.hop;
     let vx = 0;
     let vz = 0;
+    let movingBack = false;
 
     const firstPerson = wantsFirstPerson();
 
@@ -397,6 +406,7 @@ export function usePlayerRig({
       if (k.has("left")) inX -= 1;
       if (k.has("right")) inX += 1;
       if (inX !== 0 || inZ !== 0) speedFrac = keySpeedFraction(k, walkFrac);
+      movingBack = inZ > 0 && Math.abs(inX) < 0.05;
 
       const stickLen = Math.min(1, Math.hypot(input.stick.x, input.stick.y));
       if (speedFrac === 0 && stickLen > 0.08) {
@@ -513,6 +523,14 @@ export function usePlayerRig({
     if (wantFacing !== null) {
       state.facing += wrapAngle(wantFacing - state.facing) * (reducedMotion ? 1 : Math.min(1, dt * 12));
     }
+    if (!shot && !firstPerson && input.enabled && intro.phase === "done" && moving > 0.25 && prefersFollowCamera()) {
+      state.tYaw = stepFollowYaw(state.tYaw, state.facing, dt, {
+        active: true,
+        dragging: draggingRef.current,
+        movingBack,
+        reducedMotion,
+      });
+    }
 
     if (figure.current) {
       figure.current.visible = true;
@@ -557,19 +575,32 @@ export function usePlayerRig({
     const wide = wideLift ? clamp((state.dist - 20) / (maxDistance - 20), 0, 1) : 0;
     const headY = p.y + 1.2 * scale;
     const want = Math.max(CAMERA_MIN_GAP, dist * (portrait ? 1.18 : 1));
-    // Buildings between camera and figure are left alone (the figure just goes out of
-    // sight); only a camera that would sit inside a building eases out of it.
-    const clear = clearOrbit({ head: [p.x, headY, p.z], yaw, pitch, dist: want, boxes: cameraColliders, maxPitch, prev: state.clear });
-    state.clear = clear;
-    const ease = (cur, target) => (reducedMotion ? target : cur + (target - cur) * Math.min(1, dt * (Math.abs(target) > Math.abs(cur) ? 10 : 4)));
-    state.clearDist = ease(state.clearDist ?? 0, clear.dist - want);
-    state.clearPitch = ease(state.clearPitch ?? 0, clear.pitch - pitch);
-    const camDist = Math.max(CAMERA_MIN_GAP, want + state.clearDist);
-    const camPitch = pitch + state.clearPitch;
-    const cp = Math.cos(camPitch);
+    const cp = Math.cos(pitch);
     const dirX = Math.sin(yaw) * cp;
-    const dirY = Math.sin(camPitch);
+    const dirY = Math.sin(pitch);
     const dirZ = Math.cos(yaw) * cp;
+    const head = [p.x, headY, p.z];
+    const dir = [dirX, dirY, dirZ];
+    const arm = springArmTarget({
+      head,
+      dir,
+      want,
+      boxes: cameraColliders,
+      minGap: SPRING_MIN_GAP,
+      prevTarget: state.armTarget ?? null,
+      ignoreBox: ignoreCameraBoxRef.current,
+    });
+    state.armTarget = arm.dist;
+    let camDist = stepSpringArm(state.armDist ?? want, arm.dist, dt, { reducedMotion });
+    // Never let smoothed camera sit inside a solid wall/building even mid-ease.
+    const cx = p.x + dirX * camDist;
+    const cy = allowUnderground ? headY + dirY * camDist : Math.max(headY + dirY * camDist, p.y + cameraConfig.minHeightAbovePlayer);
+    const cz = p.z + dirZ * camDist;
+    const insideBox = boxAt(cx, cy, cz, cameraColliders);
+    if (insideBox && !(ignoreCameraBoxRef.current && ignoreCameraBoxRef.current(insideBox))) {
+      camDist = Math.min(camDist, arm.dist);
+    }
+    state.armDist = camDist;
 
     camera.fov = portrait ? 54 : 44;
     camera.position.set(

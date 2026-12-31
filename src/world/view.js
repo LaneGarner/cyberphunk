@@ -4,6 +4,15 @@
 import { ZOOM } from "./motion.js";
 
 const STORAGE_KEY = "cyberphunk:view";
+const FOLLOW_STORAGE_KEY = "cyberphunk:followCamera";
+
+function loadFollowCamera() {
+  try {
+    return globalThis.localStorage?.getItem(FOLLOW_STORAGE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 function loadFirstPerson() {
   try {
@@ -13,7 +22,7 @@ function loadFirstPerson() {
   }
 }
 
-let snapshot = { firstPerson: loadFirstPerson(), canZoomIn: true, canZoomOut: true };
+let snapshot = { firstPerson: loadFirstPerson(), followCamera: loadFollowCamera(), canZoomIn: true, canZoomOut: true };
 const listeners = new Set();
 
 function update(patch) {
@@ -43,6 +52,20 @@ export function setFirstPerson(on) {
 }
 
 export const toggleFirstPerson = () => setFirstPerson(!snapshot.firstPerson);
+
+export const prefersFollowCamera = () => snapshot.followCamera;
+
+export function setFollowCamera(on) {
+  const val = Boolean(on);
+  try {
+    globalThis.localStorage?.setItem(FOLLOW_STORAGE_KEY, val ? "on" : "off");
+  } catch {
+    // storage may be unavailable; the choice still holds for this visit
+  }
+  update({ followCamera: val });
+}
+
+export const toggleFollowCamera = () => setFollowCamera(!snapshot.followCamera);
 
 export function reportZoomLimits(canZoomIn, canZoomOut) {
   update({ canZoomIn, canZoomOut });
@@ -83,6 +106,22 @@ export const lookDirection = (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) })
 
 /** Figure facing (atan2(x, z) convention) that matches a view heading. */
 export const facingForYaw = (yaw) => Math.atan2(Math.sin(yaw + Math.PI), Math.cos(yaw + Math.PI));
+
+/** Camera yaw that sits directly behind a figure facing `facing`. */
+export const yawForFacing = (facing) => Math.atan2(Math.sin(facing + Math.PI), Math.cos(facing + Math.PI));
+
+/**
+ * Smoothly swings camera yaw behind the figure when follow-from-behind is active.
+ * Pauses while dragging or walking straight backward so backing up never spins the camera.
+ */
+export function stepFollowYaw(yaw, facing, dt, { active = true, dragging = false, movingBack = false, reducedMotion = false, rate = 3.5 } = {}) {
+  if (!active || dragging || movingBack) return yaw;
+  const target = yawForFacing(facing);
+  const diff = Math.atan2(Math.sin(target - yaw), Math.cos(target - yaw));
+  if (Math.abs(diff) < 1e-4) return yaw;
+  if (reducedMotion) return yaw + diff;
+  return yaw + diff * (1 - Math.exp(-rate * dt));
+}
 
 // Eye height in figure units: level with the headphone cups on PlayerFigure.
 export const FIGURE_EYE_HEIGHT = 0.86;

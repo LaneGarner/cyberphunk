@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boxAt, clearOrbit, CAMERA_MIN_GAP } from "./world/cameraClearance.js";
+import { boxAt, clearOrbit, CAMERA_MIN_GAP, SPRING_MIN_GAP, isSolidCameraBlocker, springArmTarget, stepSpringArm, segmentHitsBox, shouldCutawayWall } from "./world/cameraClearance.js";
 import { buildingAABBs, groundHeightAt, spaceInteriors } from "./world/city.js";
 import { placeEntryDistance } from "./world/placeView.js";
 import { builtSpaces, cameraConfig, playerConfig } from "./config.js";
@@ -60,6 +60,49 @@ test("anywhere in the city the camera ends up outside every building and clear o
     }
   }
   assert.ok(checked > 1000 && moved > 0, `checked ${checked}, moved ${moved}`);
+});
+
+test("spring arm pulls camera in front of a wall between figure and camera, and ignores thin props", () => {
+  const wall = { minX: -5, maxX: 5, minZ: 4, maxZ: 6, height: 10 };
+  const pole = { shape: "cylinder", minX: -0.2, maxX: 0.2, minZ: 3, maxZ: 3.4, height: 5.5 };
+  const bench = { minX: -0.6, maxX: 0.6, minZ: 3, maxZ: 3.5, height: 0.9 };
+  assert.equal(isSolidCameraBlocker(wall), true);
+  assert.equal(isSolidCameraBlocker(pole), false);
+  assert.equal(isSolidCameraBlocker(bench), false);
+
+  const head = [0, 1.7, 0];
+  const dir = [0, 0, 1];
+  const hit = springArmTarget({ head, dir, want: 12, boxes: [wall, pole, bench] });
+  assert.equal(hit.blocked, true);
+  assert.ok(hit.dist >= SPRING_MIN_GAP && hit.dist < 4, `pulled in front of wall: ${hit.dist}`);
+  assert.equal(boxAt(0, 1.7, hit.dist, [wall]), null, "camera is not inside wall");
+
+  // With only thin props, spring arm leaves distance untouched.
+  const clear = springArmTarget({ head, dir, want: 12, boxes: [pole, bench] });
+  assert.equal(clear.blocked, false);
+  assert.equal(clear.dist, 12);
+});
+
+test("spring arm smooths fast in, slow out, and applies edge hysteresis", () => {
+  const pullIn = stepSpringArm(12, 3, 1 / 60);
+  const easeOut = stepSpringArm(3, 12, 1 / 60);
+  assert.ok(12 - pullIn > easeOut - 3, `fast in (${(12 - pullIn).toFixed(3)}) > slow out (${(easeOut - 3).toFixed(3)})`);
+  assert.equal(stepSpringArm(12, 3, 1 / 60, { reducedMotion: true }), 3);
+
+  // Hysteresis holds prevTarget when barely clearing by less than hysteresis.
+  const wall = { minX: -5, maxX: 5, minZ: 6, maxZ: 8, height: 10 };
+  const held = springArmTarget({ head: [0, 1.7, 0], dir: [0, 0, 1], want: 12, boxes: [wall], prevTarget: 5.3, hysteresis: 0.4 });
+  assert.equal(held.dist, 5.3);
+});
+
+test("thin occluder segment hit and indoor cutaway detection", () => {
+  const pole = { minX: -0.2, maxX: 0.2, minY: 0, height: 5, minZ: 3, maxZ: 3.4 };
+  assert.equal(segmentHitsBox([0, 1.7, 0], [0, 2, 10], pole, 0.5), true);
+  assert.equal(segmentHitsBox([5, 1.7, 0], [5, 2, 10], pole, 0.5), false);
+
+  const wall = { minX: -4, maxX: 4, minY: 0, height: 6, minZ: 2.2, maxZ: 2.6 };
+  assert.equal(shouldCutawayWall({ head: [0, 1.7, 0], dir: [0, 0, 1], want: 8, wallBox: wall }), true);
+  assert.equal(shouldCutawayWall({ head: [0, 1.7, 0], dir: [0, 0, -1], want: 8, wallBox: wall }), false);
 });
 
 test("walking into a space glides to a comfortable distance that fits the room", () => {

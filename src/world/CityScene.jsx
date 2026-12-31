@@ -6,7 +6,8 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
-import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal } from "./city.js";
+import { buildCityWorld, disposeObject, buildingAABBs, cameraAABBs, cityWalkBounds, groundHeightAt, computeStageGlow, TONEARM, SPACE_SITES, spaceLocal, spaceInteriors } from "./city.js";
+import { segmentHitsBox, shouldCutawayWall, CAMERA_MARGIN } from "./cameraClearance.js";
 import { FOG_DENSITY } from "./cityLayout.js";
 import { applySkyLights, setSrgb } from "./timeOfDay.js";
 import { useSkyClock, currentSky } from "./useSkyClock.js";
@@ -28,7 +29,7 @@ import { usePlayerRig } from "./rig.js";
 import { placeEntryDistance, placeStartView } from "./placeView.js";
 import { input, worldState } from "./input.js";
 import { intro } from "./intro.js";
-import { turntable, vinylPortal, originMonument, spaces, palette , stages, stageBand } from "../config.js";
+import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageBand, playerConfig } from "../config.js";
 import { siteToWorld, siteYaw } from "../sites.js";
 import { placeAt, createPlaceTracker, isInside } from "../places.js";
 import { smoothstep } from "../mix.js";
@@ -394,8 +395,77 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     return space?.spawn === spawn.position ? placeStartView(space.slug) : spawn;
   }, [initialPlace, spawn]);
 
+  // Track indoor wall boxes currently cut away so the spring-arm doesn't pop on them.
+  const cutawaySlugsRef = useRef(new Set());
+  const ignoreCameraBox = useCallback((b) => {
+    const slugs = cutawaySlugsRef.current;
+    if (!slugs.size) return false;
+    for (const slug of slugs) {
+      const interior = spaceInteriors[slug];
+      if (!interior) continue;
+      // Only ignore perimeter walls belonging to the active cut-away room.
+      if (b.maxX >= interior.minX - 1.2 && b.minX <= interior.maxX + 1.2 && b.maxZ >= interior.minZ - 1.2 && b.minZ <= interior.maxZ + 1.2) {
+        return true;
+      }
+    }
+    return false;
+  }, []);
+
+  // Index thin occluders (poles, signs, trees, railings, string lights) once per built world
+  // so they fade partly transparent when between camera and figure instead of pushing the camera.
+  const thinOccluders = useMemo(() => {
+    const items = [];
+    const tmpBox = new THREE.Box3();
+    const THIN_NAME = /(lamp|pole|tree|trunk|canopy|sign|rail|string|light|fence|post|charger|banner)/i;
+    world.root.updateMatrixWorld(true);
+    world.root.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      let tagged = THIN_NAME.test(obj.name || "");
+      let cur = obj.parent;
+      while (!tagged && cur && cur !== world.root) {
+        if (THIN_NAME.test(cur.name || "")) tagged = true;
+        cur = cur.parent;
+      }
+      tmpBox.setFromObject(obj);
+      if (tmpBox.isEmpty()) return;
+      const sx = tmpBox.max.x - tmpBox.min.x;
+      const sy = tmpBox.max.y - tmpBox.min.y;
+      const sz = tmpBox.max.z - tmpBox.min.z;
+      const isThinGeom = (sx < 1.3 && sz < 1.3 && sy >= 0.8 && sy <= 14) || (Math.min(sx, sz) < 0.25 && sy <= 2.2);
+      if (!tagged && !isThinGeom) return;
+      if (sx > 12 || sz > 12) return;
+      items.push({
+        mesh: obj,
+        box: { minX: tmpBox.min.x, maxX: tmpBox.max.x, minY: tmpBox.min.y, height: tmpBox.max.y, minZ: tmpBox.min.z, maxZ: tmpBox.max.z },
+        opacity: 1,
+      });
+    });
+    return items;
+  }, [world]);
+
+  // Index indoor shell wall groups so tight rooms can cut away their near wall instead of clipping.
+  const shellWallGroups = useMemo(() => {
+    const map = new Map();
+    const tmpBox = new THREE.Box3();
+    world.root.updateMatrixWorld(true);
+    world.root.traverse((obj) => {
+      if (typeof obj.name === "string" && obj.name.endsWith("-shell-walls")) {
+        const slug = obj.name.slice(0, -"-shell-walls".length);
+        tmpBox.setFromObject(obj);
+        if (!tmpBox.isEmpty()) {
+          map.set(slug, {
+            group: obj,
+            box: { minX: tmpBox.min.x, maxX: tmpBox.max.x, minY: tmpBox.min.y, height: tmpBox.max.y, minZ: tmpBox.min.z, maxZ: tmpBox.max.z },
+          });
+        }
+      }
+    });
+    return map;
+  }, [world]);
+
   const rig = usePlayerRig({
     memoryKey: initialPlace || "city",
+    ignoreCameraBox,
     rides: cityRides,
     start: spawn.position,
     startDistance: startView.dist,
@@ -660,12 +730,58 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       applyPlace(place, { enterDist: place ? placeEntryDistance(place) : undefined });
     }
 
-    // Building roofs hide while you are inside (or a shot looks down into that space);
+    // Building roofs hide while you are inside (or camera is inside / looking down into that space);
     // outdoor spaces have no roof objects to hide.
     const shotSpace = SHOT_SPACE[shot] ?? shot;
+    const camPos = [camera.position.x, camera.position.y, camera.position.z];
+    const headPos = [p.x, p.y + 1.2 * playerConfig.scale, p.z];
+    const cutSlugs = cutawaySlugsRef.current;
+    cutSlugs.clear();
     for (const r of world.roofs) {
-      const show = shotSpace !== r.slug && a.place !== r.slug;
+      const interior = spaceInteriors[r.slug];
+      const camInside = interior && camPos[0] >= interior.minX - 0.8 && camPos[0] <= interior.maxX + 0.8 && camPos[2] >= interior.minZ - 0.8 && camPos[2] <= interior.maxZ + 0.8 && camPos[1] <= 12;
+      const show = shotSpace !== r.slug && a.place !== r.slug && !camInside;
       for (const o of r.objects) o.visible = show;
+      const wallEntry = shellWallGroups.get(r.slug);
+      if (wallEntry) {
+        const isTightIndoor = a.place === r.slug && rig.state.dist < 16 && shouldCutawayWall({
+          head: headPos,
+          dir: [Math.sin(rig.state.yaw) * Math.cos(rig.state.pitch), Math.sin(rig.state.pitch), Math.cos(rig.state.yaw) * Math.cos(rig.state.pitch)],
+          want: Math.max(4.5, rig.state.dist),
+          wallBox: wallEntry.box,
+          margin: CAMERA_MARGIN,
+        });
+        if (isTightIndoor) cutSlugs.add(r.slug);
+        wallEntry.group.visible = !isTightIndoor;
+      }
+    }
+
+    // Thin occluder fade: poles, signs, trees, railings, string lights between camera and figure
+    // fade partly transparent instead of pushing the camera.
+    for (let i = 0; i < thinOccluders.length; i++) {
+      const item = thinOccluders[i];
+      const hit = !shot && segmentHitsBox(headPos, camPos, item.box, 0.5);
+      const targetOp = hit ? 0.22 : 1;
+      if (Math.abs(item.opacity - targetOp) > 0.01) {
+        item.opacity = reducedMotion ? targetOp : item.opacity + (targetOp - item.opacity) * Math.min(1, dt * 10);
+        const m = item.mesh;
+        if (item.opacity < 0.98) {
+          if (!m.userData._origMat) {
+            m.userData._origMat = m.material;
+            m.userData._fadeMat = Array.isArray(m.material) ? m.material.map((mm) => mm.clone()) : m.material.clone();
+          }
+          m.material = m.userData._fadeMat;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mm of mats) {
+            mm.transparent = true;
+            mm.opacity = item.opacity;
+            mm.depthWrite = false;
+          }
+        } else if (m.userData._origMat) {
+          m.material = m.userData._origMat;
+          item.opacity = 1;
+        }
+      }
     }
     const [sx, sz] = spaceLocal("elevated-train-platform", p.x, p.z);
     world.stationCanopy.visible = shot !== "elevated-train-platform" && !(p.y > STATION.deck.y - 1.2 && isInside(DECK_VIEW, sx, sz));

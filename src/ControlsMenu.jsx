@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { handlePopoverKey, registerCommand, registerEscape, registeredCommands } from "./world/input.js";
 import { COMMAND_KEYS, ESCAPE_PRIORITY, isMacPlatform, keyLabel, shortcutSections } from "./world/keys.js";
-import { getViewSnapshot, subscribeView, toggleFirstPerson } from "./world/view.js";
+import { getViewSnapshot, subscribeView, toggleFirstPerson, toggleFollowCamera } from "./world/view.js";
 
 const HOLD_DELAY_MS = 320;
 
@@ -259,7 +259,15 @@ export function ControlsMenu({ paused, onTogglePlayback, rigRef }) {
             </h2>
             <ul className="controls-list">
               <li>
-                <button ref={toggleItem} type="button" className="controls-item" aria-pressed={view.firstPerson} onClick={toggleFirstPerson}>
+                <button ref={toggleItem} type="button" className="controls-item" aria-pressed={view.followCamera} onClick={toggleFollowCamera}>
+                  <span className="controls-item-label">Follow camera</span>
+                  <span className="controls-item-end" aria-hidden="true">
+                    <span className={`controls-switch${view.followCamera ? " is-on" : ""}`}>{view.followCamera ? "On" : "Off"}</span>
+                  </span>
+                </button>
+              </li>
+              <li>
+                <button type="button" className="controls-item" aria-pressed={view.firstPerson} onClick={toggleFirstPerson}>
                   <span className="controls-item-label">First-person view</span>
                   <span className="controls-item-end" aria-hidden="true">
                     <kbd>{commandHint("toggleView", isMac)}</kbd>
