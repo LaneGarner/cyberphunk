@@ -84,17 +84,17 @@ test("each stage keeps comfortable walking room and map jumps land on clear spot
   }
 });
 
-test("guitar rack and hanging bass strings face the record", () => {
-  for (const id of ["guitar", "bass"]) {
+test("all four stage instruments and player positions face the center of the square (band in a circle)", () => {
+  for (const id of ["guitar", "drums", "keys", "bass"]) {
     const st = STAGES.find((s) => s.id === id);
     const primary = STAGE_GEAR[id][0];
     const wx = st.position[0] + primary.x;
     const wz = st.position[1] + primary.z;
-    const toRecLen = Math.hypot(-wx, -wz);
+    const toCenterLen = Math.hypot(-wx, -wz);
     const nx = Math.sin(primary.rot);
     const nz = Math.cos(primary.rot);
-    const dot = ((-wx) * nx + (-wz) * nz) / toRecLen;
-    assert.ok(dot > 0.95, `${id} strings do not face the record (dot=${dot.toFixed(2)})`);
+    const dot = ((-wx) * nx + (-wz) * nz) / toCenterLen;
+    assert.ok(dot > 0.95, `${id} does not face the center of the square (dot=${dot.toFixed(2)})`);
   }
 });
 

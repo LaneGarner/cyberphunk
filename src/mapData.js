@@ -53,10 +53,10 @@ const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfi
 // Per-stage clear landing offsets (local to stage center) on the record-facing side,
 // facing the instruments with matching camera yaw.
 const STAGE_LANDING = {
-  guitar: { dx: -5.2, dz: -4.2, lookX: 2.6, lookZ: 2.0 },
-  bass:   { dx: -4.4, dz: 4.0,  lookX: 3.0, lookZ: -2.6 },
-  drums:  { dx: 5.4,  dz: -4.4, lookX: -2.4, lookZ: 3.6 },
-  keys:   { dx: 4.4,  dz: 4.4,  lookX: -2.0, lookZ: -3.2 },
+  guitar: { dx: -5.4, dz: -4.2, lookX: 1.8,  lookZ: 1.4 },
+  bass:   { dx: -4.6, dz: 4.2,  lookX: 1.8,  lookZ: -1.8 },
+  drums:  { dx: 5.2,  dz: -4.2, lookX: -1.2, lookZ: 1.4 },
+  keys:   { dx: 4.6,  dz: 4.6,  lookX: -1.8, lookZ: -1.8 },
 };
 
 function stageTarget(st) {

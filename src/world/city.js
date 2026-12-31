@@ -91,24 +91,28 @@ const GUITAR_TO_RECORD = Math.atan2(-26, -20); // guitar stage [26, 20] -> recor
 const BASS_TO_RECORD = Math.atan2(-26, 22);   // bass stage [26, -22] -> record (0, 0)
 
 /** Declarative placement & footprints for every instrument, stand and amp on the four stages. */
+// Band-in-a-circle orientation: every stage's primary instrument and player position faces
+// the center of the square [0, 0] and the other three players, staying well on its platform.
+const DRUMS_TO_CENTER = Math.atan2(26 - (-1.2), -(22 + 1.4));
+const KEYS_TO_CENTER = Math.atan2(24 - (-1.8), 24 - (-1.8));
 export const STAGE_GEAR = {
   guitar: [
-    { kind: "guitar-rack", x: 2.6, z: 2.0, rot: GUITAR_TO_RECORD, w: 10.4, d: 2.5, h: 8.2, segments: 3, build: () => buildLaneGuitarRack(7.0) },
-    { kind: "amp-head-cab", x: 7.6, z: -2.8, rot: GUITAR_TO_RECORD + 0.15, w: 2.4, d: 1.5, h: 5.4, build: () => buildHeadAndCab(6.2) },
-    { kind: "amp-combo", x: 7.6, z: 5.2, rot: GUITAR_TO_RECORD, w: 2.2, d: 1.4, h: 3.4, build: () => buildComboAmp(6.4) },
-    { kind: "amp-head-cab", x: -3.6, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
+    { kind: "guitar-rack", x: 1.8, z: 1.4, rot: GUITAR_TO_RECORD, w: 10.4, d: 2.5, h: 8.2, segments: 3, build: () => buildLaneGuitarRack(7.0) },
+    { kind: "amp-head-cab", x: 7.4, z: -3.2, rot: GUITAR_TO_RECORD + 0.15, w: 2.4, d: 1.5, h: 5.4, build: () => buildHeadAndCab(6.2) },
+    { kind: "amp-combo", x: 7.4, z: 5.0, rot: GUITAR_TO_RECORD, w: 2.2, d: 1.4, h: 3.4, build: () => buildComboAmp(6.4) },
+    { kind: "amp-head-cab", x: -3.8, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
   ],
   drums: [
-    { kind: "drum-kit", x: -0.6, z: 2.25, rot: 0.2, w: 7.8, d: 2.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
+    { kind: "drum-kit", x: -1.2, z: 1.4, rot: DRUMS_TO_CENTER, w: 7.8, d: 2.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
   ],
   keys: [
-    { kind: "electric-piano", x: -2.0, z: -3.2, rot: 0.42, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },
-    { kind: "amp-combo", x: 5.8, z: -4.2, rot: 0.18, w: 2.2, d: 1.4, h: 3.1, build: () => buildComboAmp(5.6) },
-    { kind: "amp-head-cab", x: -6.8, z: -4.8, rot: 0.62, w: 2.7, d: 1.6, h: 5.5, build: () => buildHeadAndCab(6.4) },
+    { kind: "electric-piano", x: -1.8, z: -1.8, rot: KEYS_TO_CENTER, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },
+    { kind: "amp-combo", x: 5.6, z: -4.4, rot: KEYS_TO_CENTER - 0.18, w: 2.2, d: 1.4, h: 3.1, build: () => buildComboAmp(5.6) },
+    { kind: "amp-head-cab", x: -6.8, z: -4.8, rot: KEYS_TO_CENTER + 0.18, w: 2.7, d: 1.6, h: 5.5, build: () => buildHeadAndCab(6.4) },
   ],
   bass: [
-    { kind: "bass-stand", x: 3.0, z: -2.6, rot: BASS_TO_RECORD, w: 2.6, d: 2.8, h: 9.8, build: () => buildPBassStyleBass(7.4, { mount: "hercules" }) },
-    { kind: "amp-head-cab", x: -4.0, z: -5.2, rot: BASS_TO_RECORD + 0.18, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
+    { kind: "bass-stand", x: 1.8, z: -1.8, rot: BASS_TO_RECORD, w: 2.6, d: 2.8, h: 9.8, build: () => buildPBassStyleBass(7.4, { mount: "hercules" }) },
+    { kind: "amp-head-cab", x: -4.2, z: -5.2, rot: BASS_TO_RECORD + 0.18, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
     { kind: "amp-head-cab", x: 6.6, z: -4.4, rot: BASS_TO_RECORD - 0.14, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
   ],
 };
