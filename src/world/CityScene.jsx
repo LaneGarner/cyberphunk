@@ -15,6 +15,7 @@ import { ROOFTOP, STATION, trainZAt } from "./spaces.js";
 import { createElevatorController } from "./rooftopPool.js";
 import { cityRides } from "./rides.js";
 import { buildPaddleboardMesh } from "./waterway.js";
+import { buildScooterMesh, buildEbikeMesh } from "./vehicles.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
 import { usePlayerRig } from "./rig.js";
@@ -292,7 +293,7 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     grp.name = "city-rides";
     const byId = new Map();
     for (const v of cityRides.vehicles) {
-      const mesh = buildPaddleboardMesh();
+      const mesh = v.kind === "scooter" ? buildScooterMesh() : v.kind === "ebike" ? buildEbikeMesh() : buildPaddleboardMesh();
       mesh.position.set(v.x, 0.04, v.z);
       mesh.rotation.y = v.yaw;
       grp.add(mesh);
@@ -433,6 +434,10 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
       a.place = place;
       worldState.place = place;
       listener.place = place;
+      if (place) {
+        const sp = spaces.find((s) => s.slug === place);
+        cityRides.parkAtDoorway(sp);
+      }
       handlers.current.onPlaceChange(place);
     },
     [rig.api],
@@ -633,8 +638,9 @@ export default function CityScene({ reducedMotion, paused, spawn, shot, onToggle
     for (const v of cityRides.vehicles) {
       const m = rideMeshes.byId.get(v.id);
       if (m) {
-        m.position.set(v.x, 0.04, v.z);
+        m.position.set(v.x, v.kind === "paddleboard" ? 0.04 : 0, v.z);
         m.rotation.y = v.yaw;
+        m.rotation.z = v.lean || 0;
       }
     }
     const prompt = cityRides.promptAt(p.x, p.z);

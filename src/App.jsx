@@ -13,6 +13,7 @@ import { parsePlace, placeUrl } from "./places.js";
 import { CityMap } from "./CityMap.jsx";
 import { ControlsMenu } from "./ControlsMenu.jsx";
 import { cameraMemory } from "./world/rig.js";
+import { cityRides } from "./world/rides.js";
 import { placeStartView } from "./world/placeView.js";
 
 const SHOT_REALMS = { hidden: "hidden", origin: "origin" };
@@ -185,6 +186,7 @@ export default function App() {
   // Map jump: a space lands exactly like its ?place= deep link (spawn, remembered view or
   // place start view); stages and the record get a framed street view.
   const jumpTo = useCallback((target) => {
+    cityRides.forceDismount();
     const rig = rigRef.current;
     if (!rig || !input.enabled || worldState.realm !== "city") return;
     resetInput();

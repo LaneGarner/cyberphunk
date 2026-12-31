@@ -14,6 +14,7 @@ import {
   buildHeadAndCab,
 } from "./instruments.js";
 import { buildSpaces, spaceColliders, spaceGround } from "./spaces.js";
+import { buildChargerPosts, CHARGER_POST_COLLIDERS } from "./vehicles.js";
 import { buildShell, shellColliders, SPACE_INTERIORS, SPACE_EXTENTS, SPACE_CEILINGS } from "./shells.js";
 import {
   ROAD_HALF,
@@ -205,7 +206,7 @@ export const streetPropColliders = furnitureColliders(streetProps);
 const baseAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
 
 /** Every solid footprint in the city for player slide collision (includes stage gear and stands). */
-export const buildingAABBs = [...baseAABBs, ...stageGearColliders];
+export const buildingAABBs = [...baseAABBs, ...stageGearColliders, ...CHARGER_POST_COLLIDERS];
 
 /** Camera clamping keeps small stage gear colliders separate so props do not snap the camera. */
 export const cameraAABBs = baseAABBs;
@@ -641,6 +642,7 @@ export function buildCityWorld() {
   const spaces = buildSpaces();
   const placed = placeSpaces(spaces);
   root.add(placed.group);
+  root.add(buildChargerPosts());
   return {
     root,
     skyRig: sky.group,

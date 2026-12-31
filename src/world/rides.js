@@ -13,6 +13,28 @@ export const RIDE_SPECS = {
     mountDist: 4.0,
     deckY: 0.14,
   },
+  scooter: {
+    id: "scooter",
+    label: "Scooter",
+    waterOnly: false,
+    speeds: [10, 16, 22],
+    hopEnabled: false,
+    mountDist: 3.4,
+    deckY: 0.28,
+    accel: 9.0,
+    leanMax: 0.24,
+  },
+  ebike: {
+    id: "ebike",
+    label: "E-Bike",
+    waterOnly: false,
+    speeds: [14, 26, 42],
+    hopEnabled: false,
+    mountDist: 3.4,
+    deckY: 0.42,
+    accel: 8.5,
+    leanMax: 0.3,
+  },
 };
 
 export const WATER_DOCKS = [
@@ -84,8 +106,10 @@ export function paddleDismountPoint(x, z) {
 
 export function createDefaultVehicles() {
   return [
-    { id: "paddleboard-rw", kind: "paddleboard", x: -129, z: 114.2, yaw: Math.PI / 2 },
-    { id: "paddleboard-gb", kind: "paddleboard", x: -21, z: -133.5, yaw: 0 },
+    { id: "paddleboard-rw", kind: "paddleboard", x: -129, z: 114.2, yaw: Math.PI / 2, lean: 0 },
+    { id: "paddleboard-gb", kind: "paddleboard", x: -21, z: -133.5, yaw: 0, lean: 0 },
+    { id: "scooter-ne", kind: "scooter", x: 136, z: -98, yaw: -Math.PI / 2, lean: 0 },
+    { id: "ebike-sw", kind: "ebike", x: -98, z: 96, yaw: Math.PI / 2, lean: 0 },
   ];
 }
 
@@ -169,12 +193,25 @@ export function createRideController(initialVehicles = createDefaultVehicles()) 
     },
 
     /** Keeps the active vehicle synced with the player while riding. */
-    syncActive(x, z, yaw) {
+    syncActive(x, z, yaw, lean = 0) {
       const active = getActive();
       if (!active) return;
       active.x = x;
       active.z = z;
       active.yaw = yaw;
+      active.lean = lean;
+    },
+    /** Parks a land ride outside the doorway when the player enters an indoor space. */
+    parkAtDoorway(space) {
+      const active = getActive();
+      if (!active || !space || space.outdoor) return null;
+      if (RIDE_SPECS[active.kind]?.waterOnly) return null;
+      active.x = space.entrance[0];
+      active.z = space.entrance[1];
+      active.lean = 0;
+      const kind = active.kind;
+      activeId = null;
+      return { action: "parked", kind, pos: [active.x, active.z] };
     },
 
     /** Force-dismounts (e.g. on map jump or deep link). */

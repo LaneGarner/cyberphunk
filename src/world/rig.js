@@ -496,7 +496,17 @@ export function usePlayerRig({
 
     const moving = Math.hypot(vx, vz);
     state.speed += (moving - state.speed) * Math.min(1, dt * 6);
-    if (rides?.active) rides.syncActive(p.x, p.z, state.facing);
+    if (rides?.active) {
+      const spec = rides.activeSpec;
+      const prevFacing = state._prevRideFacing ?? state.facing;
+      let df = state.facing - prevFacing;
+      while (df > Math.PI) df -= Math.PI * 2;
+      while (df < -Math.PI) df += Math.PI * 2;
+      state._prevRideFacing = state.facing;
+      const targetLean = spec?.leanMax ? Math.max(-spec.leanMax, Math.min(spec.leanMax, -df * 6)) : 0;
+      state._rideLean = (state._rideLean ?? 0) + (targetLean - (state._rideLean ?? 0)) * Math.min(1, dt * 8);
+      rides.syncActive(p.x, p.z, state.facing, state._rideLean);
+    }
     // In first person the figure faces where the eye looks (mini-map arrow, and the view
     // to come back to in third person).
     const wantFacing = firstPerson ? facingForYaw(state.yaw) : moving > 0.2 ? Math.atan2(vx, vz) : null;
