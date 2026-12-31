@@ -26,7 +26,7 @@ import { createBasketballGame, buildBasketballVisuals } from "./basketball.js";
 import { CONTEXT_KEY, CONTEXT_PRIORITY, ESCAPE_PRIORITY } from "./keys.js";
 import { createPlayModeController, findNearbyStage } from "../audio/playMode.js";
 import { createSpaceInteractions } from "./spaceInteractions.js";
-import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment } from "../audio/engine.js";
+import { triggerPlayDown, triggerPlayUp, releaseAllPlayNotes, setDroneEnvironment, setRecordShopTrack } from "../audio/engine.js";
 import { setPlayKeyIntercept, resetInput, registerEscape, registerCommand, registerContextAction } from "./input.js";
 import { commandFor } from "./keys.js";
 import { PlayerFigure } from "./PlayerFigure.jsx";
@@ -358,7 +358,7 @@ function limitSmallShadowCasters(root, minRadius = 0.35) {
   return { kept, dropped };
 }
 
-export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, hintAnchorRef, onReady, rigRef }) {
+export default function CityScene({ reducedMotion, paused, active = true, spawn, shot, onTogglePlayback, onEngageRecord, onEnterRealm, onPlaceChange, onRidePrompt, onBallState, onPlayState, onPlayPrompt, onHoldingRecord, hintAnchorRef, onReady, rigRef }) {
   const world = useMemo(() => getCityWorld(), []);
   const starGlobe = useMemo(() => buildStarGlobe(), []);
   useEffect(() => () => starGlobe.dispose(), [starGlobe]);
@@ -711,15 +711,30 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       playMode.enter(target);
       return true;
     };
+    const isInListeningRoom = () => {
+      if (anim.current.place !== "record-shop") return false;
+      const sp = spaces.find((s) => s.slug === "record-shop");
+      if (!sp) return false;
+      const p = rig.state.pos;
+      // Listening booth sits in the back-right quadrant of the record shop
+      return Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5);
+    };
     const runInteract = () => {
       const pl = anim.current.place;
-      const act = spaceInteractions.interact(pl);
+      const inListeningRoom = isInListeningRoom();
+      const act = spaceInteractions.interact(pl, { inListeningRoom });
       if (act) {
-        const notes = act.kind === "vinyl" ? act.record.notes : act.notes;
-        const pad = { notes, kind: "chord" };
-        triggerPlayDown("keys", pad);
-        window.setTimeout(() => triggerPlayUp("keys", pad), act.kind === "vinyl" ? 650 : 260);
-        const nextText = spaceInteractions.promptFor(pl);
+        if (act.kind === "turntable-play") {
+          setRecordShopTrack(act.record.file);
+        } else if (act.kind === "turntable-stop") {
+          setRecordShopTrack(null);
+        } else if (act.notes?.length) {
+          const pad = { notes: act.notes, kind: "chord" };
+          triggerPlayDown("keys", pad);
+          window.setTimeout(() => triggerPlayUp("keys", pad), act.kind === "vinyl" ? 380 : 260);
+        }
+        onHoldingRecord?.(spaceInteractions.carriedRecord ? spaceInteractions.carriedRecord.title : null);
+        const nextText = spaceInteractions.promptFor(pl, { inListeningRoom });
         const nextP = nextText ? { text: nextText, key: spaceInteractions.instrumentFor(pl) ? "p" : "e" } : null;
         lastPlayPromptRef.current = nextP ? `${nextP.text}:${nextP.key}` : null;
         onPlayPrompt?.(nextP);
@@ -789,6 +804,10 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     (place, memory) => {
       const a = anim.current;
       if (memory) rig.api.setMemoryKey(place || "city", memory);
+      if (a.place && a.place !== place) {
+        const left = spaceInteractions.onLeavePlace?.(a.place);
+        if (left?.kind === "turntable-stop") setRecordShopTrack(null);
+      }
       a.place = place;
       worldState.place = place;
       listener.place = place;
@@ -1226,6 +1245,14 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       onBallState?.(bball.held ? { held: true, charge: bball.charge, charging: bball.charging } : null);
     }
     playMode.step(dt);
+    const rsGroup = world.groups?.["record-shop"];
+    if (rsGroup) {
+      const plat = rsGroup.getObjectByName("record-shop-platter");
+      const arm = rsGroup.getObjectByName("record-shop-tonearm");
+      const spinning = Boolean(spaceInteractions.playingRecord);
+      if (plat && spinning && !reducedMotion) plat.rotation.y -= dt * 2.2;
+      if (arm) arm.rotation.y += ((spinning ? -0.45 : 0.12) - arm.rotation.y) * Math.min(1, dt * 6);
+    }
     const nearStage = findNearbyStage(p.x, p.z, stages);
     const nearSpaceInst = spaceInteractions.instrumentFor(a.place);
     if (playMode.isActive()) {
@@ -1242,7 +1269,11 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
         : nearSpaceInst
           ? { text: nearSpaceInst.prompt.toLowerCase(), key: "p" }
           : (() => {
-              const t = spaceInteractions.promptFor(a.place);
+              const inLR = a.place === "record-shop" && (() => {
+                const sp = spaces.find((s) => s.slug === "record-shop");
+                return sp ? (Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5)) : false;
+              })();
+              const t = spaceInteractions.promptFor(a.place, { inListeningRoom: inLR });
               return t ? { text: t.toLowerCase(), key: "e" } : null;
             })();
     const promptKey = promptObj ? `${promptObj.text}:${promptObj.key}` : null;

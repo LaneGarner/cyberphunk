@@ -629,13 +629,65 @@ function buildRecordShop(M) {
   }
   boxBetween(grp, frame, B.minX, B.maxX, 3, 3.1, B.minZ, B.maxZ, false);
   boxBetween(grp, binWood, 31, 32.9, 0, 0.9, -32.3, -30.8);
+  // Audiophile hi-fi turntable with spinning platter & articulated tonearm
   const tt = new THREE.Group();
+  tt.name = "record-shop-turntable";
   tt.position.set(31.95, 0.9, -31.55);
-  addMesh(tt, new THREE.BoxGeometry(0.9, 0.12, 0.7), binWood, [0, 0.06, 0]);
-  addMesh(tt, new THREE.CylinderGeometry(0.28, 0.28, 0.03, 32), new THREE.MeshStandardMaterial({ color: "#121014", roughness: 0.3 }), [-0.08, 0.135, 0]);
-  addMesh(tt, new THREE.CylinderGeometry(0.09, 0.09, 0.032, 24), new THREE.MeshStandardMaterial({ color: palette.terracotta }), [-0.08, 0.14, 0]);
-  addMesh(tt, new THREE.BoxGeometry(0.02, 0.02, 0.36), M.chrome, [0.3, 0.17, 0.02], [0, 0.35, 0]);
+  addMesh(tt, new THREE.BoxGeometry(0.96, 0.12, 0.74), binWood, [0, 0.06, 0]);
+  const platter = new THREE.Group();
+  platter.name = "record-shop-platter";
+  platter.position.set(-0.08, 0.138, 0);
+  addMesh(platter, new THREE.CylinderGeometry(0.3, 0.3, 0.028, 32), new THREE.MeshStandardMaterial({ color: "#121014", roughness: 0.26, metalness: 0.2 }), [0, 0, 0]);
+  addMesh(platter, new THREE.CylinderGeometry(0.095, 0.095, 0.032, 24), new THREE.MeshStandardMaterial({ color: palette.terracotta, roughness: 0.4 }), [0, 0.002, 0]);
+  tt.add(platter);
+  const armPivot = new THREE.Group();
+  armPivot.name = "record-shop-tonearm";
+  armPivot.position.set(0.32, 0.17, -0.18);
+  addMesh(armPivot, new THREE.CylinderGeometry(0.035, 0.04, 0.05, 12), M.chrome, [0, -0.01, 0]);
+  addMesh(armPivot, new THREE.BoxGeometry(0.018, 0.018, 0.42), M.chrome, [0, 0.01, 0.18], [0, 0, 0]);
+  tt.add(armPivot);
   grp.add(tt);
+
+  // Tube integrated amplifier beside the turntable (4 warm glowing vacuum tubes)
+  const tubeAmp = new THREE.Group();
+  tubeAmp.position.set(31.35, 0.9, -31.55);
+  addMesh(tubeAmp, new THREE.BoxGeometry(0.48, 0.14, 0.42), new THREE.MeshStandardMaterial({ color: "#1c1c22", roughness: 0.32, metalness: 0.72 }), [0, 0.07, 0]);
+  const tubeGlow = new THREE.MeshStandardMaterial({ color: "#ffbf73", emissive: "#ff8c2e", emissiveIntensity: 1.9, roughness: 0.15, toneMapped: false });
+  for (const tx of [-0.15, -0.05, 0.05, 0.15]) {
+    addMesh(tubeAmp, new THREE.CylinderGeometry(0.022, 0.022, 0.11, 10), tubeGlow, [tx, 0.19, -0.06]);
+  }
+  grp.add(tubeAmp);
+
+  // Two floor-standing audiophile speakers on stands flanking the hi-fi console
+  const spkWood = new THREE.MeshStandardMaterial({ color: "#4e301b", roughness: 0.45 });
+  const coneMat = new THREE.MeshStandardMaterial({ color: "#18181d", roughness: 0.55 });
+  for (const [sx, yaw] of [[30.55, 0.28], [33.15, -0.28]]) {
+    const spk = new THREE.Group();
+    spk.position.set(sx, 0, -31.4);
+    spk.rotation.y = yaw;
+    addMesh(spk, new THREE.BoxGeometry(0.46, 0.18, 0.44), M.blackMetal, [0, 0.09, 0]);
+    addMesh(spk, new THREE.BoxGeometry(0.42, 1.32, 0.38), spkWood, [0, 0.84, 0]);
+    addMesh(spk, new THREE.CylinderGeometry(0.13, 0.11, 0.04, 20), coneMat, [0, 0.72, 0.19], [Math.PI / 2, 0, 0]);
+    addMesh(spk, new THREE.CylinderGeometry(0.08, 0.07, 0.04, 16), coneMat, [0, 1.05, 0.19], [Math.PI / 2, 0, 0]);
+    addMesh(spk, new THREE.CylinderGeometry(0.04, 0.04, 0.03, 14), M.chrome, [0, 1.28, 0.19], [Math.PI / 2, 0, 0]);
+    grp.add(spk);
+  }
+
+  // Acoustic-treated wood-slat panels along the back listening-room wall
+  const slatMat = new THREE.MeshStandardMaterial({ color: "#704929", roughness: 0.6 });
+  for (let x = B.minX + 0.35; x <= B.maxX - 0.35; x += 0.26) {
+    boxBetween(grp, slatMat, x - 0.05, x + 0.05, 0.2, 2.85, B.minZ + 0.04, B.minZ + 0.11, false);
+  }
+
+  // Comfy mid-century listening chair facing the speakers
+  const chair = new THREE.Group();
+  chair.position.set(31.85, 0, -29.2);
+  addMesh(chair, new THREE.BoxGeometry(0.92, 0.16, 0.84), M.leather, [0, 0.44, 0]);
+  addMesh(chair, new THREE.BoxGeometry(0.92, 0.74, 0.16), M.leather, [0, 0.82, 0.36], [-0.22, 0, 0]);
+  for (const lx of [-0.36, 0.36]) for (const lz of [-0.32, 0.32]) {
+    addMesh(chair, new THREE.CylinderGeometry(0.025, 0.02, 0.4, 8), binWood, [lx, 0.2, lz]);
+  }
+  grp.add(chair);
   const lampShade = new THREE.MeshStandardMaterial({ color: palette.apricot, emissive: new THREE.Color(palette.sunsetAmber), emissiveIntensity: 0.9, side: THREE.DoubleSide });
   addMesh(grp, new THREE.CylinderGeometry(0.02, 0.02, 0.7, 8), M.blackMetal, [32.6, 1.25, -32.1]);
   addMesh(grp, new THREE.ConeGeometry(0.24, 0.26, 18, 1, true), lampShade, [32.6, 1.65, -32.1]);
@@ -661,7 +713,7 @@ function buildRecordShop(M) {
   bass.rotation.y = Math.PI / 2;
   grp.add(bass);
   const amp = buildComboAmp(1.4);
-  amp.position.set(20.5, 0, -27.4);
+  tubeAmp.position.set(20.5, 0, -27.4);
   amp.rotation.y = Math.PI / 2;
   grp.add(amp);
 

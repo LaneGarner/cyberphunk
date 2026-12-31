@@ -152,6 +152,24 @@ const BAND = {
 };
 
 const droneEnv = { weather: "clear", hour: 18, starDrag: null, place: null };
+let recordShopTrackUrl = null;
+
+export function getRecordShopTrack() {
+  return recordShopTrackUrl;
+}
+
+export function setRecordShopTrack(url) {
+  recordShopTrackUrl = url || null;
+  if (url) {
+    loadFile(url, { priority: true });
+    // Subtle needle-drop crackle burst when a record hits the platter
+    try {
+      const rack = ensurePlayRack();
+      if (rack?.drumPool) rack.drumPool.trigger("hat", liveTriggerTime(Tone.immediate()));
+    } catch {}
+  }
+  applyMix(true);
+}
 
 export function setDroneEnvironment(update = {}) {
   if (update.weather !== undefined) droneEnv.weather = update.weather;
@@ -1020,7 +1038,15 @@ function applyMix(force = false) {
   add(engine.realmDrone, mix.realmDroneLevel);
   add(engine.shimmer, mix.shimmerLevel);
   for (const st of engine.stageSlots) add(slotRoute(st), mix.stageLevels[st.key] ?? 0);
-  for (const s of builtSpaces) add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
+  for (const s of builtSpaces) {
+    if (s.slug === "record-shop" && mix.activeSpace === "record-shop" && recordShopTrackUrl) {
+      const fl = engine.fileLayers.get(recordShopTrackUrl);
+      if (fl) add(fl, s.volume);
+      else add(spaceRoute(s.slug), s.volume);
+    } else {
+      add(spaceRoute(s.slug), mix.levels[s.slug] ?? 0);
+    }
+  }
   const spaceLayers = new Set([...engine.grooves, ...engine.fileLayers.values(), engine.drone.synth]);
   for (const layer of allLayers()) {
     const tau = performance.now() < realmCrossfadeUntil ? 0.12 : spaceLayers.has(layer) ? SPACE_FADE_TIME_CONSTANT : masterBus.paramTimeConstant;

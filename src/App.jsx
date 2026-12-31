@@ -157,6 +157,7 @@ export default function App() {
   const [ballState, setBallState] = useState(null);
   const [playState, setPlayState] = useState(null);
   const [playPrompt, setPlayPrompt] = useState(null);
+  const [holdingRecord, setHoldingRecord] = useState(null);
   const hintAnchorRef = useRef(null);
   const [realm, setRealm] = useState(() => (shot ? SHOT_REALMS[shot] ?? "city" : initial.realm));
   const [cityKept] = useState(true);
@@ -440,6 +441,7 @@ export default function App() {
             onBallState={setBallState}
             onPlayState={setPlayState}
             onPlayPrompt={setPlayPrompt}
+            onHoldingRecord={setHoldingRecord}
             hintAnchorRef={hintAnchorRef}
             onReady={markSceneReady}
             rigRef={rigRef}
@@ -538,6 +540,11 @@ export default function App() {
         <>
           <ControlsMenu paused={paused} onTogglePlayback={togglePlayback} rigRef={rigRef} />
           <TouchStick />
+          {realm === "city" && holdingRecord && (
+            <div className="holding-cue" role="status" aria-live="polite" style={{ position: "fixed", left: "50%", top: "calc(max(1rem, env(safe-area-inset-top)) + 0.4rem)", transform: "translateX(-50%)", zIndex: 24, padding: "6px 14px", borderRadius: "999px", background: "rgba(22,16,28,0.82)", border: "1px solid rgba(255,209,102,0.45)", color: "#fff4e6", fontSize: "13px", pointerEvents: "none", backdropFilter: "blur(8px)" }}>
+              holding: {holdingRecord}
+            </div>
+          )}
           {realm === "city" && (
             <div
               ref={hintAnchorRef}
