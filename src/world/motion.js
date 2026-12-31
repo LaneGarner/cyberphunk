@@ -110,6 +110,22 @@ export function stepTapSpeed(c, now, dt, walkFrac) {
 }
 
 /** Click-to-walk speed: the tap rhythm, unless Shift (jog) or Cmd/Ctrl+Shift (ultra) force more. */
+/** Smooth touch-joystick speed mapping: walk->run inside ring (mag <= 1), overdrive up to ultra/ride top speed beyond ring. */
+export function stickSpeedForMagnitude(mag, walkFrac, { runSpeed = 12, ultraSpeed = 36, rideSpeeds = null } = {}) {
+  if (mag <= 0.08) return 0;
+  const walk = rideSpeeds ? rideSpeeds[0] : walkFrac * runSpeed;
+  const run = rideSpeeds ? rideSpeeds[1] : runSpeed;
+  const ultra = rideSpeeds ? rideSpeeds[2] : ultraSpeed;
+  if (mag <= 1) {
+    const u = Math.max(0, Math.min(1, (mag - 0.5) / 0.5));
+    const s = u * u * (3 - 2 * u);
+    return walk + (run - walk) * s;
+  }
+  const t = Math.max(0, Math.min(1, (mag - 1) / 2.2));
+  const s = t * t * (3 - 2 * t);
+  return run + (ultra - run) * s;
+}
+
 export function clickWalkFraction(tapFrac, keys, walkFrac) {
   return Math.max(tapFrac, keySpeedFraction(keys, walkFrac));
 }

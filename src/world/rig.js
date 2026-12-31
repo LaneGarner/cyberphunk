@@ -21,6 +21,7 @@ import {
   recordTap,
   stepTapSpeed,
   clickWalkFraction,
+  stickSpeedForMagnitude,
 } from "./motion.js";
 import { intro, introProgress, flightCamera, FLIGHT_START } from "./intro.js";
 import {
@@ -438,11 +439,13 @@ export function usePlayerRig({
       if (inX !== 0 || inZ !== 0) speedFrac = keySpeedFraction(k, walkFrac);
       movingBack = inZ > 0 && Math.abs(inX) < 0.05 && keyTurn === 0;
 
-      const stickLen = Math.min(1, Math.hypot(input.stick.x, input.stick.y));
-      if (speedFrac === 0 && stickLen > 0.08) {
+      const stickMag = input.stick.mag || Math.hypot(input.stick.x, input.stick.y);
+      let stickActive = false;
+      if (speedFrac === 0 && stickMag > 0.08) {
         inX = input.stick.x;
         inZ = input.stick.y;
-        speedFrac = walkFrac + (1 - walkFrac) * Math.max(0, (stickLen - 0.5) / 0.5);
+        stickActive = true;
+        speedFrac = stickSpeedForMagnitude(stickMag, walkFrac, { runSpeed, ultraSpeed: playerConfig.ultraSpeed ?? 36 }) / runSpeed;
       }
 
       const rideSpec = rides?.activeSpec ?? null;
@@ -483,7 +486,9 @@ export function usePlayerRig({
       if (len > 0) {
         const waterScale = state.inWater ? (state.inWater.mode === "swim" ? (k.has("run") ? 0.84 : 0.58) : 0.78) : 1;
         const activeSpeed = rideSpec
-          ? (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0])
+          ? (stickActive
+              ? stickSpeedForMagnitude(stickMag, walkFrac, { rideSpeeds: rideSpec.speeds })
+              : (k.has("run") ? (k.has("ultra") ? rideSpec.speeds[2] : rideSpec.speeds[1]) : rideSpec.speeds[0]))
           : speedFrac * runSpeed * waterScale;
         step = activeSpeed * dt;
         if (fromTarget) step = Math.min(step, len);

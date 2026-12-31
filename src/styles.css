@@ -725,3 +725,5 @@ html[data-dev-site="1"] {
 .map-place--label-hidden .map-place-label { opacity: 0; pointer-events: none; }
 .map-place--label-hidden:focus-visible .map-place-label, .map-place--label-hidden:hover .map-place-label { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .map-board__zoom { transition: none; } }
+
+.joystick.overdrive .knob { background: rgb(255 196 128 / 0.92); box-shadow: 0 0 12px rgb(255 180 100 / 0.65); }

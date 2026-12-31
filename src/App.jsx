@@ -79,10 +79,12 @@ function TouchStick() {
   const knob = useRef();
   const pointerId = useRef(null);
 
-  const setKnob = (nx, ny) => {
+  const setKnob = (nx, ny, mag = 0) => {
     input.stick.x = nx;
     input.stick.y = ny;
+    input.stick.mag = mag;
     if (knob.current) knob.current.style.transform = `translate(${nx * 36}px, ${ny * 36}px)`;
+    if (base.current) base.current.classList.toggle("overdrive", mag > 1.05);
   };
 
   const update = (e) => {
@@ -92,12 +94,13 @@ function TouchStick() {
     const max = rect.width / 2;
     const len = Math.hypot(dx, dy);
     const scale = len > 0 ? Math.min(len, max) / len / max : 0;
-    setKnob(dx * scale, dy * scale);
+    setKnob(dx * scale, dy * scale, max > 0 ? len / max : 0);
   };
 
-  const end = () => {
+  const end = (e) => {
+    if (e && pointerId.current !== null && e.pointerId !== pointerId.current) return;
     pointerId.current = null;
-    setKnob(0, 0);
+    setKnob(0, 0, 0);
   };
 
   return (
@@ -113,7 +116,10 @@ function TouchStick() {
         update(e);
       }}
       onPointerMove={(e) => {
-        if (e.pointerId === pointerId.current) update(e);
+        if (e.pointerId === pointerId.current) {
+          e.stopPropagation();
+          update(e);
+        }
       }}
       onPointerUp={end}
       onPointerCancel={end}
