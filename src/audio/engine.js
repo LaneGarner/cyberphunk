@@ -32,6 +32,7 @@ import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, master
 import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload, SPACE_FADE_TIME_CONSTANT } from "../mix.js";
 import { SPACE_CEILINGS } from "../world/shells.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
+import { createSeamlessDroneBuffer } from "./droneBuffer.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
 const STEPS = 32;
@@ -69,9 +70,15 @@ function pattern(str) {
 }
 
 // ---------- Hidden-world / origin-room ambient bed (warm, hazy, slow) ----------
+let sharedReverb = null;
+function getSharedReverb(out) {
+  if (!sharedReverb) sharedReverb = new Tone.Reverb({ decay: 4.2, wet: 0.48 }).connect(out);
+  return sharedReverb;
+}
+
 function buildRealmDrone(out, gate) {
-  const reverb = new Tone.Reverb({ decay: 7, wet: 0.55 }).connect(out);
-  const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.5 }).connect(reverb).start();
+  const reverb = getSharedReverb(out);
+  const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.42 }).connect(reverb).start();
   const padFilter = new Tone.Filter({ type: "lowpass", frequency: 700, Q: 0.9 }).connect(chorus);
   new Tone.LFO({ frequency: 0.05, min: 380, max: 1100 }).start().connect(padFilter.frequency);
 
@@ -139,46 +146,33 @@ const BAND = {
 };
 
 function makeDrone(out, gate) {
-  // Warm, hazy analog-style ambient pad with slow filter movement and subtle tape wobble.
-  const reverb = new Tone.Reverb({ decay: 7.5, wet: 0.58 }).connect(out);
-  const wobble = new Tone.Vibrato({ frequency: 0.35, depth: 0.08, wet: 0.55 }).connect(reverb);
-  const chorus = new Tone.Chorus({ frequency: 0.28, delayTime: 4.8, depth: 0.6, wet: 0.5 }).connect(wobble).start();
-  const padFilter = new Tone.Filter({ type: "lowpass", frequency: 680, Q: 1.2 }).connect(chorus);
-
-  const lfo = new Tone.LFO({ frequency: 0.055, min: 340, max: 1120 }).start();
-  lfo.connect(padFilter.frequency);
-
-  const pad = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: "fatsawtooth", count: 3, spread: 28 },
-    envelope: { attack: 2.8, decay: 1.8, sustain: 0.85, release: 4.0 },
-  }).connect(padFilter);
-  pad.volume.value = -16;
-
-  const shimmer = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: "triangle" },
-    envelope: { attack: 3.2, decay: 2.0, sustain: 0.7, release: 4.5 },
-  }).connect(chorus);
-  shimmer.volume.value = -20;
-
-  const sub = new Tone.Synth({
-    oscillator: { type: "sine" },
-    envelope: { attack: 2.5, decay: 1.0, sustain: 0.9, release: 3.5 },
-  }).connect(out);
-  sub.volume.value = -15;
-
-  const voicings = [
-    ["E2", "B2", "G3", "D4", "F#4"],
-    ["C2", "G2", "B3", "D4", "E4"],
-    ["A2", "E3", "G3", "B3", "D4"],
-    ["E2", "B2", "F#3", "A3", "D4"],
-  ];
-  let idx = 0;
-  const play = (chord, dur, time) => {
-    pad.triggerAttackRelease(chord, dur, time, 0.52);
-    shimmer.triggerAttackRelease(chord.slice(2), dur, time, 0.35);
-    sub.triggerAttackRelease(chord[0].replace("2", "1"), dur, time, 0.6);
+  // Seamless pre-rendered AudioBuffer loop: zero main-thread Tone scheduling and zero
+  // live convolver/poly-synth CPU load, so busy frames never cause drone crackles or gaps.
+  const rawCtx = Tone.getContext().rawContext;
+  const buffer = createSeamlessDroneBuffer(rawCtx);
+  const trim = rawCtx.createGain();
+  trim.gain.value = 0.72;
+  Tone.connect(trim, out);
+  let src = null;
+  const ensureRunning = () => {
+    if (src) return;
+    const node = rawCtx.createBufferSource();
+    node.buffer = buffer;
+    node.loop = true;
+    node.connect(trim);
+    node.onended = () => {
+      if (src === node) src = null;
+    };
+    try {
+      node.start(0);
+      src = node;
+    } catch {
+      src = null;
+    }
   };
-  padLoop(gate, BAND.m4, BAND.m4, () => voicings[idx++ % voicings.length], play);
+  ensureRunning();
+  gate.ensureRunning = ensureRunning;
+  gate.resume = () => ensureRunning();
 }
 
 function makeDrums(out, gate) {
@@ -824,6 +818,8 @@ export function startAudio() {
   starting = (async () => {
     // Resumed synchronously inside the Launch click. Preloaded synths/buses are reused immediately.
     await Tone.start();
+    // Generous lookAhead for scheduled loops while live play mode still uses Tone.immediate().
+    Tone.getContext().lookAhead = 0.18;
     const transport = Tone.getTransport();
     engine = buildAudioGraph();
 
@@ -834,6 +830,21 @@ export function startAudio() {
     }
     engine.timer = setInterval(tick, masterBus.mixIntervalMs);
     watchFiles();
+    // AudioContext watchdog: recover cleanly from tab switch, iOS interruption, or device change.
+    const rawCtx = Tone.getContext().rawContext;
+    const recoverAudio = () => {
+      if (paused) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (rawCtx.state === "suspended" || rawCtx.state === "interrupted") {
+        rawCtx.resume().catch(() => {});
+      }
+      if (transport.state !== "started") transport.start();
+      engine.drone?.synth?.gate?.ensureRunning?.();
+      applyMix(true);
+    };
+    rawCtx.addEventListener?.("statechange", recoverAudio);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", recoverAudio);
+    if (typeof window !== "undefined") window.addEventListener("pageshow", recoverAudio);
     return engine;
   })();
   return starting;
