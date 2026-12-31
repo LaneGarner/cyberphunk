@@ -35,6 +35,7 @@ const SPACE_LABELS = {
   "rain-soaked-plaza": { name: "Rain Plaza", side: "below" },
   "pier-lighthouse": { name: "Pier", side: "below" },
   "music-store": { name: "Music Store", side: "left" },
+  "recording-studio": { name: "Recording Studio", side: "right" },
   "coffee-shop": { name: "Coffee Shop", side: "right" },
   gym: { name: "Gym", side: "below" },
   library: { name: "Library", side: "below" },

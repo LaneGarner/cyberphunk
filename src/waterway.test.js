@@ -29,11 +29,12 @@ const EXPECTED_17_SPACES = [
   "rooftop-pool",
   "river-walk",
   "greenbelt",
+  "recording-studio",
 ];
 
 test("exactly 17 spaces exist, each with deep link and map target", () => {
   assert.deepEqual(builtSpaces.map((s) => s.slug), EXPECTED_17_SPACES);
-  assert.equal(spaces.length, 17);
+  assert.equal(spaces.length, 18);
   for (const slug of ["river-walk", "greenbelt"]) {
     assert.deepEqual(parsePlace(`?place=${slug}`, spaces), { realm: "city", place: slug, built: true });
     assert.ok(mapTargets.some((t) => t.id === slug), `map missing ${slug}`);

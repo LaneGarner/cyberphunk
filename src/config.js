@@ -567,6 +567,29 @@ const designedSpaces = [
     bars: 2,
     placeholder: "rooftop",
   },
+  {
+    slug: "recording-studio",
+    name: "Recording Studio",
+    status: "built",
+    site: { anchor: [0, 0], at: [0, 0], turn: 0 },
+    design: {
+      center: [122, -81],
+      bounds: { minX: 112, maxX: 132, minZ: -91, maxZ: -71 },
+      spawn: [122, -88.2],
+      entrance: [122, -93.4],
+    },
+    bpm: 108,
+    groove: "analog studio session funk",
+    innerRadius: 7,
+    outerRadius: 12,
+    volume: 0.72,
+    accent: palette.sunsetAmber,
+    slotDir: "public/stems/recording-studio/",
+    file: null,
+    key: "D minor",
+    bars: 2,
+    placeholder: "rooftop",
+  },
 ];
 
 // World-space center / bounds / spawn / entrance used by place detection, the mix and spawns.

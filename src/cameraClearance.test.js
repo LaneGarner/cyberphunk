@@ -106,7 +106,7 @@ test("thin occluder segment hit and indoor cutaway detection", () => {
 });
 
 test("walking into a space glides to a comfortable distance that fits the room", () => {
-  assert.equal(builtSpaces.length, 17);
+  assert.equal(builtSpaces.length, 18);
   for (const space of builtSpaces) {
     const d = placeEntryDistance(space.slug);
     assert.ok(d >= minDistance && d <= placeDistance, `${space.slug} ${d}`);

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { palette } from "../config.js";
 import { woodTexture, concreteTexture, glowTexture, rng } from "./textures.js";
-import { getInstrumentMaterials } from "./instruments.js";
+import { getInstrumentMaterials, buildDrumKit, buildElectricPiano } from "./instruments.js";
 import { POOL_SITE, ROOFTOP_POOL_COLLIDERS, rooftopPoolGround, buildRooftopPool } from "./rooftopPool.js";
 import { GREENBELT, RIVER_WALK } from "./cityLayout.js";
 import { RIVER_WALK_COLLIDERS, GREENBELT_COLLIDERS, greenbeltGround, buildRiverWalk, buildGreenbelt } from "./waterway.js";
@@ -1061,8 +1061,140 @@ function buildVegetableGarden() {
 }
 
 
+// ---------- 7. Recording Studio (block-5-1, x=112..132, z=-91..-71, door faces north) ----------
+export const STUDIO = {
+  minX: 112, maxX: 132, minZ: -91, maxZ: -71,
+  height: 6.2, wall: 0.4,
+  doorMinX: 120, doorMaxX: 124, doorHeight: 3.4,
+};
+const SI = {
+  minX: STUDIO.minX + STUDIO.wall, maxX: STUDIO.maxX - STUDIO.wall,
+  minZ: STUDIO.minZ + STUDIO.wall, maxZ: STUDIO.maxZ - STUDIO.wall,
+};
+export const STUDIO_FURNITURE = {
+  consoleDesk: aabb(118.2, 123.6, -85.8, -83.4, 1.5),
+  outboardRack: aabb(SI.minX, SI.minX + 1.2, -88.2, -83.2, 2.1),
+  clientCouch: aabb(SI.maxX - 1.4, SI.maxX, -88.2, -83.2, 1.15),
+  partitionW: aabb(SI.minX, 120.0, -81.0, -80.5, STUDIO.height),
+  partitionE: aabb(124.0, SI.maxX, -81.0, -80.5, STUDIO.height),
+  liveDrums: aabb(SI.minX, 117.2, -76.0, SI.maxZ, 2.2),
+  liveKeysAmp: aabb(126.8, SI.maxX, -76.0, SI.maxZ, 1.8),
+  vocalBooth: aabb(120.0, 124.0, -74.0, SI.maxZ, 2.5),
+};
+
+function buildRecordingStudio(M) {
+  const grp = new THREE.Group();
+  grp.name = "space-recording-studio";
+  const B = makeBatcher();
+  const darkFloor = std({ map: woodTexture({ light: "#5c4230", dark: "#2b1c12", seed: 301, repeat: [6, 5] }), roughness: 0.55 });
+  const liveWood = std({ map: woodTexture({ light: "#b58453", dark: "#6c4624", seed: 302, repeat: [5, 5] }), roughness: 0.48 });
+  const acoustic = std({ color: "#2d2630", roughness: 0.92 });
+  const walnut = std({ map: woodTexture({ light: "#7a4a2a", dark: "#3b2010", seed: 303 }), roughness: 0.45 });
+  const leather = std({ color: "#4e2a24", roughness: 0.65 });
+  const metal = std({ color: "#222028", metalness: 0.55, roughness: 0.35 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: "#cbe4f0", transparent: true, opacity: 0.24, roughness: 0.08, metalness: 0.1 });
+  const cyanGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e6ff").multiplyScalar(1.7), toneMapped: false });
+  const amberGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffbe64").multiplyScalar(1.6), toneMapped: false });
+  const onAirRed = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff3a3a").multiplyScalar(2.2), toneMapped: false });
+  const greenVu = new THREE.MeshBasicMaterial({ color: new THREE.Color("#4dff88").multiplyScalar(1.6), toneMapped: false });
+
+  // Control room (north half) & live room (south half) floors
+  addBox(B, darkFloor, SI.minX, SI.maxX, 0, 0.04, SI.minZ, -81.0);
+  addBox(B, liveWood, SI.minX, SI.maxX, 0, 0.04, -80.5, SI.maxZ);
+  addBox(B, darkFloor, 120.0, 124.0, 0, 0.04, -81.0, -80.5);
+
+  // Acoustic partition wall with angled studio observation glass windows + glowing red ON AIR bar
+  for (const [x0, x1] of [[SI.minX, 120.0], [124.0, SI.maxX]]) {
+    addBox(B, acoustic, x0, x1, 0, 1.15, -81.0, -80.5);
+    addBox(B, acoustic, x0, x1, 3.6, STUDIO.height, -81.0, -80.5);
+    addBox(B, walnut, x0, x0 + 0.55, 1.15, 3.6, -81.0, -80.5);
+    addBox(B, walnut, x1 - 0.55, x1, 1.15, 3.6, -81.0, -80.5);
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 - 1.1, 2.35, 0.08), glass);
+    pane.position.set((x0 + x1) / 2, 2.38, -80.75);
+    grp.add(pane);
+  }
+  addBox(B, acoustic, 120.0, 124.0, 3.2, STUDIO.height, -81.0, -80.5);
+  addBox(B, onAirRed, 121.3, 122.7, 3.55, 3.82, -81.08, -80.98);
+  addBox(B, onAirRed, 121.3, 122.7, 3.55, 3.82, -80.52, -80.42);
+
+  // Control room: large analog mixing console, VU meter bridge, twin studio monitors, cyan underglow
+  const cd = STUDIO_FURNITURE.consoleDesk;
+  addBox(B, walnut, cd.minX, cd.maxX, 0, 0.84, cd.minZ, cd.maxZ);
+  addBox(B, metal, cd.minX + 0.16, cd.maxX - 0.16, 0.84, 1.02, cd.minZ + 0.18, cd.maxZ - 0.25);
+  addBox(B, metal, cd.minX + 0.2, cd.maxX - 0.2, 1.02, 1.38, cd.maxZ - 0.45, cd.maxZ - 0.08);
+  for (let i = 0; i < 8; i++) {
+    const vx = cd.minX + 0.55 + i * 0.62;
+    addBox(B, i % 3 === 0 ? amberGlow : greenVu, vx - 0.18, vx + 0.18, 1.12, 1.28, cd.maxZ - 0.48, cd.maxZ - 0.44);
+  }
+  addBox(B, cyanGlow, cd.minX + 0.3, cd.maxX - 0.3, 0.14, 0.2, cd.minZ + 0.1, cd.minZ + 0.16);
+  for (const mx of [119.3, 122.5]) {
+    addBox(B, metal, mx - 0.22, mx + 0.22, 1.02, 1.48, cd.maxZ - 0.42, cd.maxZ - 0.04);
+    B.add(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 14), amberGlow, [mx, 1.26, cd.maxZ - 0.43], [Math.PI / 2, 0, 0]);
+  }
+
+  // Outboard gear rack against west wall
+  const or = STUDIO_FURNITURE.outboardRack;
+  addBox(B, walnut, or.minX, or.maxX, 0, 1.95, or.minZ, or.maxZ);
+  for (let r = 0; r < 4; r++) {
+    addBox(B, metal, or.maxX - 0.06, or.maxX + 0.01, 0.3 + r * 0.4, 0.62 + r * 0.4, or.minZ + 0.25, or.maxZ - 0.25);
+    addBox(B, r % 2 === 0 ? cyanGlow : amberGlow, or.maxX, or.maxX + 0.03, 0.43 + r * 0.4, 0.48 + r * 0.4, or.minZ + 0.5, or.maxZ - 0.5);
+  }
+
+  // Plush client leather couch along east wall
+  const cc = STUDIO_FURNITURE.clientCouch;
+  addBox(B, leather, cc.minX, cc.maxX, 0.1, 0.52, cc.minZ, cc.maxZ);
+  addBox(B, leather, cc.maxX - 0.38, cc.maxX, 0.52, 1.08, cc.minZ, cc.maxZ);
+  addBox(B, leather, cc.minX, cc.maxX, 0.52, 0.82, cc.minZ, cc.minZ + 0.32);
+  addBox(B, leather, cc.minX, cc.maxX, 0.52, 0.82, cc.maxZ - 0.32, cc.maxZ);
+
+  // Live room: wood-slat acoustic diffusers on south wall, drum kit, electric piano, vocal booth mic
+  for (let dx = SI.minX + 0.8; dx < SI.maxX - 0.6; dx += 0.65) {
+    addBox(B, walnut, dx, dx + 0.24, 0.6, 5.2, SI.maxZ - 0.14, SI.maxZ);
+  }
+  const ld = STUDIO_FURNITURE.liveDrums;
+  addBox(B, std({ color: "#7a3832", roughness: 0.95 }), ld.minX + 0.2, ld.maxX - 0.1, 0.04, 0.07, ld.minZ + 0.2, ld.maxZ - 0.2);
+  const drums = buildDrumKit();
+  drums.scale.setScalar(0.18);
+  drums.position.set(114.8, 0.06, -73.8);
+  drums.rotation.y = Math.PI * 0.2;
+  grp.add(drums);
+  const ep = buildElectricPiano(0.25);
+  ep.position.set(129.0, 0.04, -73.6);
+  ep.rotation.y = Math.PI;
+  grp.add(ep);
+  const vb = STUDIO_FURNITURE.vocalBooth;
+  addBox(B, acoustic, vb.minX, vb.minX + 0.24, 0, 2.4, vb.minZ + 0.2, vb.maxZ);
+  addBox(B, acoustic, vb.maxX - 0.24, vb.maxX, 0, 2.4, vb.minZ + 0.2, vb.maxZ);
+  B.add(new THREE.CylinderGeometry(0.025, 0.03, 1.65, 8), M.chrome, [122.0, 0.85, -72.8]);
+  B.add(new THREE.CylinderGeometry(0.05, 0.045, 0.22, 12), M.brushedAlum, [122.0, 1.72, -72.8]);
+
+  const ctrlLight = new THREE.PointLight("#ffcb8c", 28, 22, 1.5);
+  ctrlLight.position.set(122, 5.2, -85.8);
+  grp.add(ctrlLight);
+  const liveLight = new THREE.PointLight("#ffd6a2", 34, 26, 1.4);
+  liveLight.position.set(122, 5.4, -75.5);
+  grp.add(liveLight);
+
+  B.flush(grp);
+  return { group: grp };
+}
+
 // ---------- registry ----------
 export const NEW_SPACES = {
+  "recording-studio": {
+    interior: SI,
+    ceiling: STUDIO.height,
+    extents: [box(STUDIO.minX, STUDIO.maxX, STUDIO.minZ, STUDIO.maxZ)],
+    colliders: Object.values(STUDIO_FURNITURE),
+    shell: {
+      box: box(STUDIO.minX, STUDIO.maxX, STUDIO.minZ, STUDIO.maxZ),
+      height: STUDIO.height,
+      wall: STUDIO.wall,
+      door: { side: "minZ", from: STUDIO.doorMinX, to: STUDIO.doorMaxX, height: STUDIO.doorHeight },
+      style: "concrete",
+    },
+    build: buildRecordingStudio,
+  },
   "coffee-shop": {
     interior: CI,
     ceiling: COFFEE.height,
