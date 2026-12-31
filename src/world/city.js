@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
+import { computeStageLevels, equalPower, stageProximity } from "../mix.js";
 import { siteBox, siteToLocal } from "../sites.js";
 import { asphaltTexture, concreteTexture, vinylTexture, woodTexture, rng } from "./textures.js";
 import {
   getInstrumentMaterials,
   resetInstrumentMaterials,
-  buildStratStyleGuitar,
+  buildLaneGuitarRack,
   buildPBassStyleBass,
   buildDrumKit,
   buildElectricPiano,
@@ -57,6 +58,83 @@ export const STAGES = stages.map((st) => {
 });
 
 /** The only solid box on the record plaza: the tonearm pedestal. */
+
+// Tight axis-aligned collider boxes for a piece of stage gear (long angled gear uses segments so players can walk right up to it).
+function rotatedGearBoxes(st, { kind, x, z, rot = 0, w, d, h, segments = 1 }) {
+  const cosR = Math.cos(rot);
+  const sinR = Math.sin(rot);
+  const c = Math.abs(cosR);
+  const s = Math.abs(sinR);
+  const segW = w / segments;
+  const hx = (segW * c + d * s) * 0.5;
+  const hz = (segW * s + d * c) * 0.5;
+  const out = [];
+  for (let i = 0; i < segments; i++) {
+    const localOff = -w * 0.5 + segW * (i + 0.5);
+    const wx = st.position[0] + x + localOff * cosR;
+    const wz = st.position[1] + z - localOff * sinR;
+    out.push({
+      minX: wx - hx,
+      maxX: wx + hx,
+      minZ: wz - hz,
+      maxZ: wz + hz,
+      height: stageBand.height + h,
+      stageId: st.id,
+      kind,
+    });
+  }
+  return out;
+}
+
+const GUITAR_TO_RECORD = Math.atan2(-26, -20); // guitar stage [26, 20] -> record (0, 0)
+const BASS_TO_RECORD = Math.atan2(-26, 22);   // bass stage [26, -22] -> record (0, 0)
+
+/** Declarative placement & footprints for every instrument, stand and amp on the four stages. */
+export const STAGE_GEAR = {
+  guitar: [
+    { kind: "guitar-rack", x: 2.6, z: 2.0, rot: GUITAR_TO_RECORD, w: 10.4, d: 2.5, h: 8.2, segments: 3, build: () => buildLaneGuitarRack(7.0) },
+    { kind: "amp-head-cab", x: 7.6, z: -2.8, rot: GUITAR_TO_RECORD + 0.15, w: 2.4, d: 1.5, h: 5.4, build: () => buildHeadAndCab(6.2) },
+    { kind: "amp-combo", x: 7.6, z: 5.2, rot: GUITAR_TO_RECORD, w: 2.2, d: 1.4, h: 3.4, build: () => buildComboAmp(6.4) },
+    { kind: "amp-head-cab", x: -3.6, z: 5.4, rot: GUITAR_TO_RECORD - 0.18, w: 2.5, d: 1.5, h: 5.8, build: () => buildHeadAndCab(6.8) },
+  ],
+  drums: [
+    { kind: "drum-kit", x: -2.4, z: 3.6, rot: 0.2, w: 8.2, d: 3.8, h: 6.5, segments: 2, build: () => buildDrumKit() },
+  ],
+  keys: [
+    { kind: "electric-piano", x: -2.0, z: -3.2, rot: 0.42, w: 9.2, d: 3.4, h: 5.6, segments: 3, build: () => buildElectricPiano(1.75) },
+    { kind: "amp-combo", x: 5.8, z: -4.2, rot: 0.18, w: 2.2, d: 1.4, h: 3.1, build: () => buildComboAmp(5.6) },
+    { kind: "amp-head-cab", x: -6.8, z: -4.8, rot: 0.62, w: 2.7, d: 1.6, h: 5.5, build: () => buildHeadAndCab(6.4) },
+  ],
+  bass: [
+    { kind: "bass-stand", x: 3.0, z: -2.6, rot: BASS_TO_RECORD, w: 2.6, d: 2.8, h: 9.8, build: () => buildPBassStyleBass(7.4, { mount: "hercules" }) },
+    { kind: "amp-head-cab", x: -4.0, z: -5.2, rot: BASS_TO_RECORD + 0.18, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
+    { kind: "amp-head-cab", x: 6.6, z: -4.4, rot: BASS_TO_RECORD - 0.14, w: 3.0, d: 1.8, h: 6.4, build: () => buildHeadAndCab(7.4) },
+  ],
+};
+
+/** Solid colliders for every stage instrument, stand and amp (player collision only). */
+export const stageGearColliders = STAGES.flatMap((st) =>
+  (STAGE_GEAR[st.id] ?? []).flatMap((item) => rotatedGearBoxes(st, item)),
+);
+
+/**
+ * Active-stage glow levels (0 on every inactive stage or while inside a space).
+ * Tracks the audio boost curve from mix.js, with a gentle pulse that stops under reduced motion.
+ */
+export function computeStageGlow({ x, z, stages: list = stages, band = stageBand, place = null, time = 0, reducedMotion = false }) {
+  const out = {};
+  for (const st of list) out[st.id] = 0;
+  if (place) return out;
+  const { activeStage } = computeStageLevels(x, z, list, band);
+  if (!activeStage) return out;
+  const st = list.find((s) => s.id === activeStage);
+  if (!st) return out;
+  const boost = equalPower(stageProximity(x, z, st, band)).fadeIn;
+  const pulse = reducedMotion ? 1 : 1 + 0.08 * Math.sin(time * 2.4);
+  out[st.id] = Math.max(0, boost * pulse);
+  return out;
+}
+
 export const TONEARM_BOX = (() => {
   const [bx, bz] = turntable.tonearmBase;
   return { minX: bx - 1.3, maxX: bx + 1.3, minZ: bz - 1.3, maxZ: bz + 1.3, height: 2.1 };
@@ -124,10 +202,13 @@ export const streetPropColliders = furnitureColliders(streetProps);
  * (districtColliders carries the park trees and benches, fountain basins, the court's hoop
  * pole and fence, and the backstage gear).
  */
-export const buildingAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
+const baseAABBs = [...cityBuildings.map((t) => t.box), ...placedColliders, ...districtColliders, ...streetPropColliders, TONEARM_BOX];
 
-/** Camera clamping uses the same boxes (past the edge there is only the void). */
-export const cameraAABBs = buildingAABBs;
+/** Every solid footprint in the city for player slide collision (includes stage gear and stands). */
+export const buildingAABBs = [...baseAABBs, ...stageGearColliders];
+
+/** Camera clamping keeps small stage gear colliders separate so props do not snap the camera. */
+export const cameraAABBs = baseAABBs;
 
 /**
  * The invisible walk limit, for the rig's bounds clamp: the figure's body stays inside
@@ -452,7 +533,7 @@ function buildVinylPlaza() {
   return { group: grp, disc, cue, particles, yawPivot, liftPivot, lever, padLight, interactive };
 }
 
-// ---------- Four instrument stages (5174 stage build, warm palette) ----------
+// ---------- Four instrument stages (5174 stage build, warm palette + active-only glow) ----------
 function buildStage(w, d, color) {
   const M = getInstrumentMaterials();
   const grp = new THREE.Group();
@@ -461,9 +542,18 @@ function buildStage(w, d, color) {
   addMesh(grp, new THREE.BoxGeometry(w, H, d), wood, [0, H / 2, 0]);
   for (const sz of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(w + 0.1, 0.08, 0.09), M.chrome, [0, H + 0.02, sz * (d / 2)], [0, 0, 0], false);
   for (const sx of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(0.09, 0.08, d + 0.1), M.chrome, [sx * (w / 2), H + 0.02, 0], [0, 0, 0], false);
-  // Soft warm strip along the front lip
-  addMesh(grp, new THREE.BoxGeometry(w - 0.6, 0.08, 0.08), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.3), toneMapped: false }), [0, H * 0.58, d / 2 + 0.06], [0, 0, 0], false);
-  return grp;
+  // 4-sided emissive rim around the stage lip: strictly zero glow when inactive, brightens with boost when active
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: "#382820",
+    emissive: new THREE.Color(color),
+    emissiveIntensity: 0,
+    roughness: 0.35,
+    metalness: 0.25,
+    toneMapped: false,
+  });
+  for (const sz of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(w - 0.3, 0.09, 0.09), rimMat, [0, H * 0.6, sz * (d / 2 + 0.05)], [0, 0, 0], false);
+  for (const sx of [-1, 1]) addMesh(grp, new THREE.BoxGeometry(0.09, 0.09, d - 0.3), rimMat, [sx * (w / 2 + 0.05), H * 0.6, 0], [0, 0, 0], false);
+  return { group: grp, rimMat };
 }
 
 function placeOn(grp, obj, x, z, rot = 0) {
@@ -473,52 +563,39 @@ function placeOn(grp, obj, x, z, rot = 0) {
   return obj;
 }
 
-function buildGuitarStage(st) {
-  const grp = buildStage(st.size[0], st.size[1], st.color);
-  placeOn(grp, buildStratStyleGuitar(8.4), -0.6, 0.8, -0.35);
-  placeOn(grp, buildHeadAndCab(6.2), -6.4, -5.0, 0.25);
-  placeOn(grp, buildComboAmp(6.4), -1.6, -5.6, 0.04);
-  placeOn(grp, buildHeadAndCab(6.8), 6.2, -4.6, -0.28);
-  return grp;
-}
-
-function buildDrumsStage(st) {
-  const grp = buildStage(st.size[0], st.size[1], st.color);
-  placeOn(grp, buildDrumKit(), 0, 0.4, 0.35);
-  return grp;
-}
-
-function buildKeysStage(st) {
-  const grp = buildStage(st.size[0], st.size[1], st.color);
-  placeOn(grp, buildElectricPiano(1.75), -1.4, 1.6, 0.28);
-  placeOn(grp, buildComboAmp(5.6), 5.4, -2.0, -0.58);
-  placeOn(grp, buildHeadAndCab(6.4), -6.8, -4.2, 0.35);
-  return grp;
-}
-
-function buildBassStage(st) {
-  const grp = buildStage(st.size[0], st.size[1], st.color);
-  placeOn(grp, buildPBassStyleBass(8.0), -0.4, 1.0, 0.3);
-  placeOn(grp, buildHeadAndCab(7.4), -6.4, -4.8, 0.28);
-  placeOn(grp, buildHeadAndCab(7.4), 5.8, -4.8, -0.28);
-  return grp;
-}
-
-const STAGE_BUILDERS = { guitar: buildGuitarStage, drums: buildDrumsStage, keys: buildKeysStage, bass: buildBassStage };
-
 function buildStages() {
   const grp = new THREE.Group();
   grp.name = "instrument-stages";
+  const stageGlows = {};
   for (const st of STAGES) {
-    const stage = STAGE_BUILDERS[st.id](st);
+    const { group: stage, rimMat } = buildStage(st.size[0], st.size[1], st.color);
     stage.name = `stage-${st.id}`;
     stage.position.set(st.position[0], 0, st.position[1]);
-    const key = new THREE.PointLight("#ffb77a", 55, 26, 1.6);
-    key.position.set(0, 9, 6);
+    for (const item of STAGE_GEAR[st.id] ?? []) {
+      placeOn(stage, item.build(), item.x, item.z, item.rot);
+    }
+    // Modest neutral overhead key so unlit stages stay readable without glowing
+    const key = new THREE.PointLight("#ffd6b0", 22, 24, 1.6);
+    key.position.set(0, 9.5, 0);
     stage.add(key);
+    // Active-stage gentle colored glow light (strictly 0 when inactive)
+    const glowLight = new THREE.PointLight(st.color, 0, 28, 1.5);
+    glowLight.position.set(0, 6.5, 0);
+    stage.add(glowLight);
+    stageGlows[st.id] = { rimMat, glowLight };
     grp.add(stage);
   }
-  return grp;
+  return {
+    group: grp,
+    stageGlows,
+    setStageGlow(glowById) {
+      for (const id of Object.keys(stageGlows)) {
+        const g = Math.max(0, glowById?.[id] ?? 0);
+        stageGlows[id].rimMat.emissiveIntensity = g * 1.85;
+        stageGlows[id].glowLight.intensity = g * 42;
+      }
+    },
+  };
 }
 
 // Each space (design coordinates) plus its outer shell, moved and turned onto its site.
@@ -554,7 +631,8 @@ export function buildCityWorld() {
   const plaza = buildVinylPlaza();
   root.add(plaza.group);
   root.add(buildCityBuildings(cityBuildings, glow));
-  root.add(buildStages());
+  const stageRig = buildStages();
+  root.add(stageRig.group);
   const sway = createSway();
   root.add(buildDistrict(glow, sway));
   const fountains = buildFountains(glow);
@@ -568,6 +646,8 @@ export function buildCityWorld() {
     skyRig: sky.group,
     stars: sky.stars,
     /** Applies a skyClock state to the sky dome, stars and every night light. */
+    stageGlows: stageRig.stageGlows,
+    setStageGlow: stageRig.setStageGlow,
     setTimeOfDay(state) {
       sky.apply(state);
       for (const fn of glow) fn(state.glow, state);

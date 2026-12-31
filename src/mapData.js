@@ -37,14 +37,23 @@ const SPACE_LABELS = {
   "pawn-shop": { name: "Pawn Shop", side: "left" },
 };
 
-const STAGE_VIEW = { dist: 24, yaw: 0, pitch: 0.42 };
 const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };
-// The front of each stage faces the record (+z); stand at the front lip facing the instrument.
-const STAGE_FRONT_INSET = 2.2;
+
+// Per-stage clear landing offsets (local to stage center) on the record-facing side,
+// facing the instruments with matching camera yaw.
+const STAGE_LANDING = {
+  guitar: { dx: -5.2, dz: -4.2, lookX: 2.6, lookZ: 2.0 },
+  bass:   { dx: -4.4, dz: 4.0,  lookX: 3.0, lookZ: -2.6 },
+  drums:  { dx: 5.4,  dz: -4.4, lookX: -2.4, lookZ: 3.6 },
+  keys:   { dx: 4.4,  dz: 4.4,  lookX: -2.0, lookZ: -3.2 },
+};
 
 function stageTarget(st) {
   const [x, z] = st.position;
   const [w, d] = st.size;
+  const spot = STAGE_LANDING[st.id] ?? { dx: 0, dz: d / 2 - 2.2, lookX: 0, lookZ: 0 };
+  const facing = Math.atan2(spot.lookX - spot.dx, spot.lookZ - spot.dz);
+  const yaw = Math.atan2(spot.dx - spot.lookX, spot.dz - spot.lookZ);
   return {
     id: `stage-${st.id}`,
     kind: "stage",
@@ -54,11 +63,11 @@ function stageTarget(st) {
     at: [x, z],
     box: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 },
     side: "center",
-    land: [x, z + d / 2 - STAGE_FRONT_INSET],
-    facing: Math.PI,
+    land: [x + spot.dx, z + spot.dz],
+    facing,
     place: null,
     memoryKey: "city",
-    view: STAGE_VIEW,
+    view: { dist: 22, yaw, pitch: 0.36 },
   };
 }
 

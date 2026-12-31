@@ -1189,7 +1189,7 @@ function buildPawnShop(K, M) {
       const yy = row ? 2.65 : 0.85;
       const isBass = (i + row) % 3 === 2;
       const swap = isBass ? bassFinishes[n % 2] : finishes[n % 4];
-      placeBaked(B, isBass ? bass : guitar, frame(S.minX + T + 0.25, yy, z, Math.PI / 2), swap);
+      placeBaked(B, isBass ? bass : guitar, frame(S.minX + T + 0.28, yy, z, Math.PI / 2), swap);
       B.add(hook, M.chrome, null, [S.minX + T + 0.11, yy + (isBass ? 1.54 : 1.4), z]);
       n++;
     }
@@ -1197,7 +1197,7 @@ function buildPawnShop(K, M) {
   for (let i = 0; i < 7; i++) {
     const x = 45.6 + i * 1.3;
     const isBass = i % 3 === 1;
-    placeBaked(B, isBass ? bass : guitar, frame(x, 1.6, S.minZ + T + 0.25, 0), isBass ? bassFinishes[i % 2] : finishes[(i + 1) % 4]);
+    placeBaked(B, isBass ? bass : guitar, frame(x, 1.6, S.minZ + T + 0.28, 0), isBass ? bassFinishes[i % 2] : finishes[(i + 1) % 4]);
     B.add(hook, M.chrome, null, [x, 1.6 + (isBass ? 1.54 : 1.4), S.minZ + T + 0.11]);
   }
 
