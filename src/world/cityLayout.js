@@ -468,6 +468,8 @@ export const PARK_BENCHES = [
   [27, 73.0, Math.PI], [33, 73.0, Math.PI], [20.3, 84, Math.PI / 2], [27.1, 87, -Math.PI / 2], [12, 82.2, Math.PI],
 ];
 export const MARKET_BENCHES = [[MC[0], MC[1] - 7, 0], [MC[0], MC[1] + 7, Math.PI], [MC[0] - 7, MC[1], Math.PI / 2], [MC[0] + 7, MC[1], -Math.PI / 2]];
+/** Phase 11: Outdoor retro-cyberpunk food truck parked at the north end of the Farmer's Market plaza. */
+export const FOOD_TRUCK = { minX: 20.4, maxX: 27.6, minZ: 107.0, maxZ: 110.0, height: 3.1 };
 /** Park and market benches [x, z, rotY]: 1.8 long, 0.95 high, solid. */
 export const BENCHES = [...PARK_BENCHES, ...MARKET_BENCHES];
 /** Axis-aligned bounds of a (possibly turned) bench. */
@@ -545,7 +547,7 @@ export const fountainColliders = FOUNTAINS.flatMap(fountainBoxes);
 /** Park tree trunks and benches. */
 export const parkColliders = [...PARK_TREES.map(parkTreeBox), ...PARK_BENCHES.map(benchBox)];
 /** Scenery props that are not buildings (kept off the map's building footprints). */
-export const SCENERY_COLLIDERS = new Set([...fountainColliders, ...courtColliders, ...backstageColliders]);
+export const SCENERY_COLLIDERS = new Set([...fountainColliders, ...courtColliders, ...backstageColliders, FOOD_TRUCK]);
 
 /** Solid park, fountain, court, backstage and market boxes (player + camera colliders). */
 export const districtColliders = [
@@ -565,6 +567,7 @@ export const districtColliders = [
   ...MARKET_STALLS.map(({ minX, maxX, minZ, maxZ, height }) => ({ minX, maxX, minZ, maxZ, height })),
   ...MARKET_POLES.map(([x, z]) => ({ minX: x - 0.15, maxX: x + 0.15, minZ: z - 0.15, maxZ: z + 0.15, height: POLE_HEIGHT })),
   ...MARKET_BENCHES.map(benchBox),
+  FOOD_TRUCK,
 ];
 
 // ---------- Street furniture: trees and benches at the curb, lamps along every sidewalk ----------

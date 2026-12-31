@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { FOOD_TRUCK } from "./cityLayout.js";
 import { palette, turntable, builtSpaces, stages, stageBand } from "../config.js";
 import { computeStageLevels, equalPower, stageProximity } from "../mix.js";
 import { siteBox, siteToLocal } from "../sites.js";
@@ -616,6 +617,53 @@ function placeSpaces(spaces) {
 
 export function buildCityWorld() {
   const root = new THREE.Group();
+  // Phase 11: Outdoor retro-cyberpunk food truck at the Farmer's Market north plaza
+  {
+    const ft = new THREE.Group();
+    ft.name = "food-truck";
+    const cx = (FOOD_TRUCK.minX + FOOD_TRUCK.maxX) / 2;
+    const cz = (FOOD_TRUCK.minZ + FOOD_TRUCK.maxZ) / 2;
+    ft.position.set(cx, 0, cz);
+    const steel = new THREE.MeshStandardMaterial({ color: "#cfd6dc", metalness: 0.72, roughness: 0.3 });
+    const coral = new THREE.MeshStandardMaterial({ color: "#d96b48", roughness: 0.42, metalness: 0.15 });
+    const dark = new THREE.MeshStandardMaterial({ color: "#1d1a20", roughness: 0.75 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: "#b8d4e3", transparent: true, opacity: 0.42, roughness: 0.12 });
+    const warmWin = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd488").multiplyScalar(1.6), toneMapped: false });
+    const menuCyan = new THREE.MeshBasicMaterial({ color: new THREE.Color("#48e8ff").multiplyScalar(1.8), toneMapped: false });
+    const headLight = new THREE.MeshBasicMaterial({ color: new THREE.Color("#fff1c4").multiplyScalar(1.9), toneMapped: false });
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      ft.add(m);
+      return m;
+    };
+    add(new THREE.BoxGeometry(5.3, 2.35, 2.5), steel, -0.75, 1.65, 0);
+    add(new THREE.BoxGeometry(5.34, 0.88, 2.54), coral, -0.75, 0.92, 0);
+    add(new THREE.BoxGeometry(1.65, 1.85, 2.42), coral, 2.65, 1.4, 0);
+    add(new THREE.BoxGeometry(0.12, 0.78, 2.1), glass, 3.46, 1.75, 0, 0, 0, -0.14);
+    for (const lz of [-0.78, 0.78]) add(new THREE.BoxGeometry(0.08, 0.22, 0.34), headLight, 3.5, 0.95, lz);
+    for (const wx of [-2.2, 2.3]) {
+      for (const wz of [-1.25, 1.25]) {
+        add(new THREE.CylinderGeometry(0.46, 0.46, 0.28, 16), dark, wx, 0.46, wz, Math.PI / 2);
+        add(new THREE.CylinderGeometry(0.24, 0.24, 0.3, 12), steel, wx, 0.46, wz, Math.PI / 2);
+      }
+    }
+    add(new THREE.BoxGeometry(2.8, 1.05, 0.14), warmWin, -0.5, 1.85, 1.24);
+    add(new THREE.BoxGeometry(2.9, 0.1, 0.52), steel, -0.5, 1.26, 1.48);
+    add(new THREE.BoxGeometry(3.2, 0.08, 1.15), coral, -0.5, 2.58, 1.72, 0.32);
+    add(new THREE.BoxGeometry(1.15, 0.95, 0.08), dark, -2.65, 1.85, 1.28);
+    for (let r = 0; r < 4; r++) {
+      add(new THREE.BoxGeometry(0.82 - (r % 2) * 0.18, 0.08, 0.03), r === 0 ? menuCyan : warmWin, -2.65, 2.12 - r * 0.18, 1.33);
+    }
+    add(new THREE.BoxGeometry(1.4, 0.35, 1.1), steel, -0.8, 2.98, 0);
+    const ftLight = new THREE.PointLight("#ffc87c", 18, 14, 1.5);
+    ftLight.position.set(-0.5, 2.35, 2.1);
+    ft.add(ftLight);
+    root.add(ft);
+  }
   // Night-light callbacks (glow 0 = midday .. 1 = night), driven by the sky clock.
   const glow = [];
   const sky = buildCitySky();
