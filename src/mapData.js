@@ -37,6 +37,10 @@ const SPACE_LABELS = {
   "pawn-shop": { name: "Pawn Shop", side: "left" },
   "coffee-shop": { name: "Coffee Shop", side: "right" },
   gym: { name: "Gym", side: "below" },
+  library: { name: "Library", side: "below" },
+  "juice-bar": { name: "Juice Bar", side: "left" },
+  "farmers-market": { name: "Market", side: "below" },
+  "vegetable-garden": { name: "Garden", side: "left" },
 };
 
 const RECORD_VIEW = { dist: 46, yaw: cameraConfig.initialYaw, pitch: cameraConfig.initialPitch };

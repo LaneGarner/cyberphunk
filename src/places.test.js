@@ -9,9 +9,9 @@ import { mapTargets } from "./mapData.js";
 
 const PLACEHOLDERS = ["rooftop", "noodle-alley", "record-shop"];
 
-test("declares the 10 current spaces as built", () => {
-  assert.equal(spaces.length, 10);
-  assert.equal(builtSpaces.length, 10);
+test("declares the 14 current spaces as built", () => {
+  assert.equal(spaces.length, 14);
+  assert.equal(builtSpaces.length, 14);
   assert.equal(spaces.filter((s) => s.status !== "built").length, 0);
 });
 
@@ -92,6 +92,10 @@ const EXPECTED = {
   "pawn-shop": { center: [81.4, 24], entrance: [91, 24] },
   "coffee-shop": { center: [61, 14.5], entrance: [63.1, 5.2] },
   gym: { center: [73, 83], entrance: [73, 93] },
+  library: { center: [-22, -114.5], entrance: [-42, -114.5] },
+  "juice-bar": { center: [-61, 61], entrance: [-53.2, 61] },
+  "farmers-market": { center: [24, 125], entrance: [24, 146.5] },
+  "vegetable-garden": { center: [-33.5, 63.75], entrance: [-33.5, 72] },
 };
 
 test("place detection works at every space's new building position", () => {
@@ -127,4 +131,13 @@ test("builds clean replaceState URLs", () => {
 test("old noodle-alley links redirect to pizzeria", () => {
   assert.deepEqual(parsePlace("?place=noodle-alley", spaces), { realm: "city", place: "pizzeria", built: true });
   assert.deepEqual(parsePlace("?place=NOODLE-ALLEY", spaces), { realm: "city", place: "pizzeria", built: true });
+});
+
+test("Phase 8 spaces have deep links, map targets, and outdoor flags", () => {
+  for (const slug of ["library", "juice-bar", "farmers-market", "vegetable-garden"]) {
+    assert.equal(parsePlace(`?place=${slug}`, spaces).place, slug);
+    assert.ok(mapTargets.some((t) => t.id === slug), `map missing ${slug}`);
+  }
+  assert.equal(spaces.find((s) => s.slug === "farmers-market").outdoor, true);
+  assert.equal(spaces.find((s) => s.slug === "vegetable-garden").outdoor, true);
 });

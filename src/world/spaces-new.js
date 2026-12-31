@@ -651,6 +651,381 @@ function buildGym(M) {
   return { group: grp, roofs: [lamps] };
 }
 
+
+// ============================================================================
+// PHASE 8: LIBRARY, JUICE BAR, FARMER'S MARKET, VEGETABLE GARDEN
+// ============================================================================
+
+// ---------- 3. Library (civic stone building on north-commons, z = -123..-106) ----------
+export const LIBRARY = {
+  minX: -40, maxX: -4, minZ: -123, maxZ: -106,
+  height: 7.4, wall: 0.4,
+  doorMinZ: -117.7, doorMaxZ: -111.3, doorHeight: 3.8,
+};
+const LI = {
+  minX: LIBRARY.minX + LIBRARY.wall, maxX: LIBRARY.maxX - LIBRARY.wall,
+  minZ: LIBRARY.minZ + LIBRARY.wall, maxZ: LIBRARY.maxZ - LIBRARY.wall,
+};
+export const LIBRARY_FURNITURE = {
+  northWallShelf: aabb(-36.5, -7.5, LI.minZ, LI.minZ + 1.0, 4.2),
+  southWallShelf: aabb(-36.5, -7.5, LI.maxZ - 1.0, LI.maxZ, 4.2),
+  eastWallShelf: aabb(LI.maxX - 1.0, LI.maxX, -121.0, -108.0, 4.2),
+  tableN: aabb(-28.0, -20.0, -118.2, -116.2, 1.44),
+  tableS: aabb(-28.0, -20.0, -112.8, -110.8, 1.44),
+  armchairN: aabb(-14.6, -13.0, -118.2, -116.6, 1.2),
+  armchairS: aabb(-14.6, -13.0, -112.4, -110.8, 1.2),
+};
+
+function buildLibrary() {
+  const grp = new THREE.Group();
+  grp.name = "space-library";
+  const B = makeBatcher();
+  const L = LIBRARY;
+
+  const woodDark = std({ color: "#4e3322", roughness: 0.72 });
+  const woodWarm = std({ color: "#6e4a30", roughness: 0.65 });
+  const floorMat = std({ color: "#5c402c", roughness: 0.74 });
+  const rugMat = std({ color: "#6e2c2a", roughness: 0.94 });
+  const brass = std({ color: "#c8a45c", roughness: 0.32, metalness: 0.78 });
+  const greenGlass = glowMat("#38c868", 1.35);
+  const leather = std({ color: "#5b3228", roughness: 0.78 });
+  const winGlow = glowMat("#ffd9a8", 0.55);
+  const bookColors = ["#8f332c", "#2d4f6e", "#3d6b47", "#b58b3c", "#5e3e6b", "#995332"].map((c) => std({ color: c, roughness: 0.85 }));
+
+  // Warm wood floor + central runner rug
+  addBox(B, floorMat, LI.minX, LI.maxX, 0, 0.04, LI.minZ, LI.maxZ);
+  addBox(B, rugMat, -38.5, -6.5, 0.04, 0.06, -116.2, -112.8);
+
+  // Tall wall bookshelves (west & east) with colorful book spines
+  const addShelfUnit = (b, rows = 5) => {
+    addBox(B, woodDark, b.minX, b.maxX, 0, 4.2, b.minZ, b.maxZ);
+    const alongZ = (b.maxZ - b.minZ) > (b.maxX - b.minX);
+    for (let r = 0; r < rows; r++) {
+      const y = 0.5 + r * 0.74;
+      if (alongZ) {
+        const faceX = b.minX < 0 ? b.maxX + 0.02 : b.minX - 0.02;
+        for (let i = 0; i < 12; i++) {
+          const z0 = b.minZ + 0.3 + i * 1.05;
+          const mat = bookColors[(i + r * 3) % bookColors.length];
+          addBox(B, mat, faceX - 0.06, faceX + 0.06, y, y + 0.48, z0, z0 + 0.85);
+        }
+      } else {
+        for (let i = 0; i < 7; i++) {
+          const x0 = b.minX + 0.25 + i * 0.94;
+          const mat = bookColors[(i + r * 2) % bookColors.length];
+          addBox(B, mat, x0, x0 + 0.76, y, y + 0.46, b.minZ - 0.04, b.maxZ + 0.04);
+        }
+      }
+    }
+  };
+  addShelfUnit(LIBRARY_FURNITURE.northWallShelf, 5);
+  addShelfUnit(LIBRARY_FURNITURE.southWallShelf, 5);
+  addShelfUnit(LIBRARY_FURNITURE.eastWallShelf, 5);
+
+  // Reading tables with green banker's lamps
+  for (const t of [LIBRARY_FURNITURE.tableN, LIBRARY_FURNITURE.tableS]) {
+    addBox(B, woodWarm, t.minX, t.maxX, 0.76, 0.86, t.minZ, t.maxZ);
+    for (const lx of [t.minX + 0.22, t.maxX - 0.22]) {
+      for (const lz of [t.minZ + 0.2, t.maxZ - 0.2]) {
+        addBox(B, woodDark, lx - 0.07, lx + 0.07, 0, 0.76, lz - 0.07, lz + 0.07);
+      }
+    }
+    const midZ = (t.minZ + t.maxZ) / 2;
+    for (const gx of [t.minX + 1.8, t.maxX - 1.8]) {
+      addBox(B, brass, gx - 0.1, gx + 0.1, 0.86, 0.92, midZ - 0.1, midZ + 0.1);
+      addBox(B, brass, gx - 0.03, gx + 0.03, 0.92, 1.32, midZ - 0.03, midZ + 0.03);
+      addBox(B, greenGlass, gx - 0.24, gx + 0.24, 1.28, 1.44, midZ - 0.12, midZ + 0.12);
+    }
+  }
+
+  // Leather reading armchairs
+  for (const c of [LIBRARY_FURNITURE.armchairN, LIBRARY_FURNITURE.armchairS]) {
+    addBox(B, leather, c.minX, c.maxX, 0.12, 0.52, c.minZ, c.maxZ);
+    addBox(B, leather, c.minX, c.maxX, 0.52, 1.18, c.minZ, c.minZ + 0.32);
+    addBox(B, leather, c.minX, c.minX + 0.24, 0.52, 0.84, c.minZ, c.maxZ);
+    addBox(B, leather, c.maxX - 0.24, c.maxX, 0.52, 0.84, c.minZ, c.maxZ);
+  }
+
+  // Upper mezzanine balcony & brass rail along north wall (y = 4.3, above walk height)
+  addBox(B, woodDark, LI.minX, LI.maxX, 4.2, 4.42, LI.minZ, LI.minZ + 2.2);
+  addBox(B, brass, LI.minX, LI.maxX, 5.25, 5.33, LI.minZ + 2.1, LI.minZ + 2.2);
+  for (let x = LI.minX + 1.5; x < LI.maxX - 1; x += 2.2) {
+    addBox(B, brass, x - 0.03, x + 0.03, 4.42, 5.25, LI.minZ + 2.12, LI.minZ + 2.18);
+  }
+
+  // Warm arched-look window glow strips on north wall
+  for (const wx of [-33, -25, -17, -9]) {
+    addBox(B, winGlow, wx - 1.6, wx + 1.6, 1.6, 5.6, LI.minZ + 0.02, LI.minZ + 0.08);
+  }
+
+  // Hanging library globes (hide with roof)
+  const lamps = new THREE.Group();
+  lamps.name = "library-lamps";
+  const LB = makeBatcher();
+  const globeGlow = glowMat("#ffdfad", 1.5);
+  const globeGeo = new THREE.SphereGeometry(0.28, 12, 10);
+  for (const lx of [-32, -22, -12]) {
+    for (const lz of [-117.5, -111.5]) {
+      LB.add(new THREE.CylinderGeometry(0.015, 0.015, 1.5, 6), brass, [lx, L.height - 0.75, lz]);
+      LB.add(globeGeo, globeGlow, [lx, L.height - 1.6, lz]);
+    }
+  }
+  LB.flush(lamps);
+  const light = new THREE.PointLight("#ffd6a0", 30, 28, 1.5);
+  light.position.set(-22, 5.8, -114.5);
+  grp.add(light);
+
+  B.flush(grp);
+  return { group: grp, roofs: [lamps] };
+}
+
+// ---------- 4. Juice Bar (corner storefront facing west park, x=-67..-55, z=55..67) ----------
+export const JUICE = {
+  minX: -67, maxX: -55, minZ: 55, maxZ: 67,
+  height: 4.8, wall: 0.4,
+  doorMinZ: 59.2, doorMaxZ: 62.8, doorHeight: 3.1,
+};
+const JI = {
+  minX: JUICE.minX + JUICE.wall, maxX: JUICE.maxX - JUICE.wall,
+  minZ: JUICE.minZ + JUICE.wall, maxZ: JUICE.maxZ - JUICE.wall,
+};
+export const JUICE_FURNITURE = {
+  // Flush with north & west walls; includes tucked front stools so no sliver gap.
+  counter: aabb(JI.minX, -61.6, JI.minZ, 62.6, 1.8),
+  // Flush with south & west walls; gap to counter is 2.4 units (> MIN_AISLE).
+  plantCorner: aabb(JI.minX, -65.0, 65.0, JI.maxZ, 2.0),
+};
+
+function buildJuiceBar() {
+  const grp = new THREE.Group();
+  grp.name = "space-juice-bar";
+  const B = makeBatcher();
+  const J = JUICE;
+
+  const tileFloor = std({ color: "#e8dfd2", roughness: 0.52 });
+  const woodLight = std({ color: "#d6a972", roughness: 0.6 });
+  const counterTop = std({ color: "#f5efe6", roughness: 0.35 });
+  const chalkboard = std({ color: "#1e2622", roughness: 0.92 });
+  const chalkCoral = glowMat("#ff8a6b", 0.55);
+  const chalkLime = glowMat("#9de874", 0.55);
+  const chalkGold = glowMat("#ffd56b", 0.55);
+  const steel = std({ color: "#c2c7cc", roughness: 0.28, metalness: 0.8 });
+  const glass = std({ color: "#c8ece4", roughness: 0.14, transparent: true, opacity: 0.55 });
+  const orange = std({ color: "#f07b28", roughness: 0.65 });
+  const lime = std({ color: "#68b83c", roughness: 0.65 });
+  const berry = std({ color: "#c7385c", roughness: 0.68 });
+  const potMat = std({ color: "#b86442", roughness: 0.8 });
+  const leafMat = std({ color: "#3b8a4e", roughness: 0.78 });
+
+  // Bright terrazzo-like floor
+  addBox(B, tileFloor, JI.minX, JI.maxX, 0, 0.04, JI.minZ, JI.maxZ);
+
+  // Bright counter + overhang + tucked stools
+  addBox(B, woodLight, JI.minX, -62.5, 0, 1.06, JI.minZ, 62.6);
+  addBox(B, counterTop, JI.minX, -62.2, 1.06, 1.14, JI.minZ, 62.6);
+  const stoolSeat = new THREE.CylinderGeometry(0.24, 0.22, 0.08, 12);
+  const stoolLeg = new THREE.CylinderGeometry(0.04, 0.05, 0.74, 8);
+  for (const sz of [57.4, 59.4, 61.4]) {
+    B.add(stoolLeg, steel, [-61.9, 0.37, sz]);
+    B.add(stoolSeat, woodLight, [-61.9, 0.78, sz]);
+  }
+
+  // Juicers & blenders on counter
+  for (const bz of [56.8, 58.6, 60.4]) {
+    addBox(B, steel, -63.4, -63.0, 1.14, 1.38, bz - 0.16, bz + 0.16);
+    addBox(B, glass, -63.36, -63.04, 1.38, 1.76, bz - 0.12, bz + 0.12);
+  }
+  // Colorful fruit crates along back of counter
+  const fruitMats = [orange, lime, berry, orange];
+  fruitMats.forEach((fm, i) => {
+    const cz = 56.2 + i * 1.55;
+    addBox(B, woodLight, -66.1, -64.7, 1.14, 1.46, cz, cz + 1.15);
+    addBox(B, fm, -65.95, -64.85, 1.46, 1.66, cz + 0.1, cz + 1.05);
+  });
+
+  // Chalkboard menu (abstract bars only, no brand text)
+  addBox(B, chalkboard, JI.minX + 0.02, JI.minX + 0.1, 1.9, 3.6, 56.4, 62.2);
+  addBox(B, chalkCoral, JI.minX + 0.1, JI.minX + 0.13, 3.15, 3.28, 57.0, 61.4);
+  addBox(B, chalkLime, JI.minX + 0.1, JI.minX + 0.13, 2.7, 2.82, 57.0, 60.6);
+  addBox(B, chalkGold, JI.minX + 0.1, JI.minX + 0.13, 2.25, 2.37, 57.0, 61.0);
+
+  // Potted corner plant
+  const pc = JUICE_FURNITURE.plantCorner;
+  const px = (pc.minX + pc.maxX) / 2;
+  const pz = (pc.minZ + pc.maxZ) / 2;
+  B.add(new THREE.CylinderGeometry(0.42, 0.3, 0.72, 12), potMat, [px, 0.36, pz]);
+  B.add(new THREE.DodecahedronGeometry(0.62, 0), leafMat, [px, 1.25, pz]);
+  B.add(new THREE.DodecahedronGeometry(0.44, 0), leafMat, [px + 0.25, 1.65, pz - 0.15]);
+
+  // Bright warm pendants (hide with roof)
+  const lamps = new THREE.Group();
+  lamps.name = "juice-bar-lamps";
+  const LB = makeBatcher();
+  const bulbGlow = glowMat("#fff2d4", 1.7);
+  const bulbGeo = new THREE.SphereGeometry(0.18, 10, 8);
+  for (const lz of [57.4, 60.0, 62.6]) {
+    LB.add(new THREE.CylinderGeometry(0.012, 0.012, 1.1, 6), steel, [-62.3, J.height - 0.55, lz]);
+    LB.add(bulbGeo, bulbGlow, [-62.3, J.height - 1.15, lz]);
+  }
+  LB.flush(lamps);
+  const light = new THREE.PointLight("#fff0d4", 24, 16, 1.5);
+  light.position.set(-60.5, 4.0, 61);
+  grp.add(light);
+
+  B.flush(grp);
+  return { group: grp, roofs: [lamps] };
+}
+
+// ---------- 5. Farmer's Market (outdoor plaza beside east park, x=7..41, z=105..145) ----------
+export const MARKET_BOUNDS = { minX: 8, maxX: 40, minZ: 106, maxZ: 144 };
+export const MARKET_STALLS = {
+  stallNW: aabb(10, 16, 112, 120, 3.8),
+  stallSW: aabb(10, 16, 128, 136, 3.8),
+  stallNE: aabb(32, 38, 112, 120, 3.8),
+  stallSE: aabb(32, 38, 128, 136, 3.8),
+  benchW: aabb(19, 22, 139, 140.4, 1.0),
+  benchE: aabb(26, 29, 139, 140.4, 1.0),
+};
+
+function buildFarmersMarket() {
+  const grp = new THREE.Group();
+  grp.name = "space-farmers-market";
+  const B = makeBatcher();
+
+  const plazaMat = std({ color: "#524c48", roughness: 0.88 });
+  const wood = std({ color: "#8c613a", roughness: 0.78 });
+  const poleMat = std({ color: "#d8d4ce", roughness: 0.45, metalness: 0.4 });
+  const canopyMats = [
+    std({ color: "#d95b43", roughness: 0.82 }),
+    std({ color: "#4e9a62", roughness: 0.82 }),
+    std({ color: "#e6a838", roughness: 0.82 }),
+    std({ color: "#4a7eb8", roughness: 0.82 }),
+  ];
+  const produceMats = [
+    std({ color: "#d94338", roughness: 0.7 }),
+    std({ color: "#56a846", roughness: 0.7 }),
+    std({ color: "#f09b28", roughness: 0.7 }),
+    std({ color: "#d968a8", roughness: 0.7 }),
+  ];
+  const bulbGlow = glowMat("#ffe2a8", 1.8);
+  const wireMat = std({ color: "#2b2826", roughness: 0.8 });
+
+  // Warm paved market square
+  addBox(B, plazaMat, 7.5, 40.5, 0, 0.04, 105.5, 144.5);
+
+  // 4 canopy stalls with wooden counters & produce crates
+  const stallList = [MARKET_STALLS.stallNW, MARKET_STALLS.stallSW, MARKET_STALLS.stallNE, MARKET_STALLS.stallSE];
+  stallList.forEach((s, idx) => {
+    // 4 corner poles
+    for (const px of [s.minX + 0.14, s.maxX - 0.14]) {
+      for (const pz of [s.minZ + 0.14, s.maxZ - 0.14]) {
+        addBox(B, poleMat, px - 0.06, px + 0.06, 0, 3.2, pz - 0.06, pz + 0.06);
+      }
+    }
+    // Canopy roof (pitched peak look via two layered slabs)
+    addBox(B, canopyMats[idx], s.minX - 0.2, s.maxX + 0.2, 3.15, 3.38, s.minZ - 0.2, s.maxZ + 0.2);
+    addBox(B, canopyMats[idx], s.minX + 0.8, s.maxX - 0.8, 3.38, 3.72, s.minZ + 0.8, s.maxZ - 0.8);
+    // Produce counter + crates
+    addBox(B, wood, s.minX + 0.3, s.maxX - 0.3, 0, 0.92, s.minZ + 0.4, s.maxZ - 0.4);
+    for (let c = 0; c < 4; c++) {
+      const cz = s.minZ + 0.8 + c * 1.65;
+      addBox(B, produceMats[(idx + c) % produceMats.length], s.minX + 0.6, s.maxX - 0.6, 0.92, 1.24, cz, cz + 1.3);
+    }
+  });
+
+  // Market benches in south promenade
+  for (const bn of [MARKET_STALLS.benchW, MARKET_STALLS.benchE]) {
+    addBox(B, wood, bn.minX, bn.maxX, 0.42, 0.52, bn.minZ, bn.maxZ);
+    addBox(B, wood, bn.minX, bn.maxX, 0.52, 0.95, bn.maxZ - 0.14, bn.maxZ);
+    addBox(B, poleMat, bn.minX + 0.2, bn.minX + 0.36, 0, 0.42, bn.minZ + 0.1, bn.maxZ - 0.1);
+    addBox(B, poleMat, bn.maxX - 0.36, bn.maxX - 0.2, 0, 0.42, bn.minZ + 0.1, bn.maxZ - 0.1);
+  }
+
+  // Overhead string lights across the central aisle
+  const bulbGeo = new THREE.SphereGeometry(0.11, 8, 6);
+  for (const sz of [114, 120, 126, 132, 138]) {
+    addBox(B, wireMat, 16, 32, 4.3, 4.34, sz - 0.02, sz + 0.02);
+    for (let bx = 17.5; bx <= 30.5; bx += 2.6) {
+      B.add(bulbGeo, bulbGlow, [bx, 4.2, sz]);
+    }
+  }
+  const light = new THREE.PointLight("#ffdca0", 28, 32, 1.5);
+  light.position.set(24, 5.2, 124);
+  grp.add(light);
+
+  B.flush(grp);
+  return { group: grp };
+}
+
+// ---------- 6. Organic Vegetable Garden (outdoor inside park-west, x=-39..-28, z=57..70.5) ----------
+export const GARDEN_BOUNDS = { minX: -39, maxX: -28, minZ: 57, maxZ: 70.5 };
+export const GARDEN_ITEMS = {
+  bedNW: aabb(-38.4, -35.4, 58.0, 62.0, 2.4),
+  bedSW: aabb(-38.4, -35.4, 65.5, 69.5, 1.2),
+  bedSE: aabb(-32.2, -29.0, 65.5, 69.5, 1.2),
+  shedAndCompost: aabb(-32.2, -29.0, 58.0, 61.2, 2.5),
+};
+
+function buildVegetableGarden() {
+  const grp = new THREE.Group();
+  grp.name = "space-vegetable-garden";
+  const B = makeBatcher();
+
+  const gravel = std({ color: "#b5a892", roughness: 0.94 });
+  const cedar = std({ color: "#8c5c36", roughness: 0.82 });
+  const soil = std({ color: "#3d2b1e", roughness: 0.96 });
+  const leafDark = std({ color: "#2f6e38", roughness: 0.8 });
+  const leafBright = std({ color: "#549e44", roughness: 0.78 });
+  const tomato = std({ color: "#d43d32", roughness: 0.6 });
+  const squash = std({ color: "#e8a832", roughness: 0.68 });
+  const shedWall = std({ color: "#5a6b54", roughness: 0.84 });
+  const shedRoof = std({ color: "#3b3634", roughness: 0.82 });
+
+  // Walkable gravel ground pad
+  addBox(B, gravel, GARDEN_BOUNDS.minX, GARDEN_BOUNDS.maxX, 0, 0.04, GARDEN_BOUNDS.minZ, GARDEN_BOUNDS.maxZ);
+
+  // Raised wooden beds with dark soil and leafy crops
+  const beds = [GARDEN_ITEMS.bedNW, GARDEN_ITEMS.bedSW, GARDEN_ITEMS.bedSE];
+  beds.forEach((bd, idx) => {
+    addBox(B, cedar, bd.minX, bd.maxX, 0, 0.56, bd.minZ, bd.maxZ);
+    addBox(B, soil, bd.minX + 0.14, bd.maxX - 0.14, 0.52, 0.6, bd.minZ + 0.14, bd.maxZ - 0.14);
+    for (let r = 0; r < 3; r++) {
+      const rz = bd.minZ + 0.75 + r * 1.2;
+      for (let c = 0; c < 2; c++) {
+        const cx = bd.minX + 0.85 + c * 1.3;
+        B.add(new THREE.DodecahedronGeometry(0.32, 0), (r + c) % 2 === 0 ? leafDark : leafBright, [cx, 0.82, rz]);
+        if (idx === 0) B.add(new THREE.SphereGeometry(0.1, 6, 5), tomato, [cx + 0.12, 0.96, rz]);
+        if (idx === 1 && c === 0) B.add(new THREE.SphereGeometry(0.13, 6, 5), squash, [cx, 0.72, rz + 0.15]);
+      }
+    }
+  });
+
+  // Wooden vine trellis over NW bed
+  const nw = GARDEN_ITEMS.bedNW;
+  for (const tz of [nw.minZ + 0.2, nw.maxZ - 0.2]) {
+    addBox(B, cedar, nw.minX + 0.1, nw.minX + 0.24, 0.56, 2.3, tz - 0.07, tz + 0.07);
+    addBox(B, cedar, nw.maxX - 0.24, nw.maxX - 0.1, 0.56, 2.3, tz - 0.07, tz + 0.07);
+    addBox(B, cedar, nw.minX + 0.1, nw.maxX - 0.1, 2.22, 2.34, tz - 0.06, tz + 0.06);
+  }
+  addBox(B, cedar, nw.minX + 0.15, nw.minX + 0.25, 2.28, 2.36, nw.minZ + 0.15, nw.maxZ - 0.15);
+  addBox(B, cedar, nw.maxX - 0.25, nw.maxX - 0.15, 2.28, 2.36, nw.minZ + 0.15, nw.maxZ - 0.15);
+  B.add(new THREE.DodecahedronGeometry(0.42, 0), leafBright, [(nw.minX + nw.maxX) / 2, 2.35, (nw.minZ + nw.maxZ) / 2]);
+
+  // Garden shed + paired compost bins (flush inside shedAndCompost collider)
+  const sc = GARDEN_ITEMS.shedAndCompost;
+  addBox(B, shedWall, sc.minX + 1.1, sc.maxX, 0, 2.2, sc.minZ, sc.maxZ);
+  addBox(B, shedRoof, sc.minX + 0.95, sc.maxX + 0.12, 2.2, 2.45, sc.minZ - 0.1, sc.maxZ + 0.1);
+  // Two wooden compost bins flush against west side of shed
+  addBox(B, cedar, sc.minX, sc.minX + 1.1, 0, 0.92, sc.minZ + 0.1, sc.minZ + 1.45);
+  addBox(B, soil, sc.minX + 0.1, sc.minX + 1.0, 0.88, 0.95, sc.minZ + 0.2, sc.minZ + 1.35);
+  addBox(B, cedar, sc.minX, sc.minX + 1.1, 0, 0.92, sc.minZ + 1.65, sc.maxZ - 0.1);
+  addBox(B, soil, sc.minX + 0.1, sc.minX + 1.0, 0.88, 0.95, sc.minZ + 1.75, sc.maxZ - 0.2);
+
+  B.flush(grp);
+  return { group: grp };
+}
+
+
 // ---------- registry ----------
 export const NEW_SPACES = {
   "coffee-shop": {
@@ -674,6 +1049,46 @@ export const NEW_SPACES = {
       style: "brick",
     },
     build: buildGym,
+  },
+  library: {
+    interior: LI,
+    ceiling: LIBRARY.height,
+    extents: [box(LIBRARY.minX, LIBRARY.maxX, LIBRARY.minZ, LIBRARY.maxZ)],
+    colliders: Object.values(LIBRARY_FURNITURE),
+    shell: {
+      box: box(LIBRARY.minX, LIBRARY.maxX, LIBRARY.minZ, LIBRARY.maxZ),
+      height: LIBRARY.height,
+      wall: LIBRARY.wall,
+      door: { side: "minX", from: LIBRARY.doorMinZ, to: LIBRARY.doorMaxZ, height: LIBRARY.doorHeight },
+      style: "stone",
+    },
+    build: buildLibrary,
+  },
+  "juice-bar": {
+    interior: JI,
+    ceiling: JUICE.height,
+    extents: [box(JUICE.minX, JUICE.maxX, JUICE.minZ, JUICE.maxZ)],
+    colliders: Object.values(JUICE_FURNITURE),
+    shell: {
+      box: box(JUICE.minX, JUICE.maxX, JUICE.minZ, JUICE.maxZ),
+      height: JUICE.height,
+      wall: JUICE.wall,
+      door: { side: "maxX", from: JUICE.doorMinZ, to: JUICE.doorMaxZ, height: JUICE.doorHeight },
+      style: "glass",
+    },
+    build: buildJuiceBar,
+  },
+  "farmers-market": {
+    interior: MARKET_BOUNDS,
+    extents: [box(MARKET_BOUNDS.minX, MARKET_BOUNDS.maxX, MARKET_BOUNDS.minZ, MARKET_BOUNDS.maxZ)],
+    colliders: Object.values(MARKET_STALLS),
+    build: buildFarmersMarket,
+  },
+  "vegetable-garden": {
+    interior: GARDEN_BOUNDS,
+    extents: [box(GARDEN_BOUNDS.minX, GARDEN_BOUNDS.maxX, GARDEN_BOUNDS.minZ, GARDEN_BOUNDS.maxZ)],
+    colliders: Object.values(GARDEN_ITEMS),
+    build: buildVegetableGarden,
   },
 };
 

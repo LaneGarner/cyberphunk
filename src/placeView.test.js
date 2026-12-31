@@ -46,7 +46,7 @@ test("outdoor spaces (no walls, no ceiling) get a valid start view and entry dis
 });
 
 test("deep-link camera starts inside every space, below its roof, across from the doorway", () => {
-  assert.equal(builtSpaces.length, 10);
+  assert.equal(builtSpaces.length, 14);
   for (const space of builtSpaces) {
     const view = placeStartView(space.slug);
     const box = spaceInteriors[space.slug];
@@ -56,8 +56,10 @@ test("deep-link camera starts inside every space, below its roof, across from th
     for (const portrait of [false, true]) {
       const [cx, cy, cz] = cameraAt(space, view, portrait);
       const where = `${space.slug} (${portrait ? "portrait" : "landscape"}) camera at ${[cx, cy, cz].map((v) => v.toFixed(2))}`;
-      assert.ok(cx > box.minX && cx < box.maxX && cz > box.minZ && cz < box.maxZ, `${where} is outside the walls`);
-      assert.ok(cy < spaceCeilings[space.slug], `${where} is above the roof`);
+      if (!space.outdoor) {
+        assert.ok(cx > box.minX && cx < box.maxX && cz > box.minZ && cz < box.maxZ, `${where} is outside the walls`);
+        assert.ok(cy < spaceCeilings[space.slug], `${where} is above the roof`);
+      }
 
       // On the far side of the spawn from the doorway, looking back toward it.
       const [sx, sz] = space.spawn;
