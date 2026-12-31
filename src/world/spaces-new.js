@@ -1276,12 +1276,32 @@ function buildRecordingStudio(M) {
   addBox(B, leather, cc.minX, cc.maxX, 0.52, 0.82, cc.minZ, cc.minZ + 0.32);
   addBox(B, leather, cc.minX, cc.maxX, 0.52, 0.82, cc.maxZ - 0.32, cc.maxZ);
 
-  // Live room: wood-slat acoustic diffusers on south wall, drum kit, electric piano, vocal booth mic
-  for (let dx = SI.minX + 0.8; dx < SI.maxX - 0.6; dx += 0.65) {
-    addBox(B, walnut, dx, dx + 0.24, 0.6, 5.2, SI.maxZ - 0.14, SI.maxZ);
+  // Round 4 Phase 11: Control room soffit-mounted main monitors above observation window + corner bass traps
+  for (const smx of [116.8, 127.2]) {
+    addBox(B, acoustic, smx - 0.9, smx + 0.9, 3.65, 5.1, -81.25, -80.45);
+    addBox(B, metal, smx - 0.55, smx + 0.55, 3.85, 4.9, -81.3, -81.15);
+    B.add(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16), amberGlow, [smx, 4.22, -81.31], [Math.PI / 2, 0, 0]);
+    B.add(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 14), cyanGlow, [smx, 4.65, -81.31], [Math.PI / 2, 0, 0]);
   }
+  // Corner bass traps in control room & live room
+  for (const [bx, bz] of [[SI.minX + 0.35, SI.minZ + 0.35], [SI.maxX - 0.35, SI.minZ + 0.35], [SI.minX + 0.35, SI.maxZ - 0.35], [SI.maxX - 0.35, SI.maxZ - 0.35]]) {
+    B.add(new THREE.CylinderGeometry(0.42, 0.42, 5.4, 6), acoustic, [bx, 2.7, bz]);
+  }
+
+  // Live room: wood-slat acoustic panels & quadratic diffusers on south, west & east walls
+  for (let dx = SI.minX + 0.8; dx < SI.maxX - 0.6; dx += 0.55) {
+    const depth = 0.12 + ((Math.round(dx * 3) % 4) * 0.045);
+    addBox(B, walnut, dx, dx + 0.22, 0.5, 5.2, SI.maxZ - depth, SI.maxZ);
+  }
+  for (let dz = -79.8; dz < SI.maxZ - 0.8; dz += 0.7) {
+    addBox(B, walnut, SI.minX, SI.minX + 0.12, 0.8, 4.8, dz, dz + 0.24);
+    addBox(B, walnut, SI.maxX - 0.12, SI.maxX, 0.8, 4.8, dz, dz + 0.24);
+  }
+
+  // Live room instruments & warm woven rugs: drum kit, electric piano, guitars/bass + amps, vibraphone
   const ld = STUDIO_FURNITURE.liveDrums;
   addBox(B, std({ color: "#7a3832", roughness: 0.95 }), ld.minX + 0.2, ld.maxX - 0.1, 0.04, 0.07, ld.minZ + 0.2, ld.maxZ - 0.2);
+  addBox(B, std({ color: "#2d4c5c", roughness: 0.95 }), 125.6, SI.maxX - 0.3, 0.04, 0.07, -76.2, SI.maxZ - 0.3);
   const drums = buildDrumKit();
   drums.scale.setScalar(0.18);
   drums.position.set(114.8, 0.06, -73.8);
@@ -1291,9 +1311,42 @@ function buildRecordingStudio(M) {
   ep.position.set(129.0, 0.04, -73.6);
   ep.rotation.y = Math.PI;
   grp.add(ep);
+  // Vibraphone / vibes (gold resonator bars + tubular frame) beside live-room east rug
+  const vibesGold = std({ color: "#d4a94e", metalness: 0.78, roughness: 0.26 });
+  addBox(B, metal, 126.9, 128.4, 0.78, 0.86, -75.7, -75.15);
+  for (let vi = 0; vi < 8; vi++) {
+    const vx = 127.0 + vi * 0.17;
+    addBox(B, vibesGold, vx, vx + 0.12, 0.86, 0.9, -75.65, -75.2 + vi * 0.02);
+    B.add(new THREE.CylinderGeometry(0.032, 0.032, 0.42 - vi * 0.025, 8), M.brushedAlum, [vx + 0.06, 0.56, -75.42]);
+  }
+  // Studio guitar & bass stand + combo amp
+  const gtrBody = std({ color: "#b64c34", roughness: 0.35 });
+  const bassBody = std({ color: "#2d5c6c", roughness: 0.35 });
+  addBox(B, metal, 129.5, 130.3, 0.04, 0.76, -75.6, -75.0);
+  addBox(B, gtrBody, 128.6, 128.95, 0.25, 0.9, -75.45, -75.32);
+  addBox(B, walnut, 128.73, 128.82, 0.9, 1.55, -75.42, -75.35);
+  addBox(B, bassBody, 129.1, 129.42, 0.25, 0.96, -75.45, -75.32);
+  addBox(B, walnut, 129.22, 129.3, 0.96, 1.7, -75.42, -75.35);
+
+  // 3 Glass-walled iso booths: central vocal booth + west & east glass iso alcoves
   const vb = STUDIO_FURNITURE.vocalBooth;
-  addBox(B, acoustic, vb.minX, vb.minX + 0.24, 0, 2.4, vb.minZ + 0.2, vb.maxZ);
-  addBox(B, acoustic, vb.maxX - 0.24, vb.maxX, 0, 2.4, vb.minZ + 0.2, vb.maxZ);
+  addBox(B, acoustic, vb.minX, vb.minX + 0.24, 0, 2.6, vb.minZ + 0.2, vb.maxZ);
+  addBox(B, acoustic, vb.maxX - 0.24, vb.maxX, 0, 2.6, vb.minZ + 0.2, vb.maxZ);
+  addBox(B, walnut, vb.minX, vb.maxX, 2.45, 2.65, vb.minZ + 0.2, vb.minZ + 0.36);
+  const vocalGlass = new THREE.Mesh(new THREE.BoxGeometry(vb.maxX - vb.minX - 0.5, 2.1, 0.06), glass);
+  vocalGlass.position.set((vb.minX + vb.maxX) / 2, 1.25, vb.minZ + 0.28);
+  vocalGlass.userData.nonSolid = true;
+  grp.add(vocalGlass);
+  // West & east glass iso booth dividers flanking the drum and keys rooms
+  for (const [ix, iz] of [[117.3, -74.6], [126.7, -74.6]]) {
+    const isoPane = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 2.6), glass);
+    isoPane.position.set(ix, 1.35, iz);
+    isoPane.userData.nonSolid = true;
+    grp.add(isoPane);
+    addBox(B, walnut, ix - 0.08, ix + 0.08, 0, 2.6, iz - 1.35, iz - 1.22);
+    addBox(B, walnut, ix - 0.08, ix + 0.08, 0, 2.6, iz + 1.22, iz + 1.35);
+    addBox(B, walnut, ix - 0.08, ix + 0.08, 2.48, 2.62, iz - 1.35, iz + 1.35);
+  }
   B.add(new THREE.CylinderGeometry(0.025, 0.03, 1.65, 8), M.chrome, [122.0, 0.85, -72.8]);
   B.add(new THREE.CylinderGeometry(0.05, 0.045, 0.22, 12), M.brushedAlum, [122.0, 1.72, -72.8]);
 
@@ -1340,25 +1393,47 @@ function buildMusicHall() {
   addBox(B, oakFloor, MI.minX, MI.maxX, 0, 0.04, MI.minZ, MI.maxZ);
   addBox(B, std({ color: "#7f3f34", roughness: 0.92 }), -126.2, -123.8, 0.04, 0.06, MI.minZ, -78.2);
 
-  // Tall narrow golden-hour lancet-inspired windows along west & east walls (warm natural light, no neon)
-  for (let wz = -88.2; wz <= -76.2; wz += 3.0) {
-    addBox(B, darkWalnut, MI.minX, MI.minX + 0.16, 1.8, 6.8, wz - 0.55, wz + 0.55);
-    addBox(B, goldenWindow, MI.minX + 0.12, MI.minX + 0.2, 2.0, 6.5, wz - 0.36, wz + 0.36);
-    addBox(B, darkWalnut, MI.maxX - 0.16, MI.maxX, 1.8, 6.8, wz - 0.55, wz + 0.55);
-    addBox(B, goldenWindow, MI.maxX - 0.2, MI.maxX - 0.12, 2.0, 6.5, wz - 0.36, wz + 0.36);
+  // Round 4 Phase 11: Warm wood-slat acoustic chamber panels + 4 subtle narrow stained-glass windows along side walls
+  const stainedPalette = ["#d48a46", "#3e6c8e", "#4b7c62", "#b35848"].map((c) =>
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.15), toneMapped: false })
+  );
+  const windowZs = [-87.4, -84.2, -81.0, -77.8];
+  windowZs.forEach((wz, idx) => {
+    // Narrow subtle leaded stained-glass windows (4 per side)
+    for (const [x0, x1, gx0, gx1] of [[MI.minX, MI.minX + 0.14, MI.minX + 0.1, MI.minX + 0.17], [MI.maxX - 0.14, MI.maxX, MI.maxX - 0.17, MI.maxX - 0.1]]) {
+      addBox(B, darkWalnut, x0, x1, 3.0, 6.9, wz - 0.36, wz + 0.36);
+      for (let seg = 0; seg < 4; seg++) {
+        const y0 = 3.15 + seg * 0.9;
+        addBox(B, stainedPalette[(idx + seg) % stainedPalette.length], gx0, gx1, y0, y0 + 0.82, wz - 0.22, wz + 0.22);
+      }
+    }
+  });
+  // Wood-slat acoustic wall panels & cantilevered side concert balcony boxes
+  for (let pz = MI.minZ + 1.2; pz < MI.maxZ - 1.2; pz += 0.9) {
+    addBox(B, warmTimber, MI.minX, MI.minX + 0.1, 0.4, 2.7, pz, pz + 0.35);
+    addBox(B, warmTimber, MI.maxX - 0.1, MI.maxX, 0.4, 2.7, pz, pz + 0.35);
   }
-  // Subtle circular rose-inspired golden transom window high on the south apse wall
-  B.add(new THREE.CylinderGeometry(1.45, 1.45, 0.14, 24), darkWalnut, [-125.0, 7.1, MI.maxZ - 0.12], [Math.PI / 2, 0, 0]);
-  B.add(new THREE.CylinderGeometry(1.22, 1.22, 0.16, 24), goldenWindow, [-125.0, 7.1, MI.maxZ - 0.14], [Math.PI / 2, 0, 0]);
+  // Side balcony boxes along east & west walls (above head height, y: 3.9..5.1)
+  addBox(B, darkWalnut, MI.minX, MI.minX + 1.25, 3.9, 4.15, -88.0, -79.2);
+  addBox(B, warmTimber, MI.minX + 1.15, MI.minX + 1.3, 4.15, 5.05, -88.0, -79.2);
+  addBox(B, darkWalnut, MI.maxX - 1.25, MI.maxX, 3.9, 4.15, -88.0, -79.2);
+  addBox(B, warmTimber, MI.maxX - 1.3, MI.maxX - 1.15, 4.15, 5.05, -88.0, -79.2);
 
-  // Elevated warm-wood chamber stage + vertical timber acoustic backdrop (vaguely organ-pipe-inspired)
+  // Elevated concert chamber stage + faceted timber concert acoustic shell (organ pipes removed)
   const st = MUSIC_HALL_FURNITURE.stage;
   addBox(B, warmTimber, st.minX, st.maxX, 0, 0.58, st.minZ, st.maxZ);
   addBox(B, darkWalnut, st.minX + 0.2, st.maxX - 0.2, 0.58, 0.64, st.minZ, st.minZ + 0.18);
-  for (let i = 0; i < 15; i++) {
-    const px = -130.6 + i * 0.8;
-    const h = 4.6 - Math.abs(i - 7) * 0.32;
-    B.add(new THREE.CylinderGeometry(0.14, 0.14, h, 10), i % 3 === 0 ? brass : warmTimber, [px, 0.58 + h / 2, st.maxZ - 0.42]);
+  // Concert acoustic shell: 5 angled timber reflector walls curving around the rear of the stage + overhead acoustic canopy baffles
+  const shellAngles = [
+    [-130.8, -74.3, 0.48], [-128.1, -73.8, 0.22], [-125.0, -73.6, 0],
+    [-121.9, -73.8, -0.22], [-119.2, -74.3, -0.48],
+  ];
+  for (const [sx, sz, rotY] of shellAngles) {
+    B.add(new THREE.BoxGeometry(3.0, 4.8, 0.18), warmTimber, [sx, 3.0, sz], [0, rotY, 0]);
+    B.add(new THREE.BoxGeometry(2.7, 0.14, 0.22), brass, [sx, 5.3, sz], [0, rotY, 0]);
+  }
+  for (let cy = 0; cy < 3; cy++) {
+    B.add(new THREE.BoxGeometry(11.6 - cy * 1.1, 0.14, 1.3), warmTimber, [-125.0, 6.2 + cy * 0.45, -75.4 - cy * 1.0], [0.22, 0, 0]);
   }
   // Concert grand piano (ebony body, open lid, ivory keys, brass pedals, bench)
   addBox(B, ebony, -126.8, -123.2, 1.18, 1.48, -76.9, -74.6);
@@ -1377,14 +1452,23 @@ function buildMusicHall() {
     B.add(new THREE.BoxGeometry(0.55, 0.36, 0.04), darkWalnut, [mx, 1.68, -76.6], [0.4, 0, 0]);
   }
 
-  // Two symmetrical banks of warm wooden chamber benches / pews (3 rows each)
+  // Two symmetrical banks of raked concert theater seating (stepped oak risers + velvet seats + walnut armrests)
+  const velvet = std({ color: "#68262e", roughness: 0.88 });
   for (const bank of [MUSIC_HALL_FURNITURE.pewsW, MUSIC_HALL_FURNITURE.pewsE]) {
     for (let row = 0; row < 3; row++) {
       const rz = bank.minZ + 0.75 + row * 1.7;
-      addBox(B, warmTimber, bank.minX + 0.1, bank.maxX - 0.1, 0.42, 0.5, rz - 0.25, rz + 0.25);
-      addBox(B, darkWalnut, bank.minX + 0.1, bank.maxX - 0.1, 0.5, 0.98, rz - 0.28, rz - 0.18);
-      addBox(B, darkWalnut, bank.minX + 0.15, bank.minX + 0.3, 0, 0.95, rz - 0.28, rz + 0.25);
-      addBox(B, darkWalnut, bank.maxX - 0.3, bank.maxX - 0.15, 0, 0.95, rz - 0.28, rz + 0.25);
+      const tierY = (2 - row) * 0.16; // raked upward toward the back of the hall
+      addBox(B, oakFloor, bank.minX, bank.maxX, 0, tierY + 0.04, rz - 0.75, rz + 0.75);
+      const seatCount = 6;
+      const seatW = (bank.maxX - bank.minX - 0.4) / seatCount;
+      for (let s = 0; s < seatCount; s++) {
+        const sx0 = bank.minX + 0.2 + s * seatW;
+        const sx1 = sx0 + seatW - 0.08;
+        addBox(B, velvet, sx0, sx1, tierY + 0.38, tierY + 0.52, rz - 0.24, rz + 0.24);
+        addBox(B, velvet, sx0, sx1, tierY + 0.52, tierY + 1.02, rz - 0.28, rz - 0.14);
+        addBox(B, darkWalnut, sx0 - 0.03, sx0 + 0.03, tierY + 0.04, tierY + 0.66, rz - 0.26, rz + 0.22);
+      }
+      addBox(B, darkWalnut, bank.maxX - 0.22, bank.maxX - 0.16, tierY + 0.04, tierY + 0.66, rz - 0.26, rz + 0.22);
     }
   }
 
