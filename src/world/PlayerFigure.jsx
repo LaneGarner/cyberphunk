@@ -1,137 +1,206 @@
-import React, { forwardRef } from "react";
+import React, { forwardRef, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { palette } from "../config.js";
 import { FIGURE_EYE_HEIGHT } from "./view.js";
 
 const noRaycast = () => null;
 
-// Visor wraps ~135° centred on +Z (front), reaching onto both sides, none on the back.
+// Kept for backward compatibility with any external import.
 export const VISOR_ARC = (Math.PI * 3) / 4;
 
 const BODY_RADIUS = 0.35;
-const BODY_LENGTH = 0.5;
+const SEAM_Y = 0.56;
 
-// Shared player figure for the city and both hidden worlds: a satin-ceramic robot pill
-// keeping the signature pill silhouette, with subtle chassis seams, dark recessed visor
-// housing, glowing visor & optic dots, titanium-rimmed headphones, a slim ear antenna,
-// and a clean back-mounted vent pack that reads well in the follow-from-behind view.
+const NOZZLE_OFFSETS = [
+  [-0.135, 0.11, -0.135],
+  [0.135, 0.11, -0.135],
+  [-0.135, 0.11, 0.135],
+  [0.135, 0.11, 0.135],
+];
+
+// Dude (mockup M3): minimal floating pill capsule.
+// Smoked dark glass top dome with two soft round amber eyes glowing inside,
+// satin white lower body joined by one clean line, minimal matte-white over-ear
+// headphones (two plain cups + slim headband), faint cyan hover glow underneath,
+// and 4 sleek flush Roadster-style cold-gas thruster nozzles at the base.
 export const PlayerFigure = forwardRef(function PlayerFigure({ scale = 1, position, castShadow = true }, ref) {
+  const leftEyeRef = useRef(null);
+  const rightEyeRef = useRef(null);
+  const hoverGlowRef = useRef(null);
+  const jetsGroupRef = useRef(null);
+  const jetMatsRef = useRef([]);
+  const blinkRef = useRef({ nextAt: 2.8, t: 0 });
+
+  useFrame((state, rawDelta) => {
+    const dt = Math.min(rawDelta || 1 / 60, 0.05);
+    const t = state.clock.elapsedTime;
+    const root = typeof ref === "object" && ref ? ref.current : null;
+    const ud = root?.userData || {};
+    const reducedMotion = Boolean(ud.reducedMotion);
+    const thruster = Math.max(0, Math.min(1, ud.thrusterLevel || 0));
+
+    // Gentle natural eye blink
+    const b = blinkRef.current;
+    b.t += dt;
+    let eyeScaleY = 1;
+    if (!reducedMotion && b.t >= b.nextAt) {
+      const elapsed = b.t - b.nextAt;
+      if (elapsed < 0.13) {
+        eyeScaleY = Math.max(0.12, Math.abs(Math.cos((elapsed / 0.13) * Math.PI)));
+      } else {
+        b.nextAt = b.t + 2.6 + ((Math.sin(t * 7.3) * 0.5 + 0.5) * 3.2);
+      }
+    }
+    if (leftEyeRef.current) leftEyeRef.current.scale.y = eyeScaleY;
+    if (rightEyeRef.current) rightEyeRef.current.scale.y = eyeScaleY;
+
+    // Subtle hover glow pulse underneath
+    if (hoverGlowRef.current) {
+      const pulse = reducedMotion ? 1 : 0.92 + 0.08 * Math.sin(t * 2.4);
+      hoverGlowRef.current.material.opacity = (0.28 + thruster * 0.22) * pulse;
+      const s = 1 + thruster * 0.25;
+      hoverGlowRef.current.scale.set(s, s, 1);
+    }
+
+    // Roadster-style cold-gas thrusters: crisp white-to-pale-blue vapor cones while airborne
+    if (jetsGroupRef.current) {
+      const active = thruster > 0.02;
+      jetsGroupRef.current.visible = active;
+      if (active) {
+        const sputter = reducedMotion ? 1 : 0.86 + 0.14 * Math.sin(t * 38.0);
+        const len = (0.22 + thruster * 0.62) * sputter;
+        const rad = 0.72 + thruster * 0.35;
+        jetsGroupRef.current.children.forEach((cone, idx) => {
+          const jitter = reducedMotion ? 1 : 0.93 + 0.07 * Math.sin(t * 44 + idx * 1.7);
+          cone.scale.set(rad, len * jitter, rad);
+          cone.position.y = -(len * jitter) * 0.5;
+        });
+        for (const mat of jetMatsRef.current) {
+          if (mat) mat.opacity = Math.min(0.88, (0.25 + thruster * 0.65) * sputter);
+        }
+      }
+    }
+  });
+
   return (
     <group ref={ref} position={position} scale={scale}>
-      {/* The rig squashes and stretches this group about the feet when the figure jumps. */}
+      {/* The rig squashes and stretches this group about the feet when Dude jumps. */}
       <group name="squash">
-        {/* Core satin-ceramic pill body */}
-        <mesh position={[0, BODY_LENGTH / 2 + BODY_RADIUS, 0]} castShadow={castShadow} raycast={noRaycast}>
-          <capsuleGeometry args={[BODY_RADIUS, BODY_LENGTH, 10, 28]} />
-          <meshStandardMaterial color="#f2f0ec" roughness={0.28} metalness={0.18} emissive="#fff1e2" emissiveIntensity={0.1} />
+        {/* Lower satin white pill body: bottom hemisphere + lower cylinder */}
+        <mesh position={[0, BODY_RADIUS, 0]} castShadow={castShadow} raycast={noRaycast}>
+          <sphereGeometry args={[BODY_RADIUS, 32, 20, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
+          <meshStandardMaterial color="#f3f2ee" roughness={0.26} metalness={0.05} />
+        </mesh>
+        <mesh position={[0, (BODY_RADIUS + SEAM_Y) / 2, 0]} castShadow={castShadow} raycast={noRaycast}>
+          <cylinderGeometry args={[BODY_RADIUS, BODY_RADIUS, SEAM_Y - BODY_RADIUS, 32, 1, false]} />
+          <meshStandardMaterial color="#f3f2ee" roughness={0.26} metalness={0.05} />
         </mesh>
 
-        {/* Subtle robot chassis seam rings (waist & upper collar) */}
-        <mesh position={[0, 0.48, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={noRaycast}>
-          <torusGeometry args={[BODY_RADIUS + 0.004, 0.011, 8, 36]} />
-          <meshStandardMaterial color="#383c46" roughness={0.34} metalness={0.68} />
-        </mesh>
-        <mesh position={[0, 0.78, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={noRaycast}>
-          <torusGeometry args={[BODY_RADIUS + 0.003, 0.009, 8, 36]} />
-          <meshStandardMaterial color="#383c46" roughness={0.34} metalness={0.68} />
+        {/* Single clean horizontal seam joining lower body and smoked glass dome */}
+        <mesh position={[0, SEAM_Y, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={noRaycast}>
+          <torusGeometry args={[BODY_RADIUS + 0.002, 0.006, 8, 36]} />
+          <meshStandardMaterial color="#2a2826" roughness={0.4} metalness={0.35} />
         </mesh>
 
-        {/* Articulated foot-collar base ring */}
-        <mesh position={[0, 0.09, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={noRaycast}>
-          <torusGeometry args={[0.25, 0.022, 8, 28]} />
-          <meshStandardMaterial color="#2c303a" roughness={0.38} metalness={0.65} />
+        {/* Inner dark core behind the smoked glass dome so eyes float inside */}
+        <mesh position={[0, SEAM_Y + 0.09, 0]} raycast={noRaycast}>
+          <cylinderGeometry args={[BODY_RADIUS - 0.032, BODY_RADIUS - 0.032, 0.18, 24]} />
+          <meshStandardMaterial color="#14110f" roughness={0.85} metalness={0.05} />
+        </mesh>
+        <mesh position={[0, SEAM_Y + 0.18, 0]} raycast={noRaycast}>
+          <sphereGeometry args={[BODY_RADIUS - 0.032, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshStandardMaterial color="#14110f" roughness={0.85} metalness={0.05} />
         </mesh>
 
-        {/* Recessed dark visor housing behind the glowing strip */}
-        <mesh position={[0, 0.63, 0]} raycast={noRaycast}>
-          <cylinderGeometry args={[BODY_RADIUS + 0.008, BODY_RADIUS + 0.008, 0.135, 40, 1, true, -(VISOR_ARC + 0.14) / 2, VISOR_ARC + 0.14]} />
-          <meshStandardMaterial color="#161922" roughness={0.18} metalness={0.82} side={THREE.DoubleSide} />
+        {/* Two soft round glowing amber eyes inside the smoked glass dome */}
+        <mesh ref={leftEyeRef} position={[-0.105, SEAM_Y + 0.15, BODY_RADIUS - 0.045]} raycast={noRaycast}>
+          <sphereGeometry args={[0.054, 16, 16]} />
+          <meshStandardMaterial color="#ffbe66" emissive="#ff9c38" emissiveIntensity={2.1} roughness={0.25} toneMapped={false} />
+        </mesh>
+        <mesh ref={rightEyeRef} position={[0.105, SEAM_Y + 0.15, BODY_RADIUS - 0.045]} raycast={noRaycast}>
+          <sphereGeometry args={[0.054, 16, 16]} />
+          <meshStandardMaterial color="#ffbe66" emissive="#ff9c38" emissiveIntensity={2.1} roughness={0.25} toneMapped={false} />
         </mesh>
 
-        {/* Signature glowing visor stripe */}
-        <mesh position={[0, 0.63, 0]} raycast={noRaycast}>
-          <cylinderGeometry args={[BODY_RADIUS + 0.013, BODY_RADIUS + 0.013, 0.068, 40, 1, true, -VISOR_ARC / 2, VISOR_ARC]} />
-          <meshStandardMaterial
-            color={palette.apricot}
-            emissive={palette.sunsetAmber}
-            emissiveIntensity={1.65}
-            roughness={0.28}
-            side={THREE.DoubleSide}
-            toneMapped={false}
+        {/* Outer smoked dark glass top dome (short cylinder + upper hemisphere) */}
+        <mesh position={[0, SEAM_Y + 0.09, 0]} castShadow={castShadow} raycast={noRaycast}>
+          <cylinderGeometry args={[BODY_RADIUS, BODY_RADIUS, 0.18, 32, 1, true]} />
+          <meshPhysicalMaterial
+            color="#26201c"
+            roughness={0.08}
+            metalness={0.08}
+            clearcoat={1}
+            clearcoatRoughness={0.06}
+            transparent
+            opacity={0.74}
+          />
+        </mesh>
+        <mesh position={[0, SEAM_Y + 0.18, 0]} castShadow={castShadow} raycast={noRaycast}>
+          <sphereGeometry args={[BODY_RADIUS, 32, 20, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshPhysicalMaterial
+            color="#26201c"
+            roughness={0.08}
+            metalness={0.08}
+            clearcoat={1}
+            clearcoatRoughness={0.06}
+            transparent
+            opacity={0.74}
           />
         </mesh>
 
-        {/* Subtle robot optic dots inside visor */}
-        {[-0.1, 0.1].map((ox) => (
-          <mesh key={ox} position={[ox, 0.63, BODY_RADIUS + 0.015]} raycast={noRaycast}>
-            <sphereGeometry args={[0.02, 10, 10]} />
-            <meshStandardMaterial color="#fff8eb" emissive="#ffe5b4" emissiveIntensity={2.1} toneMapped={false} />
-          </mesh>
-        ))}
-
-        {/* Small chest status indicator */}
-        <mesh position={[0, 0.38, BODY_RADIUS + 0.006]} raycast={noRaycast}>
-          <boxGeometry args={[0.09, 0.026, 0.014]} />
-          <meshStandardMaterial color="#7be8ff" emissive="#3fd4ff" emissiveIntensity={1.4} roughness={0.2} toneMapped={false} />
+        {/* Minimal matte-white over-ear headphones: slim plain headband + two plain cups */}
+        <mesh position={[0, FIGURE_EYE_HEIGHT + 0.04, 0]} castShadow={castShadow} raycast={noRaycast}>
+          <torusGeometry args={[BODY_RADIUS + 0.045, 0.026, 10, 36, Math.PI]} />
+          <meshStandardMaterial color="#eeede9" roughness={0.42} metalness={0.04} />
         </mesh>
-
-        {/* Compact robot power-pack / vent module on the back (-Z) */}
-        <group position={[0, 0.54, -(BODY_RADIUS - 0.01)]}>
-          <mesh castShadow={castShadow} raycast={noRaycast}>
-            <boxGeometry args={[0.24, 0.24, 0.085]} />
-            <meshStandardMaterial color="#2f333e" roughness={0.36} metalness={0.62} />
-          </mesh>
-          {[-0.05, 0.01, 0.07].map((vy) => (
-            <mesh key={vy} position={[0, vy, -0.044]} raycast={noRaycast}>
-              <boxGeometry args={[0.16, 0.018, 0.012]} />
-              <meshStandardMaterial color="#181b22" roughness={0.45} metalness={0.5} />
-            </mesh>
-          ))}
-          <mesh position={[0, -0.08, -0.045]} raycast={noRaycast}>
-            <boxGeometry args={[0.07, 0.016, 0.01]} />
-            <meshStandardMaterial color={palette.apricot} emissive={palette.sunsetAmber} emissiveIntensity={1.3} toneMapped={false} />
-          </mesh>
-        </group>
-
-        {/* Headphone arch with brushed-metal accent */}
-        <mesh position={[0, FIGURE_EYE_HEIGHT + 0.02, 0]} castShadow={castShadow} raycast={noRaycast}>
-          <torusGeometry args={[0.385, 0.034, 10, 32, Math.PI]} />
-          <meshStandardMaterial color={palette.terracotta} roughness={0.42} metalness={0.2} />
-        </mesh>
-        <mesh position={[0, FIGURE_EYE_HEIGHT + 0.02, 0]} raycast={noRaycast}>
-          <torusGeometry args={[0.398, 0.012, 8, 32, Math.PI]} />
-          <meshStandardMaterial color="#4a505e" roughness={0.32} metalness={0.72} />
-        </mesh>
-
-        {/* Ear sensor pods / headphones */}
         {[-1, 1].map((side) => (
-          <group key={side} position={[side * 0.37, FIGURE_EYE_HEIGHT, 0]} rotation={[0, 0, Math.PI / 2]}>
+          <group key={side} position={[side * (BODY_RADIUS + 0.03), FIGURE_EYE_HEIGHT + 0.01, 0]} rotation={[0, 0, Math.PI / 2]}>
             <mesh castShadow={castShadow} raycast={noRaycast}>
-              <cylinderGeometry args={[0.135, 0.135, 0.095, 24]} />
-              <meshStandardMaterial color="#3c414d" roughness={0.36} metalness={0.68} />
-            </mesh>
-            <mesh position={[0, side * 0.01, 0]} castShadow={castShadow} raycast={noRaycast}>
-              <cylinderGeometry args={[0.115, 0.115, 0.098, 24]} />
-              <meshStandardMaterial color={palette.terracotta} roughness={0.48} metalness={0.14} />
-            </mesh>
-            <mesh position={[0, side * 0.052, 0]} raycast={noRaycast}>
-              <cylinderGeometry args={[0.092, 0.092, 0.02, 24]} />
-              <meshStandardMaterial color={palette.apricot} roughness={0.55} />
+              <capsuleGeometry args={[0.105, 0.045, 8, 20]} />
+              <meshStandardMaterial color="#eeede9" roughness={0.42} metalness={0.04} />
             </mesh>
           </group>
         ))}
 
-        {/* Slim right-side robot antenna with tiny warm beacon tip */}
-        <group position={[0.42, FIGURE_EYE_HEIGHT + 0.14, -0.02]}>
-          <mesh castShadow={castShadow} raycast={noRaycast}>
-            <cylinderGeometry args={[0.01, 0.014, 0.22, 10]} />
-            <meshStandardMaterial color="#464b58" roughness={0.3} metalness={0.75} />
+        {/* 4 flush minimal Roadster-style cold-gas thruster nozzles at the base */}
+        {NOZZLE_OFFSETS.map(([nx, ny, nz], idx) => (
+          <mesh key={idx} position={[nx, ny, nz]} raycast={noRaycast}>
+            <cylinderGeometry args={[0.026, 0.032, 0.028, 12]} />
+            <meshStandardMaterial color="#30343d" roughness={0.32} metalness={0.7} />
           </mesh>
-          <mesh position={[0, 0.12, 0]} raycast={noRaycast}>
-            <sphereGeometry args={[0.024, 12, 12]} />
-            <meshStandardMaterial color={palette.apricot} emissive={palette.sunsetAmber} emissiveIntensity={1.6} toneMapped={false} />
-          </mesh>
+        ))}
+
+        {/* Cold-gas vapor jets (crisp white to pale blue cones, visible only while airborne) */}
+        <group ref={jetsGroupRef} visible={false} position={[0, 0.095, 0]}>
+          {NOZZLE_OFFSETS.map(([nx, , nz], idx) => (
+            <mesh key={idx} position={[nx, -0.18, nz]} rotation={[Math.PI, 0, 0]} raycast={noRaycast}>
+              <coneGeometry args={[0.045, 0.48, 12, 1, true]} />
+              <meshBasicMaterial
+                ref={(m) => { jetMatsRef.current[idx] = m; }}
+                color={idx % 2 === 0 ? "#e8f8ff" : "#b8ecff"}
+                transparent
+                opacity={0.7}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+                toneMapped={false}
+              />
+            </mesh>
+          ))}
         </group>
+
+        {/* Faint cyan hover glow underneath */}
+        <mesh ref={hoverGlowRef} position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={noRaycast}>
+          <circleGeometry args={[0.38, 24]} />
+          <meshBasicMaterial
+            color="#66e8ff"
+            transparent
+            opacity={0.3}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
       </group>
     </group>
   );

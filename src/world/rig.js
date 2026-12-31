@@ -673,6 +673,8 @@ export function usePlayerRig({
       figure.current.position.copy(p);
       figure.current.position.y += state.hop.y;
       figure.current.rotation.y = state.facing;
+      figure.current.userData.thrusterLevel = jump.air ? (jump.thrusterLevel || 0.25) : 0;
+      figure.current.userData.reducedMotion = Boolean(reducedMotion);
       if (!squashBody.current) squashBody.current = figure.current.getObjectByName("squash") ?? null;
       const sq = reducedMotion ? 0 : stepSquash(state.hop, dt, hopPhys.speed, landed);
       if (squashBody.current) {
