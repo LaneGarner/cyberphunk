@@ -104,6 +104,12 @@ export const phase2Colliders = {
     aabb(-48.6, -46.4, -57.55, -55.4, 3.8),
     aabb(CLUB.minX + CT, -58.3, -55.2, -43.8, 1.2),
     aabb(-45.7, CLUB.maxX - CT, -55.2, -43.8, 1.2),
+    // Six brass cocktail tables along the banquette booths
+    ...[-1, 1].flatMap((sg) => {
+      const wall = sg < 0 ? CLUB.minX + CT : CLUB.maxX - CT;
+      const tx = wall - sg * 1.75;
+      return [-53.23, -49.5, -45.77].map((z) => aabb(tx - 0.42, tx + 0.42, z - 0.42, z + 0.42, 0.72));
+    }),
   ],
 
   // Elevated platform: ticket hall under the north deck, deck + track piers (the hall
@@ -113,6 +119,10 @@ export const phase2Colliders = {
     ...DECK_BENTS.flatMap((z) => [column(53, z, 0.4, STATION.canopyY), column(59, z, 0.4, D.y), column(STATION.trackX, z, 0.5, 4.2)]),
     ...TRACK_BENTS.map((z) => column(STATION.trackX, z, 0.5, 4.2)),
     column(53, -15.4, 0.4, STATION.canopyY),
+    // Wooden station benches on the elevated deck
+    ...[-7.5, -3.5, 3.5, 7.5, 12.6].map((z) => ({
+      minX: 54.85, maxX: 55.55, minZ: z - 1.22, maxZ: z + 1.22, minY: D.y, height: D.y + 0.9,
+    })),
   ],
 
   // Rain plaza: fountain basin, arcade pillars + back walls, wet stone benches, lamps
@@ -134,8 +144,8 @@ export const phase2Colliders = {
     aabb(PIER.maxX, PIER.maxX + 0.6, PIER.minZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.minX - 0.6, PIER.maxX + 0.6, PIER.maxZ, PIER.maxZ + 0.6, 1.8),
     aabb(PIER.lighthouse[0] - 2.6, PIER.lighthouse[0] + 2.6, PIER.lighthouse[1] - 2.6, PIER.lighthouse[1] + 2.6, 18),
-    aabb(PIER.cx - 4.95, PIER.cx - 4.05, 54.8, 57.2, 1.6),
-    aabb(PIER.cx + 4.05, PIER.cx + 4.95, 54.8, 57.2, 1.6),
+    { minX: PIER.cx - 4.95, maxX: PIER.cx - 4.05, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
+    { minX: PIER.cx + 4.05, maxX: PIER.cx + 4.95, minZ: 54.8, maxZ: 57.2, minY: PIER.y, height: PIER.y + 0.95 },
   ],
 
   // Pawn shop shell (wide entrance), window displays, counter, amp stack, drum/piano corner, wall racks

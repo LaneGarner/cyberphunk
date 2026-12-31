@@ -71,3 +71,32 @@ test("all Phase 7-10 spaces keep open aisles >= 1.5 pill-widths and report narro
   assert.ok(FIGURE_WIDTH > 1.0);
 });
 
+test("every park, market, street, plaza, rooftop, pier and station bench blocks walking at its actual ground height", async () => {
+  const { buildingAABBs, groundHeightAt, streetProps } = await import("./world/city.js");
+  const { PARK_BENCHES, MARKET_BENCHES } = await import("./world/cityLayout.js");
+  const { siteBox } = await import("./sites.js");
+  const r = playerConfig.radius * playerConfig.scale * 0.7;
+
+  const assertBlocked = (label, x, z, yOverride) => {
+    const y = yOverride ?? groundHeightAt(x, z);
+    const p = { x, y, z };
+    resolveCircle(p, r, buildingAABBs, playerConfig.stepHeight);
+    const moved = Math.hypot(p.x - x, p.z - z);
+    assert.ok(moved > 0.15, `${label} at (${x.toFixed(1)}, ${z.toFixed(1)}, y=${y.toFixed(2)}) was walkable (moved ${moved.toFixed(3)})`);
+  };
+
+  for (let i = 0; i < PARK_BENCHES.length; i++) assertBlocked(`PARK_BENCHES[${i}]`, PARK_BENCHES[i][0], PARK_BENCHES[i][1]);
+  for (let i = 0; i < MARKET_BENCHES.length; i++) assertBlocked(`MARKET_BENCHES[${i}]`, MARKET_BENCHES[i][0], MARKET_BENCHES[i][1]);
+  for (let i = 0; i < streetProps.benches.length; i++) assertBlocked(`street bench[${i}]`, streetProps.benches[i][0], streetProps.benches[i][1]);
+
+  // Inside spaces: rooftop lounge benches, rain plaza wet stone benches, station benches, pier benches
+  const bySlug = Object.fromEntries(builtSpaces.map((s) => [s.slug, s]));
+  const rooftopB1 = siteBox(bySlug.rooftop.site, { minX: 22.9, maxX: 26.1, minZ: 27.0, maxZ: 27.8, height: 4.85 });
+  assertBlocked("rooftop bench 1", (rooftopB1.minX + rooftopB1.maxX) / 2, (rooftopB1.minZ + rooftopB1.maxZ) / 2, 4.0);
+  const plazaBench = siteBox(bySlug["rain-soaked-plaza"].site, { minX: 12.6, maxX: 13.4, minZ: -51.2, maxZ: -48.8, height: 1.0 });
+  assertBlocked("rain plaza bench", (plazaBench.minX + plazaBench.maxX) / 2, (plazaBench.minZ + plazaBench.maxZ) / 2);
+  const { STATION } = await import("./world/spaces-phase2.js");
+  const stationBench = siteBox(bySlug["elevated-train-platform"].site, { minX: 54.85, maxX: 55.55, minZ: -8.72, maxZ: -6.28, height: STATION.deck.y + 0.9 });
+  assertBlocked("station bench", (stationBench.minX + stationBench.maxX) / 2, (stationBench.minZ + stationBench.maxZ) / 2, STATION.deck.y);
+});
+

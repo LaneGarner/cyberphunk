@@ -2,11 +2,16 @@
 
 // Pushes a circle (the player) out of every box it overlaps, which slides it smoothly
 // along walls. Boxes you can step onto or stand on top of are ignored.
+export const OBSTACLE_STEP = 0.35;
+
 export function resolveCircle(p, radius, boxes, stepHeight) {
+  // Only low curbs (<= OBSTACLE_STEP) can be stepped straight over; benches, tables,
+  // planters, crates and fountain rims (0.45..1.0 high) must always block walking.
+  const obsStep = Math.min(stepHeight, OBSTACLE_STEP);
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
-    if (b.height <= p.y + stepHeight) continue;
-    if (b.minY != null && p.y + stepHeight < b.minY) continue;
+    if (b.height <= p.y + obsStep) continue;
+    if (b.minY != null && p.y + obsStep < b.minY) continue;
     if (b.shape === "cylinder") {
       const dx = p.x - b.x;
       const dz = p.z - b.z;
