@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { palette } from "./config.js";
+import { loadDestinationAudio, prefetchDestinationAudio } from "./audio/engine.js";
 import { LOOP_HALF_X, LOOP_HALF_Z, TRAIN_STATIONS } from "./world/loopTrain.js";
 import { buildingAABBs, spaceExtents } from "./world/city.js";
 import { SCENERY_COLLIDERS } from "./world/cityLayout.js";
@@ -185,6 +186,19 @@ const CitySketch = memo(function CitySketch({ detail, zoomed = false, figureRef,
 
 function PlaceButton({ target, current, layout, onPick }) {
   const [left, top] = mapPercent(target.at[0], target.at[1]);
+  const prefetchTimer = useRef(null);
+  const cancelPrefetch = () => {
+    clearTimeout(prefetchTimer.current);
+    prefetchTimer.current = null;
+  };
+  useEffect(() => () => clearTimeout(prefetchTimer.current), []);
+  const schedulePrefetch = () => {
+    cancelPrefetch();
+    // Wait briefly so sweeping across the map does not download every song.
+    prefetchTimer.current = setTimeout(() => {
+      prefetchDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
+    }, 150);
+  };
   const side = layout?.side ?? target.side;
   const hidden = Boolean(layout?.hidden);
   const style = { left: `${left}%`, top: `${top}%` };
@@ -203,7 +217,16 @@ function PlaceButton({ target, current, layout, onPick }) {
         style={style}
         aria-label={`Go to ${target.name}`}
         aria-current={current ? "location" : undefined}
-        onClick={() => onPick(target)}
+        onClick={() => {
+          cancelPrefetch();
+          onPick(target);
+        }}
+        onPointerEnter={(e) => {
+          if (e.pointerType !== "touch") schedulePrefetch();
+        }}
+        onPointerLeave={cancelPrefetch}
+        onFocus={schedulePrefetch}
+        onBlur={cancelPrefetch}
       >
         {(target.kind === "space" || target.kind === "landmark") && <span className="map-place-dot" style={{ background: target.color }} aria-hidden="true" />}
         <span className="map-place-label" aria-hidden="true">
@@ -294,6 +317,8 @@ export function CityMap({ rigRef, reducedMotion, onJump }) {
     (target) => {
       closeMap();
       if (!input.enabled) return;
+      // Start loading during the map's fade, before the figure and camera move.
+      loadDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
       if (reducedMotion) {
         onJump(target);
         return;

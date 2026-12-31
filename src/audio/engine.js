@@ -34,9 +34,10 @@ installStrictToneTiming(Tone);
 import { builtSpaces, getSpace, drone as droneCfg, shimmer as shimmerCfg, masterBus, vinylPortal, hiddenZones, stages, stageBand } from "../config.js";
 import { computeCityMix, computeHiddenMix, computeOriginMix, loopStepSeconds, smoothstep, spacesToPreload, SPACE_FADE_TIME_CONSTANT } from "../mix.js";
 import { SPACE_CEILINGS } from "../world/shells.js";
+import { placeAt } from "../places.js";
 import { gainToDb, integratedLoudness, looksLikeAudio, makeSeamless, normalizationGain, peakTargetGain } from "./loopFile.js";
 import { createSeamlessDroneBuffer } from "./droneBuffer.js";
-import { intro } from "../world/intro.js";
+import { intro, onIntroDone } from "../world/intro.js";
 import { FOUNTAIN_SOUND, nearestFountain } from "../world/fountains.js";
 
 const STEPS = 32;
@@ -476,7 +477,7 @@ function songReferenceLevel(url) {
   return Math.max(0, ...levels);
 }
 
-function fetchFile(url) {
+function fetchFile(url, priority = "auto") {
   if (!fetched.has(url)) {
     fileStatus.set(url, "fetching");
     fetched.set(
@@ -485,7 +486,7 @@ function fetchFile(url) {
         const abort = new AbortController();
         const timer = setTimeout(() => abort.abort(), masterBus.fileFetchTimeoutMs);
         try {
-          const res = await fetch(url, { signal: abort.signal });
+          const res = await fetch(url, priority === "auto" ? { signal: abort.signal } : { signal: abort.signal, priority });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.arrayBuffer();
           if (!looksLikeAudio(res.headers.get("content-type"), new Uint8Array(data, 0, Math.min(64, data.byteLength)))) {
@@ -570,13 +571,84 @@ function wantedFiles() {
   return files;
 }
 
+// The destination chosen by a teleport. Only compressed bytes are fetched before
+// audio starts and before the entry flight ends.
+let arrivalAudio = null;
+
+function destinationAudio({ place = null, x, z, mode = "city" } = {}) {
+  if (mode === "origin") return null;
+  if (mode === "hidden") {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    const zones = [...hiddenZones].sort((a, b) => Math.hypot(x - a.position[0], z - a.position[1]) - Math.hypot(x - b.position[0], z - b.position[1]));
+    for (const zone of zones) {
+      if (Math.hypot(x - zone.position[0], z - zone.position[1]) < zone.outerRadius + masterBus.hiddenPreloadMargin) {
+        const file = getSpace(zone.layer)?.file;
+        if (file) return file;
+      }
+    }
+    return null;
+  }
+  const selected = place ? getSpace(place) : null;
+  if (selected?.status === "built" && selected.file) return selected.file;
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+  const inside = placeAt(x, z, builtSpaces);
+  if (inside) return getSpace(inside)?.file ?? null;
+  // Train stations and other outdoor landings: the nearest space within the usual margin.
+  let best = null;
+  let bestDistance = Infinity;
+  for (const s of builtSpaces) {
+    if (!s.file) continue;
+    const d = Math.hypot(x - s.center[0], z - s.center[1]);
+    if (d < s.outerRadius + masterBus.spacePreloadMargin && d < bestDistance) {
+      best = s.file;
+      bestDistance = d;
+    }
+  }
+  return best;
+}
+
+/** Request the destination's own music now, ahead of proximity-based loading. */
+export function loadDestinationAudio(destination) {
+  if (typeof fetch !== "function") return null;
+  const url = destinationAudio(destination);
+  arrivalAudio = url;
+  if (url) {
+    fetchFile(url, "high");
+    if (engine && intro.phase === "done") requestFile(url);
+  }
+  return url;
+}
+
+let hoverPrefetch = null;
+/** Optional fetch of compressed bytes only. Skip it on connections saving data. */
+export function prefetchDestinationAudio(destination) {
+  if (typeof fetch !== "function" || typeof navigator === "undefined") return;
+  const connection = navigator.connection;
+  if (connection?.saveData || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType)) return;
+  const url = destinationAudio(destination);
+  if (!url || fetched.has(url) || hoverPrefetch) return;
+  hoverPrefetch = url;
+  fetchFile(url, "low").finally(() => {
+    hoverPrefetch = null;
+  });
+}
+
 function watchFiles() {
   // Keep song decode off the first entry zoom.
   if (intro.phase !== "done") return;
+  if (arrivalAudio && engine && !decoded.has(arrivalAudio)) {
+    // Retry a transient failure only while the destination is still relevant.
+    const status = fileStatus.get(arrivalAudio);
+    if (status !== undefined) requestFile(arrivalAudio);
+    else if (wantedFiles().has(arrivalAudio)) requestFile(arrivalAudio);
+  }
   for (const url of wantedFiles()) requestFile(url);
 }
 
-if (typeof window !== "undefined" && typeof fetch === "function") setInterval(watchFiles, masterBus.fileWatchMs);
+if (typeof window !== "undefined" && typeof fetch === "function") {
+  setInterval(watchFiles, masterBus.fileWatchMs);
+  onIntroDone(watchFiles);
+}
 
 // Starts a looping player on the transport at the offset it would have reached had it
 // started at 0, so pause / play keep it in step like every other layer.

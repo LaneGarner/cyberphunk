@@ -10,7 +10,7 @@ import { FrameBudget } from "./world/FrameBudget.jsx";
 import { cappedPixelRatio, isCoarsePointer } from "./world/frameBudget.js";
 import { beginFlight, resetIntro } from "./world/intro.js";
 import { input, resetInput, setInputEnabled, useKeyboard, worldState } from "./world/input.js";
-import { preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
+import { loadDestinationAudio, preloadAudio, startAudio, unlockAudioGesture, setPaused as setEnginePaused, isAudioStarted, resetPeak, audioSnapshot } from "./audio/engine.js";
 import { cameraConfig, playerConfig, spaces, getSpace, realms } from "./config.js";
 import { parsePlace, placeUrl } from "./places.js";
 import { CityMap } from "./CityMap.jsx";
@@ -165,6 +165,15 @@ export default function App() {
 
   useKeyboard();
 
+  // A deep link downloads only its destination's music immediately, at high priority.
+  useEffect(() => {
+    if (initial.realm === "hidden") loadDestinationAudio({ mode: "hidden", x: 0, z: 8.5 });
+    else if (initial.realm === "city" && initial.place && getSpace(initial.place)?.status === "built") {
+      const space = getSpace(initial.place);
+      loadDestinationAudio({ place: space.slug, x: space.spawn[0], z: space.spawn[1] });
+    }
+  }, [initial]);
+
   // Nothing in the world responds to input until Launch and the fly-in have finished.
   useEffect(() => {
     setInputEnabled(unlocked);
@@ -236,6 +245,7 @@ export default function App() {
   };
 
   const enterRealm = useCallback((next) => {
+    loadDestinationAudio(next === "hidden" ? { mode: "hidden", x: 0, z: 8.5 } : { mode: next });
     if (!isAudioStarted()) startAudio().catch(() => {});
     input.target = null;
     writePlace(next);
@@ -244,6 +254,7 @@ export default function App() {
 
   const returnToCity = useCallback((from) => {
     const back = realms[from].returnTo;
+    loadDestinationAudio({ place: back.place, x: back.spawn[0], z: back.spawn[1] });
     input.target = null;
     setSpawn({ position: back.spawn, dist: cameraConfig.placeDistance, yaw: cameraConfig.initialYaw, pitch: cameraConfig.placePitch });
     writePlace(back.place);
@@ -257,8 +268,11 @@ export default function App() {
   // Map jump: a space lands exactly like its ?place= deep link (spawn, remembered view or
   // place start view); stages and the record get a framed street view.
   const jumpTo = useCallback((target) => {
-    cityRides.forceDismount();
     const rig = rigRef.current;
+    if (rig && input.enabled && worldState.realm === "city") {
+      loadDestinationAudio({ place: target.place, x: target.land[0], z: target.land[1] });
+    }
+    cityRides.forceDismount();
     if (!rig || !input.enabled || worldState.realm !== "city") return;
     resetInput();
     const saved = target.place ? cameraMemory.get(target.memoryKey) : null;

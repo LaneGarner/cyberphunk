@@ -129,11 +129,14 @@ export function usePlayerRig({
   allowUnderground = false,
   ignoreSavedView = false,
   ignoreCameraBox = null,
+  onTeleport,
   onTap,
 }) {
   const { camera, gl, size } = useThree();
   const figure = useRef();
   const marker = useRef();
+  const onTeleportRef = useRef(onTeleport);
+  onTeleportRef.current = onTeleport;
   const onTapRef = useRef(onTap);
   onTapRef.current = onTap;
   const ignoreCameraBoxRef = useRef(ignoreCameraBox);
@@ -337,6 +340,7 @@ export function usePlayerRig({
         saveViewRef.current();
       },
       teleport(x, z, y) {
+        onTeleportRef.current?.(x, z);
         const gy = typeof y === "number" ? y : groundAt(x, z);
         state.pos.set(x, gy, z);
         state.groundY = state.pos.y;

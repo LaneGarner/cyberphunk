@@ -40,7 +40,7 @@ import { turntable, vinylPortal, originMonument, spaces, palette, stages, stageB
 import { siteToWorld, siteYaw } from "../sites.js";
 import { placeAt, createPlaceTracker, isInside } from "../places.js";
 import { smoothstep } from "../mix.js";
-import { listener } from "../audio/engine.js";
+import { listener, loadDestinationAudio } from "../audio/engine.js";
 
 const noRaycast = () => null;
 const heading = new THREE.Vector3();
@@ -361,6 +361,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
   const weatherRef = useRef(weatherVisuals(CLEAR_WEATHER));
   const trainRidingRef = useRef(false);
   const trainClockRef = useRef(0);
+  const trainAudioStationRef = useRef(null);
   const lightningRef = useRef(0);
   useEffect(() => {
     let alive = true;
@@ -600,9 +601,13 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     return map;
   }, [world]);
 
+  const loadTeleportAudio = useCallback((x, z) => {
+    loadDestinationAudio({ x, z });
+  }, []);
   const rig = usePlayerRig({
     memoryKey: initialPlace || "city",
     ignoreCameraBox,
+    onTeleport: loadTeleportAudio,
     rides: cityRides,
     start: spawn.position,
     startDistance: startView.dist,
@@ -1137,9 +1142,16 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
     trainClockRef.current = a.time;
     const trainNow = world.updateLoopTrain ? world.updateLoopTrain(a.time) : null;
     if (trainRidingRef.current && trainNow) {
+      const station = trainNow.stoppedAt;
+      if (station && trainAudioStationRef.current !== station.id) {
+        loadDestinationAudio({ x: station.platform[0], z: station.platform[1] });
+      }
+      trainAudioStationRef.current = station?.id ?? null;
       p.x = trainNow.x;
       p.y = 7.85;
       p.z = trainNow.z;
+    } else {
+      trainAudioStationRef.current = null;
     }
     }
 
