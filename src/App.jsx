@@ -168,7 +168,7 @@ export default function App() {
     const preloader = createSmartPreloader({
       places: spaces,
       getPlayerPos: () => {
-        const p = rigRef.current?.position;
+        const p = rigRef.current?.state?.pos;
         return p ? [p.x, p.z] : [0, 17];
       },
       prefetchPlace: (sp) => {

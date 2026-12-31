@@ -728,7 +728,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       return Math.hypot(p.x - sp.center[0], p.z - sp.center[1]) > 2.2 && (p.z < sp.center[1] - 1.5 || p.x > sp.center[0] + 1.5);
     };
     const isNearTacoTruck = () => {
-      const p = rig.position;
+      const p = rig.state.pos;
       return Math.hypot(p.x - 24.0, p.z - 108.5) < 6.4;
     };
     const runInteract = () => {
@@ -977,7 +977,7 @@ export default function CityScene({ reducedMotion, paused, active = true, spawn,
       a.gpuWarmed = true;
       warmupSceneGPU(gl, scene, camera);
     }
-    const rp = rig.position;
+    const rp = rig.state.pos;
     if (a.time - (a.lastLodAt || 0) > 0.22) {
       a.lastLodAt = a.time;
       updateInteriorProximityLOD(world.spaces, spaces, [rp.x, rp.z], camDistNow);
